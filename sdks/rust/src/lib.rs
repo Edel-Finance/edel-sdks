@@ -21,9 +21,10 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 
 /// Auto-generated Protobuf realtime stream schemas compiled from
-/// `contracts/realtime-streams.proto` via `prost-build`.
+/// `contracts/realtime-streams.proto` via `buffa-build` (with zero-copy views
+/// and canonical proto3 JSON).
 pub mod proto {
-    include!(concat!(env!("OUT_DIR"), "/edel.perps.realtime.v1.rs"));
+    include!(concat!(env!("OUT_DIR"), "/edel.perps.realtime.v1.mod.rs"));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,7 +374,7 @@ fn is_retryable(status: StatusCode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prost::Message as ProstMessage;
+    use buffa::{Message as BuffaMessage, MessageView as BuffaMessageView};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -388,55 +389,93 @@ mod tests {
     }
 
     #[test]
-    fn prost_binary_and_serde_json_round_trip() {
+    fn buffa_binary_zero_copy_view_and_canonical_json_round_trip() {
         let book = proto::RealtimeMarketBookPayload {
             market_id: "CC-USDCx".to_string(),
             snapshot_sequence: 42,
-            bids: vec![proto::realtime_market_book_payload::RealtimeMarketBookPayloadBidsItem {
-                price_atoms: "420000".to_string(),
-                price: "0.42".to_string(),
-                size_atoms: "100000000".to_string(),
-                size: "100.0".to_string(),
-            }],
-            asks: vec![proto::realtime_market_book_payload::RealtimeMarketBookPayloadAsksItem {
-                price_atoms: "430000".to_string(),
-                price: "0.43".to_string(),
-                size_atoms: "50000000".to_string(),
-                size: "50.0".to_string(),
-            }],
+            bids: vec![
+                proto::realtime_market_book_payload::RealtimeMarketBookPayloadBidsItem {
+                    price_atoms: "420000".to_string(),
+                    price: "0.42".to_string(),
+                    size_atoms: "100000000".to_string(),
+                    size: "100.0".to_string(),
+                    ..Default::default()
+                },
+            ],
+            asks: vec![
+                proto::realtime_market_book_payload::RealtimeMarketBookPayloadAsksItem {
+                    price_atoms: "430000".to_string(),
+                    price: "0.43".to_string(),
+                    size_atoms: "50000000".to_string(),
+                    size: "50.0".to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
         };
 
         let server_msg = proto::RealtimeStreamServerMessage {
-            message: Some(proto::realtime_stream_server_message::Message::Data(
-                proto::RealtimeStreamDataMessage {
-                    version: "realtime-contract/v1".to_string(),
-                    message_id: "msg-rust-1".to_string(),
-                    r#type: "data".to_string(),
-                    channel: "market.book".to_string(),
-                    sequence: 42,
-                    occurred_at_epoch_ms: 1733350000000,
-                    visibility: "public".to_string(),
-                    market_id: Some("CC-USDCx".to_string()),
-                    account_id: None,
-                    environment: Some("mainnet".to_string()),
-                    checkpoint: None,
-                    payload: Some(
-                        proto::realtime_stream_data_message::Payload::MarketBook(book),
-                    ),
-                },
-            )),
+            message: Some(
+                proto::__buffa::oneof::realtime_stream_server_message::Message::Data(Box::new(
+                    proto::RealtimeStreamDataMessage {
+                        version: "realtime-contract/v1".to_string(),
+                        message_id: "msg-rust-1".to_string(),
+                        r#type: "data".to_string(),
+                        channel: "market.book".to_string(),
+                        sequence: 42,
+                        occurred_at_epoch_ms: 1733350000000,
+                        visibility: "public".to_string(),
+                        market_id: Some("CC-USDCx".to_string()),
+                        account_id: None,
+                        environment: Some("mainnet".to_string()),
+                        checkpoint: Default::default(),
+                        payload: Some(
+                            proto::__buffa::oneof::realtime_stream_data_message::Payload::MarketBook(
+                                Box::new(book),
+                            ),
+                        ),
+                        ..Default::default()
+                    },
+                )),
+            ),
+            ..Default::default()
         };
 
         let encoded = server_msg.encode_to_vec();
         assert!(encoded.len() > 20);
 
-        let decoded = proto::RealtimeStreamServerMessage::decode(encoded.as_slice())
-            .expect("prost decode must succeed");
+        // 1. Owned decode parity
+        let decoded = proto::RealtimeStreamServerMessage::decode_from_slice(&encoded)
+            .expect("buffa owned decode must succeed");
         assert_eq!(decoded, server_msg);
 
-        let json = serde_json::to_string(&server_msg).expect("serde json serialize");
+        // 2. Zero-copy view decode (borrows strings directly from wire buffer)
+        let view = proto::RealtimeStreamServerMessageView::decode_view(&encoded)
+            .expect("buffa zero-copy view decode must succeed");
+        match view.message {
+            Some(proto::realtime_stream_server_message::MessageView::Data(ref data_view)) => {
+                assert_eq!(data_view.sequence, 42);
+                assert_eq!(data_view.market_id, Some("CC-USDCx"));
+                match data_view.payload {
+                    Some(proto::realtime_stream_data_message::PayloadView::MarketBook(
+                        ref book_view,
+                    )) => {
+                        assert_eq!(book_view.market_id, "CC-USDCx");
+                        assert_eq!(book_view.bids.len(), 1);
+                        assert_eq!(book_view.bids[0].price, "0.42");
+                    }
+                    _ => panic!("expected MarketBook view payload"),
+                }
+            }
+            _ => panic!("expected Data message view"),
+        }
+
+        // 3. Canonical proto3 JSON round-trip (camelCase keys, stringified uint64)
+        let json = serde_json::to_string(&server_msg).expect("canonical proto3 JSON serialize");
+        assert!(json.contains("\"marketBook\""));
+        assert!(json.contains("\"snapshotSequence\":\"42\""));
         let from_json: proto::RealtimeStreamServerMessage =
-            serde_json::from_str(&json).expect("serde json deserialize");
+            serde_json::from_str(&json).expect("canonical proto3 JSON deserialize");
         assert_eq!(from_json, server_msg);
     }
 
