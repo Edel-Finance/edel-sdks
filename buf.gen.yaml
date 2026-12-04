@@ -1,0 +1,25 @@
+version: v2
+# 100% local Buf CLI code generation (zero external SaaS / no remote BSR plugins).
+# Local plugins must be installed on PATH:
+#   - protoc-gen-es (npm: @bufbuild/protoc-gen-es)
+#   - protoc-gen-python_betterproto (pip: betterproto[compiler])
+#   - protoc-gen-prost / protoc-gen-prost-serde (cargo install protoc-gen-prost protoc-gen-prost-serde)
+managed:
+  enabled: true
+plugins:
+  - local: protoc-gen-es
+    out: sdks/typescript/src/generated/proto
+    opt:
+      - target=ts
+      - import_extension=js
+  - local: protoc-gen-python_betterproto
+    out: sdks/python/src/edel_finance/generated/proto
+  - local: protoc-gen-prost
+    out: sdks/rust/src/generated/proto
+    opt:
+      - bytes=.
+      - file_descriptor_set
+  - local: protoc-gen-prost-serde
+    out: sdks/rust/src/generated/proto
+inputs:
+  - directory: contracts

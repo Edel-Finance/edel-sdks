@@ -1,0 +1,15 @@
+{
+  "name": "edel-sdks",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-SaaS auto-generated multi-language SDKs (TypeScript, Python, Rust) and embeddable Swap Widget for Edel Markets.",
+  "workspaces": [
+    "sdks/typescript",
+    "ui/swap-widget"
+  ],
+  "scripts": {
+    "contracts:verify": "node scripts/generate-sdks.mjs --verify-only",
+    "generate": "node scripts/generate-sdks.mjs",
+    "typecheck": "bun run --filter '*' typecheck"
+  }
+}

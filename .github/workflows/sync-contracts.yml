@@ -1,0 +1,102 @@
+name: Sync Production Contracts
+
+on:
+  repository_dispatch:
+    types:
+      - backend-contracts-changed
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Production release tag in Edel-Finance/edel-perps-backend (for example v0.2.137)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-contracts:
+    name: Pull production contracts and regenerate SDKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout edel-sdks
+        uses: actions/checkout@v4
+
+      - name: Resolve target release tag
+        id: target
+        env:
+          DISPATCH_TAG: ${{ github.event.client_payload.release_tag }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          TAG="${INPUT_TAG:-$DISPATCH_TAG}"
+          if [ -z "$TAG" ]; then
+            echo "No release_tag provided." >&2
+            exit 1
+          fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout backend contracts at production release tag
+        uses: actions/checkout@v4
+        with:
+          repository: Edel-Finance/edel-perps-backend
+          ref: ${{ steps.target.outputs.release_tag }}
+          token: ${{ secrets.EDEL_CONTRACTS_SYNC_TOKEN }}
+          path: .backend-checkout
+          sparse-checkout: |
+            docs/api/generated
+
+      - name: Copy contracts and update manifest
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.release_tag }}
+        run: |
+          COMMIT_SHA=$(git -C .backend-checkout rev-parse HEAD)
+          for f in external-rest.openapi.json asyncapi.json realtime-streams.proto realtime-stream-contract.json; do
+            cp ".backend-checkout/docs/api/generated/$f" "contracts/$f"
+          done
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const formats = {
+              "external-rest.openapi.json": "openapi-3.1",
+              "asyncapi.json": "asyncapi-3.1",
+              "realtime-streams.proto": "proto3",
+              "realtime-stream-contract.json": "realtime-contract-v1"
+            };
+            const files = {};
+            for (const [name, format] of Object.entries(formats)) {
+              const sha256 = crypto.createHash("sha256").update(fs.readFileSync("contracts/" + name)).digest("hex");
+              files[name] = { sha256, format };
+            }
+            const manifest = {
+              source: {
+                repository: "Edel-Finance/edel-perps-backend",
+                releaseTag: process.env.RELEASE_TAG,
+                commitSha: process.argv[1],
+                basePath: "docs/api/generated"
+              },
+              networks: ["mainnet", "testnet"],
+              files
+            };
+            fs.writeFileSync("contracts/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          ' "$COMMIT_SHA"
+          rm -rf .backend-checkout
+
+      - name: Verify contracts and regenerate SDKs
+        run: node scripts/generate-sdks.mjs --skip-missing-tools
+
+      - name: Open Pull Request with updated contracts and SDKs
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: sync/contracts-${{ steps.target.outputs.release_tag }}
+          commit-message: "chore(contracts): sync production contracts from ${{ steps.target.outputs.release_tag }}"
+          title: "chore(contracts): sync production contracts (${{ steps.target.outputs.release_tag }})"
+          body: |
+            Automated contract sync from `Edel-Finance/edel-perps-backend@${{ steps.target.outputs.release_tag }}`.
+
+            Updated artifacts:
+            - `contracts/external-rest.openapi.json`
+            - `contracts/asyncapi.json`
+            - `contracts/realtime-streams.proto`
+            - `contracts/realtime-stream-contract.json`
+            - `contracts/manifest.json`

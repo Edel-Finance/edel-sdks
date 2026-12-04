@@ -1,0 +1,30 @@
+{
+  "source": {
+    "repository": "Edel-Finance/edel-perps-backend",
+    "releaseTag": "v0.2.137",
+    "commitSha": "e4c91c258d51e2f6b16c2259a0bb0cdc04a20876",
+    "basePath": "docs/api/generated"
+  },
+  "networks": [
+    "mainnet",
+    "testnet"
+  ],
+  "files": {
+    "external-rest.openapi.json": {
+      "sha256": "042d934d3d1c63ca324a582653ac755172f116cfe1fdb44eb9c47ccbe174cd68",
+      "format": "openapi-3.1"
+    },
+    "asyncapi.json": {
+      "sha256": "0d354e879f88e983ea96fbe511c2d12d84fcdc9adf4b408ed2fb9805b81313ed",
+      "format": "asyncapi-3.1"
+    },
+    "realtime-streams.proto": {
+      "sha256": "b00bfb6d3d354dd3cbebaf8e88f87282634942ccedc54458feb0c2481ff74836",
+      "format": "proto3"
+    },
+    "realtime-stream-contract.json": {
+      "sha256": "f960ffe20474e37086ea69429e21d4ec8683c3c64843694938d536363d5fec1f",
+      "format": "realtime-contract-v1"
+    }
+  }
+}

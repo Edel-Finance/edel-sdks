@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-contracts:
+    name: Verify contracts manifest and boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify contract digests and boundary rules
+        run: node scripts/generate-sdks.mjs --verify-only
+
+  verify-python:
+    name: Verify Python SDK core
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax check Python SDK core
+        run: python3 -m py_compile sdks/python/src/edel_finance/__init__.py
+
+  verify-rust:
+    name: Verify Rust SDK core
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check Rust SDK crate
+        working-directory: sdks/rust
+        run: cargo check --all-targets

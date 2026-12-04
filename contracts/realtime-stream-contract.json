@@ -1,0 +1,1915 @@
+{
+  "version": "realtime-contract/v1",
+  "transport": "websocket",
+  "path": "/streams/v1/ws",
+  "heartbeatIntervalMs": 10000,
+  "reconnect": {
+    "gapErrorCode": "sequence_gap",
+    "resyncErrorCode": "resync_required",
+    "snapshotRequired": true
+  },
+  "channels": [
+    {
+      "channel": "market.trades",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeMarketTradePayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "subscribe without fromSequence: the accepted frame carries replay.tradeSnapshot, the newest 50 trades of the market as data frames, oldest first, and the stream then carries only live trades from nextSequence; no trade frame is replayed. After a drop, subscribe with fromSequence=last sequence+1: the retained trades (at most 1000) come as data frames, paced by the socket, then live trades. A cursor outside the retained window answers resync_required: subscribe again without fromSequence",
+      "payloadSchemaName": "RealtimeMarketTradePayload",
+      "payloadFields": [
+        {
+          "name": "tradeId",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "priceAtoms",
+          "optional": false
+        },
+        {
+          "name": "sizeAtoms",
+          "optional": false
+        },
+        {
+          "name": "takerSide",
+          "optional": false
+        },
+        {
+          "name": "eventId",
+          "optional": true
+        }
+      ],
+      "source": "engine trade-event journal (TRADE_EXECUTED)",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "market.book",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v1/markets/{marketId}/book",
+      "payloadSchemaRef": "RealtimeMarketBookPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "subscribe without fromSequence: the first frame is the market's newest book, a whole book, then every later book. A book is never resumed: a fromSequence subscribe answers resync_required once its frames are not retained, and the recovery is always to subscribe again without fromSequence",
+      "payloadSchemaName": "RealtimeMarketBookPayload",
+      "payloadFields": [
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "snapshotSequence",
+          "optional": false
+        },
+        {
+          "name": "bids",
+          "optional": false
+        },
+        {
+          "name": "asks",
+          "optional": false
+        }
+      ],
+      "source": "the engine's top 40 price levels per side, read about once a second per market into market.book snapshots; no delta journal",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "market.ticker",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v1/markets/{marketId}/stats",
+      "payloadSchemaRef": "RealtimeMarketTickerPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeMarketTickerPayload",
+      "payloadFields": [
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "lastTradeId",
+          "optional": false
+        },
+        {
+          "name": "lastPriceAtoms",
+          "optional": false
+        },
+        {
+          "name": "lastSizeAtoms",
+          "optional": false
+        },
+        {
+          "name": "volume24hQuoteAtoms",
+          "optional": true
+        },
+        {
+          "name": "openInterestBaseAtoms",
+          "optional": true
+        },
+        {
+          "name": "openInterestQuoteAtoms",
+          "optional": true
+        },
+        {
+          "name": "change24hBps",
+          "optional": true
+        },
+        {
+          "name": "high24hAtoms",
+          "optional": true
+        },
+        {
+          "name": "low24hAtoms",
+          "optional": true
+        },
+        {
+          "name": "predictedFundingRateBps",
+          "optional": true
+        }
+      ],
+      "source": "derived last-trade from the engine trade-event journal, with 24h volume, change, high and low from the 1m candle read model; the newest ticker replays on subscribe",
+      "sourceStatus": "derived",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "market.price",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeMarketPricePayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeMarketPricePayload",
+      "payloadFields": [
+        {
+          "name": "version",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "epoch",
+          "optional": false
+        },
+        {
+          "name": "receivedAtEpochMs",
+          "optional": false
+        },
+        {
+          "name": "indexPriceAtoms",
+          "optional": false
+        },
+        {
+          "name": "markPriceAtoms",
+          "optional": false
+        },
+        {
+          "name": "primaryPriceAtoms",
+          "optional": false
+        },
+        {
+          "name": "comparatorPriceAtoms",
+          "optional": false
+        },
+        {
+          "name": "primaryProvider",
+          "optional": false
+        },
+        {
+          "name": "comparatorProvider",
+          "optional": false
+        },
+        {
+          "name": "confidenceBps",
+          "optional": false
+        },
+        {
+          "name": "markAsOfEpochMs",
+          "optional": true
+        }
+      ],
+      "source": "price-engine market-data journal (legacy price snapshot record)",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "swap"
+      ]
+    },
+    {
+      "channel": "market.funding",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v1/markets/{marketId}/stats",
+      "payloadSchemaRef": "RealtimeMarketFundingPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeMarketFundingPayload",
+      "payloadFields": [
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "checkpointSequence",
+          "optional": false
+        },
+        {
+          "name": "fundingTimeEpochMs",
+          "optional": false
+        },
+        {
+          "name": "nextFundingTimeEpochMs",
+          "optional": false
+        },
+        {
+          "name": "fundingIntervalMs",
+          "optional": false
+        },
+        {
+          "name": "status",
+          "optional": false
+        },
+        {
+          "name": "fundingRateBps",
+          "optional": false
+        },
+        {
+          "name": "premiumBps",
+          "optional": false
+        },
+        {
+          "name": "twapPremiumBps",
+          "optional": true
+        },
+        {
+          "name": "fundingPaymentPerBaseAtoms",
+          "optional": true
+        },
+        {
+          "name": "cumulativeFundingIndexAtoms",
+          "optional": true
+        }
+      ],
+      "source": "core log settled funding periods (effect kind 17) → realtime EDJC tail market data source (FUNDING_CHECKPOINT)",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "swap"
+      ]
+    },
+    {
+      "channel": "market.status",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v1/markets/{marketId}",
+      "payloadSchemaRef": "RealtimeMarketStatusPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeMarketStatusPayload",
+      "payloadFields": [
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "status",
+          "optional": false
+        },
+        {
+          "name": "reason",
+          "optional": true
+        }
+      ],
+      "source": "admin.market_registry status changes (the admin set_status command and the worker's automatic open) → edel_admin_primary_events NOTIFY → realtime admin notification listener; a status no market trades under publishes nothing",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "market.candles",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v1/markets/{marketId}/candles",
+      "payloadSchemaRef": "RealtimeMarketCandlePayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeMarketCandlePayload",
+      "payloadFields": [
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "series",
+          "optional": false
+        },
+        {
+          "name": "timeframe",
+          "optional": false
+        },
+        {
+          "name": "bucketStartEpochMs",
+          "optional": false
+        },
+        {
+          "name": "open",
+          "optional": false
+        },
+        {
+          "name": "high",
+          "optional": false
+        },
+        {
+          "name": "low",
+          "optional": false
+        },
+        {
+          "name": "close",
+          "optional": false
+        },
+        {
+          "name": "volume",
+          "optional": false
+        },
+        {
+          "name": "source",
+          "optional": false
+        },
+        {
+          "name": "tradeCount",
+          "optional": true
+        },
+        {
+          "name": "orderbookMidPriceOpen",
+          "optional": true
+        },
+        {
+          "name": "orderbookMidPriceClose",
+          "optional": true
+        }
+      ],
+      "source": "worker native index candle group (market-data-ohlcv) folding core log market data records into 1m index candles, and the worker native order groups folding fills into 1m trade candles",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "market.orderbook",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v2/markets/{symbol}/book",
+      "payloadSchemaRef": "RealtimeMarketOrderbookPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeMarketOrderbookPayload",
+      "payloadFields": [
+        {
+          "name": "symbol",
+          "optional": false
+        },
+        {
+          "name": "type",
+          "optional": false
+        },
+        {
+          "name": "bids",
+          "optional": false
+        },
+        {
+          "name": "asks",
+          "optional": false
+        },
+        {
+          "name": "timestamp",
+          "optional": false
+        },
+        {
+          "name": "datetime",
+          "optional": false
+        },
+        {
+          "name": "nonce",
+          "optional": false
+        },
+        {
+          "name": "previousNonce",
+          "optional": false
+        },
+        {
+          "name": "checksum",
+          "optional": false
+        },
+        {
+          "name": "info",
+          "optional": false
+        }
+      ],
+      "source": "the same engine read as market.book (once a second per market, read at the top 100 per side and trimmed to the limit each subscriber was granted: 1, 5, 10, 20, 25, 50 or 100, default 50), folded in memory by this realtime process: a snapshot on subscribe and every 30 s without change, then deltas of the changed levels; no replay",
+      "sourceStatus": "derived",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "markets.prices",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeMarketsPricesPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per markets channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "subscribe without fromSequence; the first frame is a snapshot of every market's latest price and later frames carry only markets that changed. Nothing is replayed: after a gap or a reconnect, subscribe again and take the new snapshot",
+      "payloadSchemaName": "RealtimeMarketsPricesPayload",
+      "payloadFields": [
+        {
+          "name": "version",
+          "optional": false
+        },
+        {
+          "name": "kind",
+          "optional": false
+        },
+        {
+          "name": "windowMs",
+          "optional": false
+        },
+        {
+          "name": "items",
+          "optional": false
+        }
+      ],
+      "source": "the latest market.price this realtime process published for each market, coalesced per 250 ms window into one frame that is built once and sent to every subscriber",
+      "sourceStatus": "derived",
+      "marketTypes": [
+        "swap"
+      ]
+    },
+    {
+      "channel": "system.status",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v1/system/status",
+      "payloadSchemaRef": "RealtimeSystemStatusPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per system channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "subscribe without fromSequence; the first frame is the whole current status and every later frame is the whole status again after a change. Nothing is replayed: after a gap or a reconnect, subscribe again and take the new snapshot",
+      "payloadSchemaName": "RealtimeSystemStatusPayload",
+      "payloadFields": [
+        {
+          "name": "version",
+          "optional": false
+        },
+        {
+          "name": "state",
+          "optional": false
+        },
+        {
+          "name": "changedAtEpochMs",
+          "optional": false
+        },
+        {
+          "name": "actions",
+          "optional": false
+        },
+        {
+          "name": "kind",
+          "optional": false
+        }
+      ],
+      "source": "derived in memory from the operator intake stops and from the condition the engine, its kill switch and the money worker roles each report on every change; sent whole on subscribe and on every change",
+      "sourceStatus": "derived",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.orders",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/orders",
+      "payloadSchemaRef": "RealtimeAccountOrderPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountOrderPayload",
+      "payloadFields": [
+        {
+          "name": "orderId",
+          "optional": false
+        },
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "commandType",
+          "optional": false
+        },
+        {
+          "name": "cancelReason",
+          "optional": true
+        },
+        {
+          "name": "side",
+          "optional": true
+        },
+        {
+          "name": "priceAtoms",
+          "optional": true
+        },
+        {
+          "name": "quantityAtoms",
+          "optional": true
+        },
+        {
+          "name": "remainingQuantityAtoms",
+          "optional": true
+        },
+        {
+          "name": "status",
+          "optional": true
+        },
+        {
+          "name": "origin",
+          "optional": true
+        },
+        {
+          "name": "filledQuantityAtoms",
+          "optional": true
+        },
+        {
+          "name": "orderType",
+          "optional": true
+        },
+        {
+          "name": "postOnly",
+          "optional": true
+        },
+        {
+          "name": "reduceOnly",
+          "optional": true
+        },
+        {
+          "name": "eventType",
+          "optional": true
+        },
+        {
+          "name": "timeInForce",
+          "optional": true
+        },
+        {
+          "name": "clientOrderId",
+          "optional": true
+        }
+      ],
+      "source": "engine command journal (accepted order-path commands)",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.fills",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/fills",
+      "payloadSchemaRef": "RealtimeAccountFillPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountFillPayload",
+      "payloadFields": [
+        {
+          "name": "tradeId",
+          "optional": false
+        },
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "role",
+          "optional": false
+        },
+        {
+          "name": "feePaidAtoms",
+          "optional": false
+        },
+        {
+          "name": "feeRole",
+          "optional": false
+        },
+        {
+          "name": "side",
+          "optional": false
+        },
+        {
+          "name": "priceAtoms",
+          "optional": false
+        },
+        {
+          "name": "sizeAtoms",
+          "optional": false
+        },
+        {
+          "name": "orderId",
+          "optional": false
+        },
+        {
+          "name": "origin",
+          "optional": true
+        }
+      ],
+      "source": "engine trade-event journal (per-account side of a matched fill)",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.durability",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeAccountDurabilityPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountDurabilityPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "stage",
+          "optional": false
+        },
+        {
+          "name": "source",
+          "optional": false
+        },
+        {
+          "name": "savedThroughSequence",
+          "optional": false
+        },
+        {
+          "name": "durableAtEpochMs",
+          "optional": false
+        },
+        {
+          "name": "nativeCommitment",
+          "optional": true
+        }
+      ],
+      "source": "native committed prefix per source (main and trades) → createEdjcCommittedWatermarkSource → createDurabilityWatermarkPublisher, fanned by createEdjcNativeAccountResolver to every account a record in the covered range names (cash effects, funding settlement rows, and both sides of a trade); the frame names its source and carries the covering group and storage chain digests, a replication commitment that never over-reports durability",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.positions",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/positions",
+      "payloadSchemaRef": "RealtimeAccountPositionPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountPositionPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "accountRootHash",
+          "optional": true
+        },
+        {
+          "name": "journalSequence",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": true
+        },
+        {
+          "name": "signedBaseAtoms",
+          "optional": true
+        },
+        {
+          "name": "entryNotionalAtoms",
+          "optional": true
+        },
+        {
+          "name": "entryPriceAtoms",
+          "optional": true
+        },
+        {
+          "name": "markPriceAtoms",
+          "optional": true
+        },
+        {
+          "name": "unrealizedPnlAtoms",
+          "optional": true
+        },
+        {
+          "name": "realizedPnlDeltaAtoms",
+          "optional": true
+        },
+        {
+          "name": "riskEvidence",
+          "optional": true
+        },
+        {
+          "name": "closed",
+          "optional": true
+        },
+        {
+          "name": "marketDataSequence",
+          "optional": true
+        },
+        {
+          "name": "adlIndicator",
+          "optional": true
+        },
+        {
+          "name": "liquidationPriceAtoms",
+          "optional": true
+        },
+        {
+          "name": "maintenanceRequirementAtoms",
+          "optional": true
+        },
+        {
+          "name": "leverage",
+          "optional": true
+        }
+      ],
+      "source": "risk-engine atomic journal batches — risk-fill-batch/v1 nested accountRecords provide real positions and incomplete riskEvidence; risk-evidence-revaluation/v1 provides complete riskEvidence digest resync; risk-funding-batch/v1 accountRoots and standalone risk-account-root/v1 provide digest resync signals",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.pnl",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeAccountPnlPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountPnlPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "journalSequence",
+          "optional": false
+        },
+        {
+          "name": "signedBaseAtoms",
+          "optional": false
+        },
+        {
+          "name": "entryNotionalAtoms",
+          "optional": false
+        },
+        {
+          "name": "entryPriceAtoms",
+          "optional": false
+        },
+        {
+          "name": "markPriceAtoms",
+          "optional": false
+        },
+        {
+          "name": "unrealizedPnlAtoms",
+          "optional": false
+        },
+        {
+          "name": "realizedPnlAtoms",
+          "optional": false
+        },
+        {
+          "name": "realizedPnlDeltaAtoms",
+          "optional": false
+        },
+        {
+          "name": "marketDataSequence",
+          "optional": true
+        }
+      ],
+      "source": "risk-engine risk-fill-batch/v1 atomic journal parent — every nested risk-account-position/v1 accountRecord provides real position + realized/unrealized PnL",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.margin",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}",
+      "payloadSchemaRef": "RealtimeAccountMarginPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountMarginPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "accountRootHash",
+          "optional": false
+        },
+        {
+          "name": "journalSequence",
+          "optional": false
+        },
+        {
+          "name": "cashBalanceAtoms",
+          "optional": false
+        },
+        {
+          "name": "equityAtoms",
+          "optional": false
+        },
+        {
+          "name": "availableForOrdersAtoms",
+          "optional": false
+        },
+        {
+          "name": "marketDataSequence",
+          "optional": true
+        },
+        {
+          "name": "maintenanceRequirementAtoms",
+          "optional": true
+        },
+        {
+          "name": "marginHealthBps",
+          "optional": true
+        },
+        {
+          "name": "liquidationCandidate",
+          "optional": true
+        },
+        {
+          "name": "badDebtAtoms",
+          "optional": true
+        },
+        {
+          "name": "unrealizedPnlAtoms",
+          "optional": true
+        },
+        {
+          "name": "cashJournalSequence",
+          "optional": false
+        },
+        {
+          "name": "initialMarginAtoms",
+          "optional": true
+        },
+        {
+          "name": "positionInitialMarginAtoms",
+          "optional": true
+        },
+        {
+          "name": "orderReserveAtoms",
+          "optional": true
+        }
+      ],
+      "source": "Subscribe without fromSequence for an initial accountSnapshot on the acceptance frame when the account has never received trading funds: state account_never_funded, zero cash and margin, and no positions. Apply it before live frames and show Add funds first. Other engine failures refuse with retryable source_unavailable. Absolute cash and margin follow position or cash changes, including accounts with no positions; cash changes can leave the account trading sequence unchanged",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.balance",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}",
+      "payloadSchemaRef": "RealtimeAccountBalancePayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountBalancePayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "asset",
+          "optional": false
+        },
+        {
+          "name": "changeAtoms",
+          "optional": true
+        },
+        {
+          "name": "source",
+          "optional": true
+        },
+        {
+          "name": "sequence",
+          "optional": false
+        },
+        {
+          "name": "cashAtoms",
+          "optional": true
+        },
+        {
+          "name": "journalSource",
+          "optional": false
+        },
+        {
+          "name": "totalAtoms",
+          "optional": true
+        },
+        {
+          "name": "lockedAtoms",
+          "optional": true
+        },
+        {
+          "name": "heldAtoms",
+          "optional": true
+        },
+        {
+          "name": "freeAtoms",
+          "optional": true
+        },
+        {
+          "name": "markRevision",
+          "optional": true
+        }
+      ],
+      "source": "CCXT Pro watchBalance. With spot enabled, subscribe without fromSequence for one absolute frame per asset, then absolute balance changes with totalAtoms, lockedAtoms, heldAtoms and freeAtoms. The live settlement asset also carries markRevision, the second component of its version after the journal sequence. With spot disabled, a never-funded account receives the existing accountSnapshot on acceptance; cashBalanceAtoms follows on account.margin.",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.withdrawals",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeAccountWithdrawalPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountWithdrawalPayload",
+      "payloadFields": [
+        {
+          "name": "withdrawalId",
+          "optional": false
+        },
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "asset",
+          "optional": false
+        },
+        {
+          "name": "amountAtoms",
+          "optional": false
+        },
+        {
+          "name": "status",
+          "optional": false
+        },
+        {
+          "name": "reasonCode",
+          "optional": true
+        },
+        {
+          "name": "publicStatus",
+          "optional": true
+        },
+        {
+          "name": "route",
+          "optional": true
+        }
+      ],
+      "source": "Withdrawal gateway changes preserve status and add publicStatus. Gateway settled confirms the engine debit, not payout completion. Read the known withdrawal once after reconnecting for the current public status; paid there means the payout reached your wallet. Do not resend it.",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.reconciliation",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeAccountReconciliationPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountReconciliationPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "classification",
+          "optional": false
+        },
+        {
+          "name": "withdrawalsBlocked",
+          "optional": false
+        },
+        {
+          "name": "reasonCodes",
+          "optional": false
+        },
+        {
+          "name": "severity",
+          "optional": true
+        }
+      ],
+      "source": "unbound: the worker's engine-vs-Canton reconcile pass classifies each account, and no journal record or notification carries that verdict to realtime yet",
+      "sourceStatus": "unavailable",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.alerts",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeAccountAlertPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountAlertPayload",
+      "payloadFields": [
+        {
+          "name": "code",
+          "optional": false
+        },
+        {
+          "name": "severity",
+          "optional": false
+        },
+        {
+          "name": "message",
+          "optional": false
+        },
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": true
+        }
+      ],
+      "source": "worker evaluateAlertRules(readings) → accountAlertFromFiringAlert → publishAccountAlert; no standing producer loop wired yet",
+      "sourceStatus": "unavailable",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.earnings",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/fee-share",
+      "payloadSchemaRef": "RealtimeAccountEarningsPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountEarningsPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "affiliateId",
+          "optional": true
+        },
+        {
+          "name": "settlementId",
+          "optional": false
+        },
+        {
+          "name": "feeAsset",
+          "optional": false
+        },
+        {
+          "name": "periodStartEpochMs",
+          "optional": false
+        },
+        {
+          "name": "periodEndEpochMs",
+          "optional": false
+        },
+        {
+          "name": "settledFeeAtoms",
+          "optional": true
+        },
+        {
+          "name": "source",
+          "optional": true
+        },
+        {
+          "name": "throughJournalSequence",
+          "optional": true
+        },
+        {
+          "name": "fillCount",
+          "optional": true
+        },
+        {
+          "name": "settledAtEpochMs",
+          "optional": true
+        },
+        {
+          "name": "acknowledgedShortfall",
+          "optional": true
+        },
+        {
+          "name": "program",
+          "optional": true
+        },
+        {
+          "name": "baseAtoms",
+          "optional": true
+        },
+        {
+          "name": "shareBps",
+          "optional": true
+        },
+        {
+          "name": "payableAtoms",
+          "optional": true
+        },
+        {
+          "name": "paid",
+          "optional": true
+        },
+        {
+          "name": "payoutStage",
+          "optional": true
+        },
+        {
+          "name": "hold",
+          "optional": true
+        }
+      ],
+      "source": "Owner-private fee-share earnings for every program (referral, affiliate, promo). One frame arrives when a settlement is recorded, at each payout stage and when it is paid; each carries program, payoutStage and paid. Older affiliate settlement frames carry affiliateId and no program, and arrive only while the affiliate program is on. While the source is lost, subscriptions return source_unavailable. Reconnect with one fee-share earnings read.",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.agents",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/agents/{deploymentId}/actions",
+      "payloadSchemaRef": "RealtimeAccountAgentPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountAgentPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "deploymentId",
+          "optional": true
+        },
+        {
+          "name": "actionId",
+          "optional": true
+        },
+        {
+          "name": "kind",
+          "optional": false
+        },
+        {
+          "name": "outcome",
+          "optional": true
+        },
+        {
+          "name": "mode",
+          "optional": true
+        },
+        {
+          "name": "recordedAtEpochMs",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": true
+        },
+        {
+          "name": "barTime",
+          "optional": true
+        },
+        {
+          "name": "signal",
+          "optional": true
+        },
+        {
+          "name": "decisionReason",
+          "optional": true
+        },
+        {
+          "name": "skill",
+          "optional": true
+        },
+        {
+          "name": "selectedMarketIds",
+          "optional": true
+        },
+        {
+          "name": "selectionReason",
+          "optional": true
+        },
+        {
+          "name": "model",
+          "optional": true
+        },
+        {
+          "name": "state",
+          "optional": true
+        },
+        {
+          "name": "fill",
+          "optional": true
+        },
+        {
+          "name": "ledger",
+          "optional": true
+        },
+        {
+          "name": "reason",
+          "optional": true
+        },
+        {
+          "name": "gate",
+          "optional": true
+        },
+        {
+          "name": "intentId",
+          "optional": true
+        },
+        {
+          "name": "decisionIntentId",
+          "optional": true
+        },
+        {
+          "name": "clientOrderId",
+          "optional": true
+        },
+        {
+          "name": "orderId",
+          "optional": true
+        },
+        {
+          "name": "exitPrices",
+          "optional": true
+        },
+        {
+          "name": "liveFill",
+          "optional": true
+        },
+        {
+          "name": "strategyVersion",
+          "optional": true
+        },
+        {
+          "name": "reasoning",
+          "optional": true
+        },
+        {
+          "name": "change",
+          "optional": true
+        },
+        {
+          "name": "displayName",
+          "optional": true
+        },
+        {
+          "name": "stateVersion",
+          "optional": true
+        },
+        {
+          "name": "funding",
+          "optional": true
+        },
+        {
+          "name": "chatMessage",
+          "optional": true
+        }
+      ],
+      "source": "paper/live agent runtime audit actions, API owner deployment metadata and API owner funding receipts (both directions, one frame per committed step, and one more when a journal record lands on a credit that had none; credit is distinct from Canton settlement), each NOTIFYed in its writing transaction on its trusted notification rail and fanned to the owner account",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.deposits",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/xreserve-deposit",
+      "payloadSchemaRef": "RealtimeAccountDepositPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountDepositPayload",
+      "payloadFields": [
+        {
+          "name": "depositId",
+          "optional": true
+        },
+        {
+          "name": "step",
+          "optional": true
+        },
+        {
+          "name": "amount",
+          "optional": true
+        },
+        {
+          "name": "ethereumTxHash",
+          "optional": true
+        },
+        {
+          "name": "attestationId",
+          "optional": true
+        },
+        {
+          "name": "seenAtEpochMs",
+          "optional": true
+        },
+        {
+          "name": "expectedAttestationAtEpochMs",
+          "optional": true
+        },
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "conversion",
+          "optional": true
+        },
+        {
+          "name": "route",
+          "optional": true
+        },
+        {
+          "name": "instructionId",
+          "optional": true
+        },
+        {
+          "name": "amountAtoms",
+          "optional": true
+        },
+        {
+          "name": "sender",
+          "optional": true
+        },
+        {
+          "name": "expiresAt",
+          "optional": true
+        },
+        {
+          "name": "asset",
+          "optional": true
+        },
+        {
+          "name": "decimals",
+          "optional": true
+        },
+        {
+          "name": "kind",
+          "optional": true
+        },
+        {
+          "name": "status",
+          "optional": true
+        },
+        {
+          "name": "acceptanceUpdateId",
+          "optional": true
+        },
+        {
+          "name": "depositReceiptId",
+          "optional": true
+        },
+        {
+          "name": "journalDigest",
+          "optional": true
+        },
+        {
+          "name": "lifecycleRevision",
+          "optional": true
+        },
+        {
+          "name": "creditedAtEpochMs",
+          "optional": true
+        },
+        {
+          "name": "fundingIntentId",
+          "optional": true
+        }
+      ],
+      "source": "Owner-private xReserve progress, inbound USDCx offers, delegated arrival credits and funding intent status changes. A funding_intent frame reports a local-signing funding intent (faucet, gift or owner-funded mint) moving between available, deposit_bound, consumed and cancelled; it carries the fundingIntentId, the status and a lifecycleRevision, and a consumed or cancelled intent is terminal. A delegated_arrival frame reports a USDCx arrival moved into the trading account under the owner's deposit delegation; credited is terminal and is sent once the Canton deposit receipt exists. Inbound lifecycle frames report pending, removed or expired offers; accepted requires Canton acceptance, the deposit receipt and committed journal proof. Keep the highest lifecycleRevision for each account and instruction because independent producers can arrive out of order; accepted is terminal. Reconnect with one inbound offers snapshot and the xReserve deposit read. Production inbound acceptance is unavailable.",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.performance",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "AccountPerformanceSnapshot (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "AccountPerformanceSnapshot",
+      "payloadFields": [
+        {
+          "name": "version",
+          "optional": false
+        },
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "episodeCursorOrdinal",
+          "optional": false
+        },
+        {
+          "name": "journalSequence",
+          "optional": false
+        },
+        {
+          "name": "marketDataSequence",
+          "optional": false
+        },
+        {
+          "name": "fundingSequence",
+          "optional": false
+        },
+        {
+          "name": "account",
+          "optional": false
+        },
+        {
+          "name": "markets",
+          "optional": false
+        }
+      ],
+      "source": "Subscribe without fromSequence to receive account-performance-snapshot/v1 with lifetime account and market totals, including closed positions, trading fees and signed funding paid. Each newer snapshot uses the same payload. Unavailable or inconsistent data refuses the subscription with retryable source_unavailable. Reconnect without fromSequence for a fresh snapshot; provide fromSequence to replay retained frames.",
+      "sourceStatus": "live",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.fee-share-offers",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/fee-share-offers",
+      "payloadSchemaRef": "FeeShareOfferEvent (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "FeeShareOfferEvent",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "offer",
+          "optional": false
+        }
+      ],
+      "source": "Private wallet offer publication, exact ledger acceptance and deadline expiry, delivered only to the payee account. A reconnect reads one pending-offer snapshot. Expiry closes acceptance and never proves a payment or releases a reserve.",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.squid-transfers",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/squid-route/{routeId}",
+      "payloadSchemaRef": "SquidTransferObservation (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "SquidTransferObservation",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "routeId",
+          "optional": false
+        },
+        {
+          "name": "quoteId",
+          "optional": false
+        },
+        {
+          "name": "transactionId",
+          "optional": false
+        },
+        {
+          "name": "fromChainId",
+          "optional": false
+        },
+        {
+          "name": "toChainId",
+          "optional": false
+        },
+        {
+          "name": "status",
+          "optional": false
+        },
+        {
+          "name": "destinationTransactionId",
+          "optional": false
+        },
+        {
+          "name": "observedAtEpochMs",
+          "optional": false
+        },
+        {
+          "name": "revision",
+          "optional": false
+        }
+      ],
+      "source": "Owner-private Squid source-transaction verification and bounded provider observations. Provider success or refund never proves an Edel credit. Reconnect with the route read.",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.xreserve-bridge",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v1/accounts/{accountId}/xreserve-deposit",
+      "payloadSchemaRef": "RealtimeXreserveBridgeStatePayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeXreserveBridgeStatePayload",
+      "payloadFields": [
+        {
+          "name": "version",
+          "optional": false
+        },
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "bridgeState",
+          "optional": false
+        },
+        {
+          "name": "observedAtEpochMs",
+          "optional": false
+        }
+      ],
+      "source": "Owner-private xReserve onboarding state, read from the ledger as the owner's Party. The api follows Party updates from setup or a requested deposit read, publishing each observed absent, requested and active transition once; the bridge operator's agreement becoming visible makes it active. The state-only frame carries no recipient or Ethereum source. Reconnect with one xReserve deposit read.",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "account.settlement",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "no REST snapshot -- subscribe and replay from the stream",
+      "payloadSchemaRef": "RealtimeAccountSettlementPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAccountSettlementPayload",
+      "payloadFields": [
+        {
+          "name": "accountId",
+          "optional": false
+        },
+        {
+          "name": "batchId",
+          "optional": false
+        },
+        {
+          "name": "state",
+          "optional": false
+        },
+        {
+          "name": "settledThroughSequence",
+          "optional": false
+        },
+        {
+          "name": "lastFillSequence",
+          "optional": false
+        },
+        {
+          "name": "pendingAmounts",
+          "optional": false
+        },
+        {
+          "name": "nextBatchCutAtEpochMs",
+          "optional": false
+        }
+      ],
+      "source": "Account-private settlement batch transitions with the settled watermark, latest fill, signed pending collateral changes and the next fixed cut when known. A null cut has no countdown. Pending changes are not a withdrawable balance or a withdrawal authorization.",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "admin.markets",
+      "visibility": "private",
+      "auth": "single-use admin ticket bound to environment",
+      "snapshotSource": "admin dashboard markets server snapshot",
+      "payloadSchemaRef": "RealtimeAdminMarketsPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per admin channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAdminMarketsPayload",
+      "payloadFields": [
+        {
+          "name": "kind",
+          "optional": false
+        },
+        {
+          "name": "environment",
+          "optional": false
+        },
+        {
+          "name": "marketId",
+          "optional": false
+        },
+        {
+          "name": "sourceId",
+          "optional": true
+        },
+        {
+          "name": "policyRevision",
+          "optional": true
+        },
+        {
+          "name": "jobId",
+          "optional": true
+        },
+        {
+          "name": "registryEventId",
+          "optional": true
+        },
+        {
+          "name": "liveness",
+          "optional": true
+        },
+        {
+          "name": "registryStatus",
+          "optional": true
+        }
+      ],
+      "source": "native EDJC execution liveness fold plus primary Postgres admin market registry and history notifications",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "admin.bots",
+      "visibility": "private",
+      "auth": "single-use admin ticket bound to environment",
+      "snapshotSource": "admin dashboard bots server snapshot",
+      "payloadSchemaRef": "RealtimeAdminBotsPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per admin channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAdminBotsPayload",
+      "payloadFields": [
+        {
+          "name": "kind",
+          "optional": false
+        },
+        {
+          "name": "environment",
+          "optional": false
+        },
+        {
+          "name": "batchId",
+          "optional": true
+        },
+        {
+          "name": "itemId",
+          "optional": true
+        },
+        {
+          "name": "configurationId",
+          "optional": true
+        },
+        {
+          "name": "status",
+          "optional": true
+        },
+        {
+          "name": "heartbeatAtEpochMs",
+          "optional": true
+        },
+        {
+          "name": "observation",
+          "optional": true
+        },
+        {
+          "name": "policyRevision",
+          "optional": true
+        },
+        {
+          "name": "commandId",
+          "optional": true
+        },
+        {
+          "name": "page",
+          "optional": true
+        },
+        {
+          "name": "overflow",
+          "optional": true
+        }
+      ],
+      "source": "bot configuration and runtime changes on the authenticated bots database notification rail",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "admin.contracts",
+      "visibility": "private",
+      "auth": "single-use admin ticket bound to environment",
+      "snapshotSource": "admin dashboard contracts server snapshot",
+      "payloadSchemaRef": "RealtimeAdminContractsPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per admin channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAdminContractsPayload",
+      "payloadFields": [
+        {
+          "name": "kind",
+          "optional": false
+        },
+        {
+          "name": "environment",
+          "optional": false
+        },
+        {
+          "name": "movementId",
+          "optional": false
+        }
+      ],
+      "source": "primary Postgres treasury wallet and movement notifications",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    },
+    {
+      "channel": "admin.commands",
+      "visibility": "private",
+      "auth": "single-use admin ticket bound to environment",
+      "snapshotSource": "admin dashboard commands server snapshot",
+      "payloadSchemaRef": "RealtimeAdminCommandsPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per admin channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "hydrate REST snapshot, then subscribe with fromSequence=snapshotSequence+1; gap requires resync",
+      "payloadSchemaName": "RealtimeAdminCommandsPayload",
+      "payloadFields": [
+        {
+          "name": "environment",
+          "optional": false
+        },
+        {
+          "name": "commandId",
+          "optional": false
+        },
+        {
+          "name": "commandType",
+          "optional": false
+        },
+        {
+          "name": "auditEventId",
+          "optional": false
+        },
+        {
+          "name": "eventType",
+          "optional": false
+        },
+        {
+          "name": "commandStatus",
+          "optional": true
+        }
+      ],
+      "source": "primary Postgres admin command audit notifications",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot",
+        "swap"
+      ]
+    }
+  ]
+}
