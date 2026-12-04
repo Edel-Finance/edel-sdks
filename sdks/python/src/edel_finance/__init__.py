@@ -1,20 +1,26 @@
 """Thin handwritten core for the edel-finance Python SDK.
 
 Provides MainNet and TestNet routing, bearer authentication, automatic
-Idempotency-Key generation on mutating requests, bounded retries, and
-realtime WebSocket stream helpers. Generated REST models and Protobuf
-stream types live under edel_finance.generated.
+Idempotency-Key generation on mutating requests, bounded retries, typed REST
+methods (async and sync), and an async WebSocket realtime client. Generated
+OpenAPI 3.1 REST models and Protobuf stream models live under
+`edel_finance.generated`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import time
+import urllib.parse
 import uuid
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+
+from edel_finance.generated import proto_models, rest_models
 
 EdelNetwork = Literal["mainnet", "testnet"]
 
@@ -51,6 +57,36 @@ class EdelApiError(Exception):
         self.details = details
 
 
+def _build_headers(
+    token: str | None,
+    upper_method: str,
+    headers: dict[str, str] | None,
+    idempotency_key: str | None,
+) -> dict[str, str]:
+    req_headers: dict[str, str] = {"Accept": "application/json"}
+    if headers:
+        req_headers.update(headers)
+    if token:
+        req_headers["Authorization"] = f"Bearer {token}"
+    if upper_method in _MUTATING_METHODS:
+        req_headers["Idempotency-Key"] = idempotency_key or str(uuid.uuid4())
+    return req_headers
+
+
+def _extract_api_error(response: httpx.Response, payload: Any) -> EdelApiError:
+    err_code = (
+        str(payload["code"])
+        if isinstance(payload, dict) and "code" in payload
+        else f"http_{response.status_code}"
+    )
+    err_msg = (
+        str(payload["message"])
+        if isinstance(payload, dict) and "message" in payload
+        else response.reason_phrase or f"HTTP {response.status_code}"
+    )
+    return EdelApiError(response.status_code, err_code, err_msg, payload)
+
+
 class EdelClient:
     """Async HTTP client for Edel Markets REST endpoints."""
 
@@ -65,6 +101,7 @@ class EdelClient:
         max_retries: int = 3,
         retry_base_delay: float = 0.25,
         timeout: float = 15.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         defaults = NETWORK_ENDPOINTS[network]
         self.network: EdelNetwork = network
@@ -73,7 +110,11 @@ class EdelClient:
         self._token = bearer_token or api_key
         self._max_retries = max_retries
         self._retry_base_delay = retry_base_delay
-        self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout)
+        self._http = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=timeout,
+            transport=transport,
+        )
 
     async def __aenter__(self) -> EdelClient:
         return self
@@ -95,13 +136,8 @@ class EdelClient:
         idempotency_key: str | None = None,
     ) -> Any:
         upper_method = method.upper()
-        req_headers: dict[str, str] = {"Accept": "application/json"}
-        if headers:
-            req_headers.update(headers)
-        if self._token:
-            req_headers["Authorization"] = f"Bearer {self._token}"
-        if upper_method in _MUTATING_METHODS:
-            req_headers["Idempotency-Key"] = idempotency_key or str(uuid.uuid4())
+        req_headers = _build_headers(self._token, upper_method, headers, idempotency_key)
+        clean_params = {k: v for k, v in (params or {}).items() if v is not None}
 
         last_exc: Exception | None = None
         for attempt in range(self._max_retries + 1):
@@ -110,24 +146,14 @@ class EdelClient:
                     upper_method,
                     path if path.startswith("/") else f"/{path}",
                     json=json_body,
-                    params=params,
+                    params=clean_params or None,
                     headers=req_headers,
                 )
                 payload = _safe_json(response.text)
                 if response.is_success:
                     return payload
 
-                err_code = (
-                    str(payload["code"])
-                    if isinstance(payload, dict) and "code" in payload
-                    else f"http_{response.status_code}"
-                )
-                err_msg = (
-                    str(payload["message"])
-                    if isinstance(payload, dict) and "message" in payload
-                    else response.reason_phrase or f"HTTP {response.status_code}"
-                )
-                api_err = EdelApiError(response.status_code, err_code, err_msg, payload)
+                api_err = _extract_api_error(response, payload)
                 if response.status_code not in _RETRYABLE_STATUSES or attempt == self._max_retries:
                     raise api_err
                 last_exc = api_err
@@ -142,6 +168,273 @@ class EdelClient:
 
         assert last_exc is not None
         raise last_exc
+
+    # ---- Typed Market Data & Trading Methods ----
+
+    async def get_markets(self, *, market_type: Literal["spot", "perps"] | None = None) -> Any:
+        path = f"/v2/{market_type}/markets" if market_type else "/v2/markets"
+        return await self.request("GET", path)
+
+    async def get_tickers(
+        self,
+        *,
+        market_type: Literal["spot", "perps"] | None = None,
+        symbol: str | None = None,
+    ) -> Any:
+        path = f"/v2/{market_type}/tickers" if market_type else "/v2/tickers"
+        return await self.request("GET", path, params={"symbol": symbol})
+
+    async def get_order_book(
+        self,
+        symbol: str,
+        *,
+        limit: int | None = None,
+        market_type: Literal["spot", "perps"] | None = None,
+    ) -> Any:
+        encoded = urllib.parse.quote(symbol, safe="")
+        prefix = f"/v2/{market_type}/markets" if market_type else "/v2/markets"
+        return await self.request("GET", f"{prefix}/{encoded}/book", params={"limit": limit})
+
+    async def get_trades(
+        self,
+        symbol: str,
+        *,
+        limit: int | None = None,
+        since: int | None = None,
+    ) -> Any:
+        encoded = urllib.parse.quote(symbol, safe="")
+        return await self.request(
+            "GET", f"/v2/markets/{encoded}/trades", params={"limit": limit, "since": since}
+        )
+
+    async def get_candles(
+        self,
+        symbol: str,
+        *,
+        timeframe: str | None = None,
+        limit: int | None = None,
+    ) -> Any:
+        encoded = urllib.parse.quote(symbol, safe="")
+        return await self.request(
+            "GET",
+            f"/v2/markets/{encoded}/candles",
+            params={"timeframe": timeframe, "limit": limit},
+        )
+
+    async def place_order(
+        self, body: dict[str, Any], *, idempotency_key: str | None = None
+    ) -> Any:
+        return await self.request("POST", "/v2/orders", json_body=body, idempotency_key=idempotency_key)
+
+    async def cancel_order(
+        self, order_id: str, *, idempotency_key: str | None = None
+    ) -> Any:
+        encoded = urllib.parse.quote(order_id, safe="")
+        return await self.request(
+            "POST", f"/v2/orders/{encoded}/cancel", idempotency_key=idempotency_key
+        )
+
+    # ---- Typed Swap RFQ Methods ----
+
+    async def get_swap_pairs(self) -> Any:
+        return await self.request("GET", "/v2/swap/pairs")
+
+    async def get_swap_quote(
+        self, body: dict[str, Any], *, idempotency_key: str | None = None
+    ) -> Any:
+        return await self.request(
+            "POST", "/v2/swap/quotes", json_body=body, idempotency_key=idempotency_key
+        )
+
+    async def create_swap_order(
+        self, body: dict[str, Any], *, idempotency_key: str | None = None
+    ) -> Any:
+        return await self.request(
+            "POST", "/v2/swap/orders", json_body=body, idempotency_key=idempotency_key
+        )
+
+    async def get_swap_order(self, order_id: str) -> Any:
+        encoded = urllib.parse.quote(order_id, safe="")
+        return await self.request("GET", f"/v2/swap/orders/{encoded}")
+
+    def realtime(self, *, ticket: str | None = None) -> EdelRealtimeClient:
+        return EdelRealtimeClient(url=self.realtime_url, ticket=ticket)
+
+
+class SyncEdelClient:
+    """Synchronous HTTP client for Edel Markets REST endpoints."""
+
+    def __init__(
+        self,
+        *,
+        network: EdelNetwork = "mainnet",
+        base_url: str | None = None,
+        api_key: str | None = None,
+        bearer_token: str | None = None,
+        max_retries: int = 3,
+        retry_base_delay: float = 0.25,
+        timeout: float = 15.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        defaults = NETWORK_ENDPOINTS[network]
+        self.network: EdelNetwork = network
+        self.base_url = (base_url or defaults.rest_url).rstrip("/")
+        self._token = bearer_token or api_key
+        self._max_retries = max_retries
+        self._retry_base_delay = retry_base_delay
+        self._http = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
+
+    def __enter__(self) -> SyncEdelClient:
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._http.close()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: Any = None,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        upper_method = method.upper()
+        req_headers = _build_headers(self._token, upper_method, headers, idempotency_key)
+        clean_params = {k: v for k, v in (params or {}).items() if v is not None}
+
+        last_exc: Exception | None = None
+        for attempt in range(self._max_retries + 1):
+            try:
+                response = self._http.request(
+                    upper_method,
+                    path if path.startswith("/") else f"/{path}",
+                    json=json_body,
+                    params=clean_params or None,
+                    headers=req_headers,
+                )
+                payload = _safe_json(response.text)
+                if response.is_success:
+                    return payload
+
+                api_err = _extract_api_error(response, payload)
+                if response.status_code not in _RETRYABLE_STATUSES or attempt == self._max_retries:
+                    raise api_err
+                last_exc = api_err
+            except EdelApiError:
+                raise
+            except httpx.HTTPError as exc:
+                if attempt == self._max_retries:
+                    raise
+                last_exc = exc
+
+            time.sleep(self._retry_base_delay * (2**attempt))
+
+        assert last_exc is not None
+        raise last_exc
+
+    def get_markets(self, *, market_type: Literal["spot", "perps"] | None = None) -> Any:
+        path = f"/v2/{market_type}/markets" if market_type else "/v2/markets"
+        return self.request("GET", path)
+
+    def get_tickers(self, *, market_type: Literal["spot", "perps"] | None = None) -> Any:
+        path = f"/v2/{market_type}/tickers" if market_type else "/v2/tickers"
+        return self.request("GET", path)
+
+    def get_order_book(self, symbol: str, *, limit: int | None = None) -> Any:
+        encoded = urllib.parse.quote(symbol, safe="")
+        return self.request("GET", f"/v2/markets/{encoded}/book", params={"limit": limit})
+
+    def get_swap_pairs(self) -> Any:
+        return self.request("GET", "/v2/swap/pairs")
+
+    def get_swap_quote(
+        self, body: dict[str, Any], *, idempotency_key: str | None = None
+    ) -> Any:
+        return self.request(
+            "POST", "/v2/swap/quotes", json_body=body, idempotency_key=idempotency_key
+        )
+
+    def create_swap_order(
+        self, body: dict[str, Any], *, idempotency_key: str | None = None
+    ) -> Any:
+        return self.request(
+            "POST", "/v2/swap/orders", json_body=body, idempotency_key=idempotency_key
+        )
+
+    def get_swap_order(self, order_id: str) -> Any:
+        encoded = urllib.parse.quote(order_id, safe="")
+        return self.request("GET", f"/v2/swap/orders/{encoded}")
+
+
+class EdelRealtimeClient:
+    """Async WebSocket client for Edel Markets realtime streams."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        ticket: str | None = None,
+        connect_fn: Callable[..., Any] | None = None,
+    ) -> None:
+        self.url = url
+        self.ticket = ticket
+        self._connect_fn = connect_fn
+        self._ws: Any = None
+
+    @property
+    def target_url(self) -> str:
+        if not self.ticket:
+            return self.url
+        sep = "&" if "?" in self.url else "?"
+        return f"{self.url}{sep}ticket={urllib.parse.quote(self.ticket, safe='')}"
+
+    async def connect(self) -> None:
+        if self._connect_fn is not None:
+            self._ws = await self._connect_fn(self.target_url)
+            return
+        import websockets
+
+        self._ws = await websockets.connect(self.target_url)
+
+    async def subscribe(
+        self,
+        channel: str,
+        *,
+        market_id: str | None = None,
+        account_id: str | None = None,
+    ) -> None:
+        if self._ws is None:
+            raise RuntimeError("Realtime WebSocket is not connected")
+        await self._ws.send(
+            build_subscribe_frame(channel, market_id=market_id, account_id=account_id)
+        )
+
+    async def ping(self) -> None:
+        if self._ws is None:
+            raise RuntimeError("Realtime WebSocket is not connected")
+        await self._ws.send(json.dumps({"type": "ping", "ts": int(time.time() * 1000)}))
+
+    async def receive(self) -> Any:
+        if self._ws is None:
+            raise RuntimeError("Realtime WebSocket is not connected")
+        raw = await self._ws.recv()
+        return _safe_json(raw) if isinstance(raw, str) else raw
+
+    async def listen(self) -> AsyncIterator[Any]:
+        if self._ws is None:
+            raise RuntimeError("Realtime WebSocket is not connected")
+        async for raw in self._ws:
+            yield _safe_json(raw) if isinstance(raw, str) else raw
+
+    async def close(self) -> None:
+        if self._ws is not None:
+            await self._ws.close()
+            self._ws = None
 
 
 def build_subscribe_frame(
@@ -178,6 +471,10 @@ __all__ = [
     "EdelClient",
     "EdelEndpoints",
     "EdelNetwork",
+    "EdelRealtimeClient",
     "NETWORK_ENDPOINTS",
+    "SyncEdelClient",
     "build_subscribe_frame",
+    "proto_models",
+    "rest_models",
 ]

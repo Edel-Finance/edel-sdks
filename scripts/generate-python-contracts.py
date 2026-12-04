@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Deterministic, zero-SaaS local Python model generator from Edel contracts.
+
+Reads:
+  - contracts/external-rest.openapi.json -> sdks/python/src/edel_finance/generated/rest_models.py
+  - contracts/realtime-streams.proto     -> sdks/python/src/edel_finance/generated/proto_models.py
+"""
+
+from __future__ import annotations
+
+import json
+import keyword
+import re
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+CONTRACTS_DIR = ROOT / "contracts"
+OUT_DIR = ROOT / "sdks/python/src/edel_finance/generated"
+
+
+def _safe_field_name(name: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_]", "_", name)
+    if not clean or clean[0].isdigit():
+        clean = f"f_{clean}"
+    if keyword.iskeyword(clean) or clean in {"model_config", "model_fields", "schema", "copy", "dict", "json"}:
+        clean = f"{clean}_"
+    return clean
+
+
+def _schema_to_py_type(schema: dict[str, Any], known: set[str]) -> str:
+    if not isinstance(schema, dict):
+        return "Any"
+    if "$ref" in schema:
+        ref_name = schema["$ref"].split("/")[-1]
+        return ref_name if ref_name in known else "Any"
+    if "anyOf" in schema:
+        parts = []
+        nullable = False
+        for item in schema["anyOf"]:
+            if isinstance(item, dict) and item.get("type") == "null":
+                nullable = True
+            else:
+                parts.append(_schema_to_py_type(item, known))
+        unique = list(dict.fromkeys(parts)) or ["Any"]
+        base = " | ".join(unique)
+        return f"{base} | None" if nullable else base
+    if "oneOf" in schema:
+        parts = [_schema_to_py_type(item, known) for item in schema["oneOf"]]
+        return " | ".join(dict.fromkeys(parts)) or "Any"
+    if "enum" in schema:
+        vals = [v for v in schema["enum"] if isinstance(v, (str, int, bool))]
+        if vals:
+            return f"Literal[{', '.join(repr(v) for v in vals)}]"
+        return "Any"
+
+    t = schema.get("type")
+    if isinstance(t, list):
+        non_null = [x for x in t if x != "null"]
+        nullable = "null" in t
+        inner = _schema_to_py_type({**schema, "type": non_null[0]}, known) if non_null else "Any"
+        return f"{inner} | None" if nullable else inner
+    if t == "string":
+        return "str"
+    if t == "integer":
+        return "int"
+    if t == "number":
+        return "float"
+    if t == "boolean":
+        return "bool"
+    if t == "array":
+        items = schema.get("items", {})
+        return f"list[{_schema_to_py_type(items, known)}]"
+    if t == "object":
+        addl = schema.get("additionalProperties")
+        if isinstance(addl, dict):
+            return f"dict[str, {_schema_to_py_type(addl, known)}]"
+        return "dict[str, Any]"
+    return "Any"
+
+
+def generate_rest_models() -> int:
+    spec = json.loads((CONTRACTS_DIR / "external-rest.openapi.json").read_text(encoding="utf-8"))
+    schemas: dict[str, Any] = spec.get("components", {}).get("schemas", {})
+    known = set(schemas.keys())
+
+    lines: list[str] = [
+        '"""Auto-generated Pydantic v2 models from contracts/external-rest.openapi.json.',
+        "",
+        "Do not edit by hand. Regenerate with `python3 scripts/generate-python-contracts.py`.",
+        '"""',
+        "",
+        "from __future__ import annotations",
+        "",
+        "from typing import Any, Literal",
+        "",
+        "from pydantic import BaseModel, ConfigDict, Field",
+        "",
+    ]
+
+    count = 0
+    for name, schema in schemas.items():
+        if not isinstance(schema, dict):
+            continue
+        if schema.get("type") == "object" or "properties" in schema:
+            props = schema.get("properties", {})
+            required = set(schema.get("required", []))
+            lines.append(f"class {name}(BaseModel):")
+            lines.append('    model_config = ConfigDict(extra="allow", populate_by_name=True)')
+            if not props:
+                lines.append("    pass")
+            else:
+                for prop_name, prop_schema in props.items():
+                    py_name = _safe_field_name(prop_name)
+                    py_type = _schema_to_py_type(prop_schema, known)
+                    is_req = prop_name in required
+                    alias_part = f'alias="{prop_name}"' if py_name != prop_name else ""
+                    if is_req:
+                        if alias_part:
+                            lines.append(f"    {py_name}: {py_type} = Field({alias_part})")
+                        else:
+                            lines.append(f"    {py_name}: {py_type}")
+                    else:
+                        opt_type = py_type if py_type.endswith("| None") else f"{py_type} | None"
+                        if alias_part:
+                            lines.append(f"    {py_name}: {opt_type} = Field(default=None, {alias_part})")
+                        else:
+                            lines.append(f"    {py_name}: {opt_type} = None")
+            lines.append("")
+            count += 1
+        else:
+            py_type = _schema_to_py_type(schema, known)
+            lines.append(f"{name} = {py_type}")
+            lines.append("")
+            count += 1
+
+    # Emit compact endpoint index
+    paths = spec.get("paths", {})
+    lines.append("OPENAPI_OPERATIONS: dict[str, tuple[str, str]] = {")
+    for path_str, path_item in paths.items():
+        if not isinstance(path_item, dict):
+            continue
+        for method in ("get", "post", "put", "patch", "delete"):
+            op = path_item.get(method)
+            if isinstance(op, dict) and op.get("operationId"):
+                op_id = op["operationId"]
+                lines.append(f'    "{op_id}": ("{method.upper()}", "{path_str}"),')
+    lines.append("}")
+    lines.append("")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "rest_models.py").write_text("\n".join(lines), encoding="utf-8")
+    return count
+
+
+PROTO_SCALAR_MAP = {
+    "string": "str",
+    "bytes": "bytes",
+    "bool": "bool",
+    "int32": "int",
+    "int64": "int",
+    "uint32": "int",
+    "uint64": "int",
+    "sint32": "int",
+    "sint64": "int",
+    "fixed32": "int",
+    "fixed64": "int",
+    "sfixed32": "int",
+    "sfixed64": "int",
+    "float": "float",
+    "double": "float",
+}
+
+
+def generate_proto_models() -> tuple[int, int]:
+    src = (CONTRACTS_DIR / "realtime-streams.proto").read_text(encoding="utf-8")
+    lines_raw = src.splitlines()
+
+    enums: list[tuple[str, list[tuple[str, int]]]] = []
+    messages: list[tuple[str, list[tuple[str, str, bool, bool]]]] = []
+
+    stack: list[tuple[str, str]] = []  # (kind, name)
+    current_enum: tuple[str, list[tuple[str, int]]] | None = None
+    msg_fields: dict[str, list[tuple[str, str, bool, bool]]] = {}
+
+    for raw in lines_raw:
+        line = raw.split("//", 1)[0].strip()
+        if not line or line.startswith(("syntax", "package", "reserved")):
+            continue
+
+        m_enum = re.match(r"^enum\s+(\w+)\s*\{$", line)
+        if m_enum:
+            name = m_enum.group(1)
+            stack.append(("enum", name))
+            current_enum = (name, [])
+            continue
+
+        m_msg = re.match(r"^message\s+(\w+)\s*\{$", line)
+        if m_msg:
+            name = m_msg.group(1)
+            stack.append(("message", name))
+            msg_fields.setdefault(name, [])
+            continue
+
+        m_oneof = re.match(r"^oneof\s+(\w+)\s*\{$", line)
+        if m_oneof:
+            stack.append(("oneof", m_oneof.group(1)))
+            continue
+
+        if line == "}":
+            if stack:
+                kind, name = stack.pop()
+                if kind == "enum" and current_enum is not None:
+                    enums.append(current_enum)
+                    current_enum = None
+                elif kind == "message":
+                    messages.append((name, msg_fields.get(name, [])))
+            continue
+
+        if stack and stack[-1][0] == "enum" and current_enum is not None:
+            m_val = re.match(r"^(\w+)\s*=\s*(\d+)\s*;$", line)
+            if m_val:
+                current_enum[1].append((m_val.group(1), int(m_val.group(2))))
+            continue
+
+        # Find enclosing message
+        enclosing_msg = next((n for k, n in reversed(stack) if k == "message"), None)
+        if enclosing_msg is None:
+            continue
+
+        in_oneof = bool(stack and stack[-1][0] == "oneof")
+
+        # Handle v0.2.137 `repeated repeated string bids = 3;`
+        m_rr = re.match(r"^repeated\s+repeated\s+(\w+)\s+(\w+)\s*=\s*\d+\s*;$", line)
+        if m_rr:
+            inner_t = PROTO_SCALAR_MAP.get(m_rr.group(1), m_rr.group(1))
+            msg_fields[enclosing_msg].append((m_rr.group(2), f"list[list[{inner_t}]]", False, True))
+            continue
+
+        m_field = re.match(r"^(optional\s+|repeated\s+)?(\w+)\s+(\w+)\s*=\s*\d+\s*;$", line)
+        if m_field:
+            mod = (m_field.group(1) or "").strip()
+            ftype = m_field.group(2)
+            fname = m_field.group(3)
+            py_base = PROTO_SCALAR_MAP.get(ftype, ftype)
+            is_repeated = mod == "repeated"
+            is_optional = mod == "optional" or in_oneof or ftype not in PROTO_SCALAR_MAP
+            if is_repeated:
+                py_t = f"list[{py_base}]"
+            else:
+                py_t = py_base
+            msg_fields[enclosing_msg].append((fname, py_t, is_optional, is_repeated))
+
+    out: list[str] = [
+        '"""Auto-generated Pydantic v2 models from contracts/realtime-streams.proto.',
+        "",
+        "Do not edit by hand. Regenerate with `python3 scripts/generate-python-contracts.py`.",
+        '"""',
+        "",
+        "from __future__ import annotations",
+        "",
+        "from enum import IntEnum",
+        "from typing import Any",
+        "",
+        "from pydantic import BaseModel, ConfigDict, Field",
+        "",
+    ]
+
+    for ename, vals in enums:
+        out.append(f"class {ename}(IntEnum):")
+        for k, v in vals:
+            out.append(f"    {k} = {v}")
+        out.append("")
+
+    seen_msgs: set[str] = set()
+    for mname, fields in messages:
+        if mname in seen_msgs:
+            continue
+        seen_msgs.add(mname)
+        out.append(f"class {mname}(BaseModel):")
+        out.append('    model_config = ConfigDict(extra="allow", populate_by_name=True)')
+        if not fields:
+            out.append("    pass")
+        else:
+            for fname, py_t, is_opt, is_rep in fields:
+                safe = _safe_field_name(fname)
+                alias_arg = f', alias="{fname}"' if safe != fname else ""
+                if is_rep:
+                    out.append(f"    {safe}: {py_t} = Field(default_factory=list{alias_arg})")
+                elif is_opt or py_t.startswith('"'):
+                    out.append(f"    {safe}: {py_t} | None = Field(default=None{alias_arg})")
+                elif py_t == "str":
+                    out.append(f'    {safe}: str = Field(default=""{alias_arg})')
+                elif py_t == "int":
+                    out.append(f"    {safe}: int = Field(default=0{alias_arg})")
+                elif py_t == "float":
+                    out.append(f"    {safe}: float = Field(default=0.0{alias_arg})")
+                elif py_t == "bool":
+                    out.append(f"    {safe}: bool = Field(default=False{alias_arg})")
+                else:
+                    out.append(f"    {safe}: {py_t} | None = Field(default=None{alias_arg})")
+        out.append("")
+
+    for mname in seen_msgs:
+        out.append(f"{mname}.model_rebuild()")
+    out.append("")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "__init__.py").write_text(
+        '"""Auto-generated REST and Protobuf models for edel-finance."""\n',
+        encoding="utf-8",
+    )
+    (OUT_DIR / "proto_models.py").write_text("\n".join(out), encoding="utf-8")
+    return len(enums), len(seen_msgs)
+
+
+if __name__ == "__main__":
+    rest_count = generate_rest_models()
+    enum_count, msg_count = generate_proto_models()
+    print(f"[python-codegen] Generated {rest_count} REST schemas, {enum_count} proto enums, {msg_count} proto messages.")

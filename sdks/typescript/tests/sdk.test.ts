@@ -1,0 +1,324 @@
+import { describe, expect, test } from "bun:test";
+import { create, fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
+import {
+  EdelApiError,
+  EdelClient,
+  EdelRealtimeClient,
+  NETWORK_ENDPOINTS,
+  proto,
+  type SwapOrder,
+  type SwapPair,
+  type SwapQuote,
+} from "../src/index.js";
+
+function mockJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+class FakeWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  readonly url: string;
+  readyState = FakeWebSocket.CONNECTING;
+  sent: string[] = [];
+  private listeners = new Map<string, Set<(event: unknown) => void>>();
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.emit("close", {});
+  }
+
+  triggerOpen(): void {
+    this.readyState = FakeWebSocket.OPEN;
+    this.emit("open", {});
+  }
+
+  triggerMessage(data: unknown): void {
+    this.emit("message", { data: typeof data === "string" ? data : JSON.stringify(data) });
+  }
+
+  private emit(type: string, event: unknown): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
+
+describe("EdelClient core & typed REST methods", () => {
+  test("routes MainNet and TestNet endpoints with zero DevNet presets", () => {
+    expect(Object.keys(NETWORK_ENDPOINTS).sort()).toEqual(["mainnet", "testnet"]);
+    const mainnet = new EdelClient();
+    expect(mainnet.baseUrl).toBe("https://mainnet.edel-api.xyz");
+    expect(mainnet.realtimeUrl).toBe("wss://realtime-mainnet.edel-api.xyz/streams/v1/ws");
+
+    const testnet = new EdelClient({ network: "testnet" });
+    expect(testnet.baseUrl).toBe("https://testnet.edel-api.xyz");
+    expect(testnet.realtimeUrl).toBe("wss://realtime-testnet.edel-api.xyz/streams/v1/ws");
+  });
+
+  test("injects Bearer auth and Idempotency-Key on writes and preserves key across retries", async () => {
+    const calls: Array<{ url: string; headers: Record<string, string>; method: string }> = [];
+    let attempt = 0;
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      attempt += 1;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ url: String(input), headers: { ...headers }, method: init?.method ?? "GET" });
+      if (attempt === 1) {
+        return mockJsonResponse({ code: "rate_limited", message: "slow down" }, 429);
+      }
+      return mockJsonResponse({ orderId: "ord_123", status: "quoted" }, 200);
+    }) as typeof fetch;
+
+    const client = new EdelClient({
+      network: "testnet",
+      apiKey: "edel_test_secret",
+      retryBaseDelayMs: 1,
+      maxRetries: 2,
+      fetchImpl: fakeFetch,
+    });
+
+    const order = await client.createSwapOrder({
+      quoteId: "q_1",
+      recipientAddress: "canton::alice",
+    });
+
+    expect(order.orderId).toBe("ord_123");
+    expect(calls).toHaveLength(2);
+    expect(calls[0].headers.Authorization).toBe("Bearer edel_test_secret");
+    expect(calls[0].headers["Idempotency-Key"]).toBeTruthy();
+    expect(calls[0].headers["Idempotency-Key"]).toBe(calls[1].headers["Idempotency-Key"]);
+  });
+
+  test("does not retry non-retryable 400 errors and throws EdelApiError", async () => {
+    let attempts = 0;
+    const fakeFetch: typeof fetch = (async () => {
+      attempts += 1;
+      return mockJsonResponse({ code: "invalid_amount", message: "Amount below minimum" }, 400);
+    }) as typeof fetch;
+
+    const client = new EdelClient({
+      retryBaseDelayMs: 1,
+      maxRetries: 3,
+      fetchImpl: fakeFetch,
+    });
+
+    await expect(
+      client.getSwapQuote({ fromAsset: "CC", toAsset: "USDCx", fromAmount: "0" }),
+    ).rejects.toBeInstanceOf(EdelApiError);
+    expect(attempts).toBe(1);
+  });
+
+  test("typed market and swap methods hit expected v2 paths", async () => {
+    const visited: string[] = [];
+    const fakeFetch: typeof fetch = (async (input) => {
+      const url = String(input);
+      visited.push(url);
+      if (url.endsWith("/v2/markets")) {
+        return mockJsonResponse([{ symbol: "CC/USDCx", base: "CC", quote: "USDCx" }]);
+      }
+      if (url.endsWith("/v2/tickers")) {
+        return mockJsonResponse({ "CC/USDCx": { symbol: "CC/USDCx", last: "0.42" } });
+      }
+      if (url.includes("/book")) {
+        return mockJsonResponse({ symbol: "CC/USDCx", bids: [["0.41", "100"]], asks: [["0.43", "80"]] });
+      }
+      if (url.endsWith("/v2/swap/pairs")) {
+        const pairs: SwapPair[] = [
+          {
+            pairId: "CC-USDCx",
+            fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 6, chain: "canton" },
+            toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6, chain: "canton" },
+            minFromAmount: "10",
+            maxFromAmount: "100000",
+            active: true,
+          },
+        ];
+        return mockJsonResponse(pairs);
+      }
+      if (url.endsWith("/v2/swap/quotes")) {
+        const quote: SwapQuote = {
+          quoteId: "q_42",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+          fromAmount: "100",
+          toAmount: "41.80",
+          rate: "0.418",
+          minReceived: "41.59",
+          priceImpactBps: 12,
+          fees: {
+            edelRfqFeeAmount: "0.10",
+            edelRfqFeeBps: 25,
+            networkFeeAmount: "0.02",
+            networkFeeAsset: "CC",
+            integratorFeeAmount: "0.05",
+            integratorFeeBps: 10,
+          },
+          expiresAtEpochMs: Date.now() + 30_000,
+          ttlSeconds: 30,
+        };
+        return mockJsonResponse(quote);
+      }
+      if (url.includes("/v2/swap/orders/ord_42")) {
+        const ord: Partial<SwapOrder> = { orderId: "ord_42", status: "settled" };
+        return mockJsonResponse(ord);
+      }
+      return mockJsonResponse({});
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+    const markets = await client.getMarkets();
+    expect(markets[0].symbol).toBe("CC/USDCx");
+    const tickers = await client.getTickers();
+    expect(tickers).toBeDefined();
+    const book = await client.getOrderBook("CC/USDCx", { limit: 10 });
+    expect(book.bids[0][0]).toBe("0.41");
+    const pairs = await client.getSwapPairs();
+    expect(pairs[0].pairId).toBe("CC-USDCx");
+    const quote = await client.getSwapQuote({ fromAsset: "CC", toAsset: "USDCx", fromAmount: "100" });
+    expect(quote.quoteId).toBe("q_42");
+    const ord = await client.getSwapOrder("ord_42");
+    expect(ord.status).toBe("settled");
+
+    expect(visited).toEqual([
+      "https://mainnet.edel-api.xyz/v2/markets",
+      "https://mainnet.edel-api.xyz/v2/tickers",
+      "https://mainnet.edel-api.xyz/v2/markets/CC%2FUSDCx/book?limit=10",
+      "https://mainnet.edel-api.xyz/v2/swap/pairs",
+      "https://mainnet.edel-api.xyz/v2/swap/quotes",
+      "https://mainnet.edel-api.xyz/v2/swap/orders/ord_42",
+    ]);
+  });
+});
+
+describe("EdelRealtimeClient", () => {
+  test("connects, subscribes, receives swap status updates, and auto-reconnects with resubscribe", async () => {
+    FakeWebSocket.instances = [];
+    const rt = new EdelRealtimeClient({
+      url: "wss://realtime-testnet.edel-api.xyz/streams/v1/ws",
+      ticket: "tk_abc",
+      heartbeatIntervalMs: 50_000,
+      reconnectDelayMs: 10,
+      webSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+    });
+
+    const statuses: string[] = [];
+    rt.subscribeSwapOrder("ord_99", (ev) => statuses.push(ev.status));
+    rt.connect();
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const firstWs = FakeWebSocket.instances[0];
+    expect(firstWs.url).toBe("wss://realtime-testnet.edel-api.xyz/streams/v1/ws?ticket=tk_abc");
+
+    firstWs.triggerOpen();
+    expect(firstWs.sent).toHaveLength(1);
+    const subFrame = JSON.parse(firstWs.sent[0]);
+    expect(subFrame.type).toBe("subscribe");
+    expect(subFrame.channel).toBe("swap.order");
+    expect(subFrame.order_id).toBe("ord_99");
+
+    firstWs.triggerMessage({
+      type: "data",
+      channel: "swap.order",
+      payload: { orderId: "ord_99", status: "locked", updatedAtEpochMs: 1700000000000 },
+    });
+    expect(statuses).toEqual(["locked"]);
+
+    // Simulate unexpected drop -> should reconnect and resubscribe
+    firstWs.close();
+    await new Promise((r) => setTimeout(r, 25));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const secondWs = FakeWebSocket.instances[1];
+    secondWs.triggerOpen();
+    expect(secondWs.sent).toHaveLength(1);
+    expect(JSON.parse(secondWs.sent[0]).order_id).toBe("ord_99");
+
+    rt.close();
+  });
+});
+
+describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () => {
+  test("binary and canonical JSON round-trip for RealtimeStreamServerMessage", () => {
+    const msg = create(proto.RealtimeStreamServerMessageSchema, {
+      message: {
+        case: "data",
+        value: create(proto.RealtimeStreamDataMessageSchema, {
+          version: "realtime-contract/v1",
+          messageId: "msg-1",
+          type: "data",
+          channel: "market.book",
+          sequence: 42n,
+          occurredAtEpochMs: 1733350000000n,
+          visibility: "public",
+          marketId: "CC-USDCx",
+          payload: {
+            case: "marketBook",
+            value: create(proto.RealtimeMarketBookPayloadSchema, {
+              marketId: "CC-USDCx",
+              snapshotSequence: 42n,
+              bids: [
+                create(proto.RealtimeMarketBookPayload_RealtimeMarketBookPayloadBidsItemSchema, {
+                  priceAtoms: "420000",
+                  price: "0.42",
+                  sizeAtoms: "100000000",
+                  size: "100.0",
+                }),
+              ],
+              asks: [
+                create(proto.RealtimeMarketBookPayload_RealtimeMarketBookPayloadAsksItemSchema, {
+                  priceAtoms: "430000",
+                  price: "0.43",
+                  sizeAtoms: "50000000",
+                  size: "50.0",
+                }),
+              ],
+            }),
+          },
+        }),
+      },
+    });
+
+    const bytes = toBinary(proto.RealtimeStreamServerMessageSchema, msg);
+    expect(bytes.byteLength).toBeGreaterThan(20);
+
+    const decoded = fromBinary(proto.RealtimeStreamServerMessageSchema, bytes);
+    expect(decoded.message.case).toBe("data");
+    if (decoded.message.case === "data") {
+      expect(decoded.message.value.sequence).toBe(42n);
+      expect(decoded.message.value.payload.case).toBe("marketBook");
+      if (decoded.message.value.payload.case === "marketBook") {
+        expect(decoded.message.value.payload.value.bids[0].price).toBe("0.42");
+        expect(decoded.message.value.payload.value.asks[0].size).toBe("50.0");
+      }
+    }
+
+    const json = toJson(proto.RealtimeStreamServerMessageSchema, msg);
+    const fromJsonDecoded = fromJson(proto.RealtimeStreamServerMessageSchema, json);
+    expect(fromJsonDecoded.message.case).toBe("data");
+  });
+});

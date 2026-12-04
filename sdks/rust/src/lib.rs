@@ -1,17 +1,30 @@
-//! Thin handwritten core for `edel-sdk`.
+//! Official Rust SDK for Edel Markets (`edel-sdk`).
 //!
 //! Provides MainNet and TestNet routing, bearer authentication, automatic
 //! `Idempotency-Key` UUID headers on mutating requests, bounded exponential
-//! backoff retries, and realtime WebSocket subscription frame builders.
-//! Auto-generated REST endpoints (progenitor) and Protobuf schemas (prost)
-//! are emitted into `src/generated/`.
+//! backoff retries, typed REST methods, a `tokio-tungstenite` realtime client,
+//! and generated Protobuf schemas (`proto`) compiled from
+//! `contracts/realtime-streams.proto` using `prost`.
 
+use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Method, StatusCode};
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 use thiserror::Error;
+use tokio::net::TcpStream;
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::Message,
+    MaybeTlsStream, WebSocketStream,
+};
 use uuid::Uuid;
+
+/// Auto-generated Protobuf realtime stream schemas compiled from
+/// `contracts/realtime-streams.proto` via `prost-build`.
+pub mod proto {
+    include!(concat!(env!("OUT_DIR"), "/edel.perps.realtime.v1.rs"));
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdelNetwork {
@@ -73,6 +86,32 @@ pub enum EdelError {
 
     #[error("Failed to decode response JSON: {0}")]
     Decode(#[from] serde_json::Error),
+
+    #[error("WebSocket error: {0}")]
+    WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwapQuoteRequest {
+    pub from_asset: String,
+    pub to_asset: String,
+    pub from_amount: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slippage_bps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrator_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSwapOrderRequest {
+    pub quote_id: String,
+    pub recipient_address: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refund_address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrator_id: Option<String>,
 }
 
 pub struct EdelClient {
@@ -173,7 +212,9 @@ impl EdelClient {
                         .and_then(|v| v.get("message"))
                         .and_then(|v| v.as_str())
                         .map(String::from)
-                        .unwrap_or_else(|| status.canonical_reason().unwrap_or("API error").to_string());
+                        .unwrap_or_else(|| {
+                            status.canonical_reason().unwrap_or("API error").to_string()
+                        });
 
                     if !is_retryable(status) || attempt == self.max_retries {
                         return Err(EdelError::Api {
@@ -197,6 +238,55 @@ impl EdelClient {
 
         unreachable!("retry loop always returns on final attempt")
     }
+
+    pub async fn get_markets(&self) -> Result<Value, EdelError> {
+        self.request::<(), Value>(Method::GET, "/v2/markets", None, None)
+            .await
+    }
+
+    pub async fn get_tickers(&self) -> Result<Value, EdelError> {
+        self.request::<(), Value>(Method::GET, "/v2/tickers", None, None)
+            .await
+    }
+
+    pub async fn get_order_book(&self, symbol: &str) -> Result<Value, EdelError> {
+        let encoded = symbol.replace('/', "%2F");
+        self.request::<(), Value>(Method::GET, &format!("/v2/markets/{encoded}/book"), None, None)
+            .await
+    }
+
+    pub async fn get_swap_pairs(&self) -> Result<Value, EdelError> {
+        self.request::<(), Value>(Method::GET, "/v2/swap/pairs", None, None)
+            .await
+    }
+
+    pub async fn get_swap_quote(
+        &self,
+        req: &SwapQuoteRequest,
+        idempotency_key: Option<String>,
+    ) -> Result<Value, EdelError> {
+        self.request(Method::POST, "/v2/swap/quotes", Some(req), idempotency_key)
+            .await
+    }
+
+    pub async fn create_swap_order(
+        &self,
+        req: &CreateSwapOrderRequest,
+        idempotency_key: Option<String>,
+    ) -> Result<Value, EdelError> {
+        self.request(Method::POST, "/v2/swap/orders", Some(req), idempotency_key)
+            .await
+    }
+
+    pub async fn get_swap_order(&self, order_id: &str) -> Result<Value, EdelError> {
+        self.request::<(), Value>(
+            Method::GET,
+            &format!("/v2/swap/orders/{order_id}"),
+            None,
+            None,
+        )
+        .await
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -213,7 +303,11 @@ pub struct RealtimeSubscribeFrame {
 }
 
 impl RealtimeSubscribeFrame {
-    pub fn new(channel: impl Into<String>, market_id: Option<String>, account_id: Option<String>) -> Self {
+    pub fn new(
+        channel: impl Into<String>,
+        market_id: Option<String>,
+        account_id: Option<String>,
+    ) -> Self {
         Self {
             frame_type: "subscribe",
             version: "realtime-contract/v1",
@@ -225,6 +319,46 @@ impl RealtimeSubscribeFrame {
     }
 }
 
+pub struct EdelRealtimeClient {
+    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+}
+
+impl EdelRealtimeClient {
+    pub async fn connect(url: &str, ticket: Option<&str>) -> Result<Self, EdelError> {
+        let target = match ticket {
+            Some(t) => format!("{url}?ticket={t}"),
+            None => url.to_string(),
+        };
+        let (ws, _) = connect_async(&target).await?;
+        Ok(Self { ws })
+    }
+
+    pub async fn subscribe(&mut self, frame: &RealtimeSubscribeFrame) -> Result<(), EdelError> {
+        let payload = serde_json::to_string(frame)?;
+        self.ws.send(Message::Text(payload.into())).await?;
+        Ok(())
+    }
+
+    pub async fn next_json_frame(&mut self) -> Option<Result<Value, EdelError>> {
+        while let Some(msg) = self.ws.next().await {
+            match msg {
+                Ok(Message::Text(txt)) => {
+                    return Some(serde_json::from_str::<Value>(&txt).map_err(EdelError::from));
+                }
+                Ok(Message::Close(_)) => return None,
+                Ok(_) => continue,
+                Err(e) => return Some(Err(EdelError::from(e))),
+            }
+        }
+        None
+    }
+
+    pub async fn close(mut self) -> Result<(), EdelError> {
+        self.ws.close(None).await?;
+        Ok(())
+    }
+}
+
 fn is_mutating(method: &Method) -> bool {
     matches!(
         *method,
@@ -233,8 +367,142 @@ fn is_mutating(method: &Method) -> bool {
 }
 
 fn is_retryable(status: StatusCode) -> bool {
-    matches!(
-        status.as_u16(),
-        408 | 429 | 500 | 502 | 503 | 504
-    )
+    matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost::Message as ProstMessage;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn network_endpoints_are_mainnet_and_testnet_only() {
+        assert_eq!(EdelNetwork::Mainnet.rest_url(), "https://mainnet.edel-api.xyz");
+        assert_eq!(EdelNetwork::Testnet.rest_url(), "https://testnet.edel-api.xyz");
+        assert_eq!(
+            EdelNetwork::Mainnet.realtime_url(),
+            "wss://realtime-mainnet.edel-api.xyz/streams/v1/ws"
+        );
+    }
+
+    #[test]
+    fn prost_binary_and_serde_json_round_trip() {
+        let book = proto::RealtimeMarketBookPayload {
+            market_id: "CC-USDCx".to_string(),
+            snapshot_sequence: 42,
+            bids: vec![proto::realtime_market_book_payload::RealtimeMarketBookPayloadBidsItem {
+                price_atoms: "420000".to_string(),
+                price: "0.42".to_string(),
+                size_atoms: "100000000".to_string(),
+                size: "100.0".to_string(),
+            }],
+            asks: vec![proto::realtime_market_book_payload::RealtimeMarketBookPayloadAsksItem {
+                price_atoms: "430000".to_string(),
+                price: "0.43".to_string(),
+                size_atoms: "50000000".to_string(),
+                size: "50.0".to_string(),
+            }],
+        };
+
+        let server_msg = proto::RealtimeStreamServerMessage {
+            message: Some(proto::realtime_stream_server_message::Message::Data(
+                proto::RealtimeStreamDataMessage {
+                    version: "realtime-contract/v1".to_string(),
+                    message_id: "msg-rust-1".to_string(),
+                    r#type: "data".to_string(),
+                    channel: "market.book".to_string(),
+                    sequence: 42,
+                    occurred_at_epoch_ms: 1733350000000,
+                    visibility: "public".to_string(),
+                    market_id: Some("CC-USDCx".to_string()),
+                    account_id: None,
+                    environment: Some("mainnet".to_string()),
+                    checkpoint: None,
+                    payload: Some(
+                        proto::realtime_stream_data_message::Payload::MarketBook(book),
+                    ),
+                },
+            )),
+        };
+
+        let encoded = server_msg.encode_to_vec();
+        assert!(encoded.len() > 20);
+
+        let decoded = proto::RealtimeStreamServerMessage::decode(encoded.as_slice())
+            .expect("prost decode must succeed");
+        assert_eq!(decoded, server_msg);
+
+        let json = serde_json::to_string(&server_msg).expect("serde json serialize");
+        let from_json: proto::RealtimeStreamServerMessage =
+            serde_json::from_str(&json).expect("serde json deserialize");
+        assert_eq!(from_json, server_msg);
+    }
+
+    #[tokio::test]
+    async fn rest_client_injects_auth_idempotency_and_retries_503() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut idem_keys = Vec::new();
+            for attempt in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                assert!(req.contains("authorization: Bearer rust_secret") || req.contains("Authorization: Bearer rust_secret"));
+                for line in req.lines() {
+                    if line.to_ascii_lowercase().starts_with("idempotency-key:") {
+                        idem_keys.push(line.split(':').nth(1).unwrap().trim().to_string());
+                    }
+                }
+                let (status_line, body) = if attempt == 0 {
+                    (
+                        "HTTP/1.1 503 Service Unavailable",
+                        r#"{"code":"unavailable","message":"try again"}"#,
+                    )
+                } else {
+                    (
+                        "HTTP/1.1 200 OK",
+                        r#"{"orderId":"ord_rs_1","status":"quoted"}"#,
+                    )
+                };
+                let response = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            idem_keys
+        });
+
+        let client = EdelClient::new(EdelClientConfig {
+            network: EdelNetwork::Testnet,
+            base_url: Some(format!("http://{addr}")),
+            bearer_token: Some("rust_secret".to_string()),
+            max_retries: 2,
+            retry_base_delay: Duration::from_millis(5),
+            ..Default::default()
+        });
+
+        let order = client
+            .create_swap_order(
+                &CreateSwapOrderRequest {
+                    quote_id: "q_1".to_string(),
+                    recipient_address: "canton::alice".to_string(),
+                    refund_address: None,
+                    integrator_id: None,
+                },
+                None,
+            )
+            .await
+            .expect("retry should succeed");
+
+        assert_eq!(order["orderId"], "ord_rs_1");
+        let keys = server.await.unwrap();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
+    }
 }

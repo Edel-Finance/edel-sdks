@@ -3,9 +3,22 @@
  *
  * Handles environment routing (MainNet and TestNet only), bearer authentication,
  * automatic Idempotency-Key injection on mutating requests, bounded retries,
- * and resilient WebSocket subscriptions. Endpoint types and realtime schemas
- * are generated from contracts/ into src/generated/.
+ * typed REST helpers, and resilient WebSocket subscriptions. Generated OpenAPI 3.1
+ * REST bindings and Protobuf realtime schemas are re-exported under `rest` and `proto`.
  */
+
+import type {
+  CreateSwapOrderRequest,
+  SwapOrder,
+  SwapOrderStatusEvent,
+  SwapPair,
+  SwapQuote,
+  SwapQuoteRequest,
+} from "./swap.js";
+
+export * from "./swap.js";
+export * as rest from "./generated/rest/index.js";
+export * as proto from "./generated/proto/realtime-streams_pb.js";
 
 export type EdelNetwork = "mainnet" | "testnet";
 
@@ -34,10 +47,12 @@ export interface EdelClientOptions {
   maxRetries?: number;
   retryBaseDelayMs?: number;
   fetchImpl?: typeof fetch;
+  webSocketImpl?: typeof WebSocket;
 }
 
 export interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
   headers?: Record<string, string>;
   idempotencyKey?: string;
@@ -58,6 +73,37 @@ export class EdelApiError extends Error {
   }
 }
 
+export interface MarketSummary {
+  id?: string;
+  symbol: string;
+  base?: string;
+  quote?: string;
+  active?: boolean;
+  type?: string;
+  [key: string]: unknown;
+}
+
+export interface TickerSummary {
+  symbol: string;
+  last?: number | string | null;
+  bid?: number | string | null;
+  ask?: number | string | null;
+  baseVolume?: number | string | null;
+  quoteVolume?: number | string | null;
+  percentage?: number | string | null;
+  timestamp?: number;
+  [key: string]: unknown;
+}
+
+export interface OrderBookResponse {
+  symbol: string;
+  bids: Array<[number | string, number | string]>;
+  asks: Array<[number | string, number | string]>;
+  timestamp?: number;
+  nonce?: number;
+  [key: string]: unknown;
+}
+
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -69,6 +115,7 @@ export class EdelClient {
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly webSocketImpl?: typeof WebSocket;
 
   constructor(options: EdelClientOptions = {}) {
     this.network = options.network ?? "mainnet";
@@ -79,11 +126,15 @@ export class EdelClient {
     this.maxRetries = options.maxRetries ?? 3;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 250;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.webSocketImpl = options.webSocketImpl;
   }
 
   async request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
     const method = options.method ?? "GET";
-    const url = `${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    const queryString = buildQueryString(options.query);
+    const url = `${this.baseUrl}${normalizedPath}${queryString}`;
+
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...options.headers,
@@ -151,8 +202,146 @@ export class EdelClient {
     throw lastError;
   }
 
+  // ---- Typed Market Data REST Methods (CCXT v2) ----
+
+  getMarkets(params?: { type?: "spot" | "perps" }): Promise<MarketSummary[]> {
+    const path =
+      params?.type === "spot"
+        ? "/v2/spot/markets"
+        : params?.type === "perps"
+          ? "/v2/perps/markets"
+          : "/v2/markets";
+    return this.request<MarketSummary[]>(path);
+  }
+
+  getTickers(params?: { type?: "spot" | "perps"; symbol?: string }): Promise<Record<string, TickerSummary> | TickerSummary[]> {
+    const path =
+      params?.type === "spot"
+        ? "/v2/spot/tickers"
+        : params?.type === "perps"
+          ? "/v2/perps/tickers"
+          : "/v2/tickers";
+    return this.request(path, {
+      query: params?.symbol ? { symbol: params.symbol } : undefined,
+    });
+  }
+
+  getOrderBook(
+    symbol: string,
+    params?: { limit?: number; type?: "spot" | "perps" },
+  ): Promise<OrderBookResponse> {
+    const encoded = encodeURIComponent(symbol);
+    const prefix =
+      params?.type === "spot"
+        ? "/v2/spot/markets"
+        : params?.type === "perps"
+          ? "/v2/perps/markets"
+          : "/v2/markets";
+    return this.request<OrderBookResponse>(`${prefix}/${encoded}/book`, {
+      query: params?.limit !== undefined ? { limit: params.limit } : undefined,
+    });
+  }
+
+  getTrades(
+    symbol: string,
+    params?: { limit?: number; since?: number; type?: "spot" | "perps" },
+  ): Promise<unknown[]> {
+    const encoded = encodeURIComponent(symbol);
+    const prefix =
+      params?.type === "spot"
+        ? "/v2/spot/markets"
+        : params?.type === "perps"
+          ? "/v2/perps/markets"
+          : "/v2/markets";
+    return this.request<unknown[]>(`${prefix}/${encoded}/trades`, {
+      query: {
+        limit: params?.limit,
+        since: params?.since,
+      },
+    });
+  }
+
+  getCandles(
+    symbol: string,
+    params?: { timeframe?: string; limit?: number; since?: number; type?: "spot" | "perps" },
+  ): Promise<unknown[]> {
+    const encoded = encodeURIComponent(symbol);
+    const prefix =
+      params?.type === "spot"
+        ? "/v2/spot/markets"
+        : params?.type === "perps"
+          ? "/v2/perps/markets"
+          : "/v2/markets";
+    return this.request<unknown[]>(`${prefix}/${encoded}/candles`, {
+      query: {
+        timeframe: params?.timeframe,
+        limit: params?.limit,
+        since: params?.since,
+      },
+    });
+  }
+
+  getFundingRates(): Promise<unknown> {
+    return this.request("/v2/funding-rates");
+  }
+
+  // ---- Typed Account & Order REST Methods (CCXT v2) ----
+
+  getAccount(accountId: string): Promise<unknown> {
+    return this.request(`/v2/accounts/${encodeURIComponent(accountId)}`);
+  }
+
+  getPositions(accountId: string): Promise<unknown> {
+    return this.request(`/v2/accounts/${encodeURIComponent(accountId)}/positions`);
+  }
+
+  placeOrder(body: Record<string, unknown>, idempotencyKey?: string): Promise<unknown> {
+    return this.request("/v2/orders", {
+      method: "POST",
+      body,
+      idempotencyKey,
+    });
+  }
+
+  cancelOrder(orderId: string, idempotencyKey?: string): Promise<unknown> {
+    return this.request(`/v2/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: "POST",
+      idempotencyKey,
+    });
+  }
+
+  // ---- Typed Swap RFQ REST Methods ----
+
+  getSwapPairs(): Promise<SwapPair[]> {
+    return this.request<SwapPair[]>("/v2/swap/pairs");
+  }
+
+  getSwapQuote(body: SwapQuoteRequest, idempotencyKey?: string): Promise<SwapQuote> {
+    return this.request<SwapQuote>("/v2/swap/quotes", {
+      method: "POST",
+      body,
+      idempotencyKey,
+    });
+  }
+
+  createSwapOrder(body: CreateSwapOrderRequest, idempotencyKey?: string): Promise<SwapOrder> {
+    return this.request<SwapOrder>("/v2/swap/orders", {
+      method: "POST",
+      body,
+      idempotencyKey,
+    });
+  }
+
+  getSwapOrder(orderId: string): Promise<SwapOrder> {
+    return this.request<SwapOrder>(`/v2/swap/orders/${encodeURIComponent(orderId)}`);
+  }
+
   realtime(options: Omit<EdelRealtimeOptions, "url"> = {}): EdelRealtimeClient {
-    return new EdelRealtimeClient({ ...options, url: this.realtimeUrl });
+    return new EdelRealtimeClient({
+      webSocketImpl: this.webSocketImpl,
+      ...options,
+      url: this.realtimeUrl,
+    });
   }
 }
 
@@ -161,12 +350,15 @@ export interface EdelRealtimeOptions {
   ticket?: string;
   heartbeatIntervalMs?: number;
   reconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  webSocketImpl?: typeof WebSocket;
 }
 
 export interface RealtimeSubscription {
   channel: string;
   marketId?: string;
   accountId?: string;
+  orderId?: string;
 }
 
 export class EdelRealtimeClient {
@@ -174,45 +366,169 @@ export class EdelRealtimeClient {
   private readonly ticket?: string;
   private readonly heartbeatIntervalMs: number;
   private readonly reconnectDelayMs: number;
+  private readonly maxReconnectDelayMs: number;
+  private readonly webSocketImpl: typeof WebSocket;
   private ws?: WebSocket;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private reconnectAttempts = 0;
   private closed = false;
+  private readonly activeSubscriptions = new Map<string, RealtimeSubscription>();
   private readonly listeners = new Set<(frame: unknown) => void>();
+  private readonly openListeners = new Set<() => void>();
+  private readonly closeListeners = new Set<() => void>();
 
   constructor(options: EdelRealtimeOptions) {
     this.url = options.url;
     this.ticket = options.ticket;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 20_000;
     this.reconnectDelayMs = options.reconnectDelayMs ?? 1_500;
+    this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 30_000;
+    this.webSocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
+  }
+
+  get isConnected(): boolean {
+    return this.ws !== undefined && this.ws.readyState === this.webSocketImpl.OPEN;
   }
 
   connect(): void {
     this.closed = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+
     const target = this.ticket
       ? `${this.url}?ticket=${encodeURIComponent(this.ticket)}`
       : this.url;
-    this.ws = new WebSocket(target);
-    this.ws.addEventListener("open", () => {
+
+    const ws = new this.webSocketImpl(target);
+    this.ws = ws;
+
+    ws.addEventListener("open", () => {
+      this.reconnectAttempts = 0;
       this.startHeartbeat();
+      for (const sub of this.activeSubscriptions.values()) {
+        this.sendSubscribeFrame(sub);
+      }
+      for (const listener of this.openListeners) {
+        listener();
+      }
     });
-    this.ws.addEventListener("message", (event) => {
-      const payload = typeof event.data === "string" ? safeJsonParse(event.data) : event.data;
+
+    ws.addEventListener("message", (event) => {
+      const data = (event as MessageEvent).data;
+      const payload = typeof data === "string" ? safeJsonParse(data) : data;
       for (const listener of this.listeners) {
         listener(payload);
       }
     });
-    this.ws.addEventListener("close", () => {
+
+    ws.addEventListener("close", () => {
       this.stopHeartbeat();
+      for (const listener of this.closeListeners) {
+        listener();
+      }
       if (!this.closed) {
-        setTimeout(() => this.connect(), this.reconnectDelayMs);
+        const delay = Math.min(
+          this.reconnectDelayMs * 2 ** this.reconnectAttempts,
+          this.maxReconnectDelayMs,
+        );
+        this.reconnectAttempts += 1;
+        this.reconnectTimer = setTimeout(() => this.connect(), delay);
       }
     });
   }
 
-  subscribe(sub: RealtimeSubscription): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      throw new Error("Realtime WebSocket is not connected");
+  subscribe(sub: RealtimeSubscription): () => void {
+    const key = subscriptionKey(sub);
+    this.activeSubscriptions.set(key, sub);
+    if (this.isConnected) {
+      this.sendSubscribeFrame(sub);
     }
+    return () => {
+      this.unsubscribe(sub);
+    };
+  }
+
+  unsubscribe(sub: RealtimeSubscription): void {
+    const key = subscriptionKey(sub);
+    this.activeSubscriptions.delete(key);
+    if (this.isConnected && this.ws) {
+      this.ws.send(
+        JSON.stringify({
+          type: "unsubscribe",
+          version: "realtime-contract/v1",
+          request_id: crypto.randomUUID(),
+          channel: sub.channel,
+          market_id: sub.marketId,
+          account_id: sub.accountId,
+          order_id: sub.orderId,
+        }),
+      );
+    }
+  }
+
+  subscribeSwapOrder(
+    orderId: string,
+    onStatus: (event: SwapOrderStatusEvent) => void,
+  ): () => void {
+    const unsubChannel = this.subscribe({
+      channel: "swap.order",
+      orderId,
+    });
+    const unsubListener = this.onMessage((frame) => {
+      if (typeof frame !== "object" || frame === null) return;
+      const record = frame as Record<string, unknown>;
+      const payload =
+        typeof record.payload === "object" && record.payload !== null
+          ? (record.payload as Record<string, unknown>)
+          : record;
+      if (payload.orderId === orderId && typeof payload.status === "string") {
+        onStatus({
+          orderId,
+          status: payload.status as SwapOrderStatusEvent["status"],
+          txHash: typeof payload.txHash === "string" ? payload.txHash : undefined,
+          settlementTxHash:
+            typeof payload.settlementTxHash === "string" ? payload.settlementTxHash : undefined,
+          updatedAtEpochMs:
+            typeof payload.updatedAtEpochMs === "number" ? payload.updatedAtEpochMs : Date.now(),
+        });
+      }
+    });
+    return () => {
+      unsubListener();
+      unsubChannel();
+    };
+  }
+
+  onMessage(listener: (frame: unknown) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  onOpen(listener: () => void): () => void {
+    this.openListeners.add(listener);
+    return () => this.openListeners.delete(listener);
+  }
+
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.stopHeartbeat();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    this.ws?.close();
+  }
+
+  private sendSubscribeFrame(sub: RealtimeSubscription): void {
+    if (!this.ws || this.ws.readyState !== this.webSocketImpl.OPEN) return;
     this.ws.send(
       JSON.stringify({
         type: "subscribe",
@@ -221,25 +537,15 @@ export class EdelRealtimeClient {
         channel: sub.channel,
         market_id: sub.marketId,
         account_id: sub.accountId,
+        order_id: sub.orderId,
       }),
     );
-  }
-
-  onMessage(listener: (frame: unknown) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  close(): void {
-    this.closed = true;
-    this.stopHeartbeat();
-    this.ws?.close();
   }
 
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
-      if (this.ws?.readyState === WebSocket.OPEN) {
+      if (this.ws?.readyState === this.webSocketImpl.OPEN) {
         this.ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
       }
     }, this.heartbeatIntervalMs);
@@ -251,6 +557,24 @@ export class EdelRealtimeClient {
       this.heartbeatTimer = undefined;
     }
   }
+}
+
+function subscriptionKey(sub: RealtimeSubscription): string {
+  return `${sub.channel}|${sub.marketId ?? ""}|${sub.accountId ?? ""}|${sub.orderId ?? ""}`;
+}
+
+function buildQueryString(
+  query?: Record<string, string | number | boolean | undefined>,
+): string {
+  if (!query) return "";
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined) {
+      params.set(k, String(v));
+    }
+  }
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
 }
 
 function safeJsonParse(raw: string): unknown {
