@@ -7,6 +7,8 @@ import httpx
 import pytest
 
 from edel_finance import (
+    DEFAULT_MAX_SLIPPAGE_BPS,
+    DEFAULT_QUOTE_TTL_SECONDS,
     NETWORK_ENDPOINTS,
     EdelApiError,
     EdelClient,
@@ -15,6 +17,7 @@ from edel_finance import (
     build_subscribe_frame,
     proto_models,
     rest_models,
+    validate_max_slippage_bps,
 )
 
 
@@ -172,3 +175,69 @@ def test_generated_rest_and_proto_models() -> None:
 
     frame = json.loads(build_subscribe_frame("market.ticker", market_id="CC-USDCx"))
     assert frame["version"] == "realtime-contract/v1"
+
+
+@pytest.mark.asyncio
+async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> None:
+    assert DEFAULT_MAX_SLIPPAGE_BPS == 100
+    assert DEFAULT_QUOTE_TTL_SECONDS == 20
+    assert validate_max_slippage_bps(None) == 100
+    assert validate_max_slippage_bps(1) == 1
+    assert validate_max_slippage_bps(5000) == 5000
+    with pytest.raises(ValueError):
+        validate_max_slippage_bps(0)
+    with pytest.raises(ValueError):
+        validate_max_slippage_bps(5001)
+
+    seen: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode()) if request.content else None
+        seen.append((request.method, str(request.url), body))
+        if request.url.path == "/v2/swap/quotes":
+            return httpx.Response(
+                200,
+                json={
+                    "quoteId": "q_py_hardened",
+                    "minAmountOutAtoms": "41382000",
+                    "maxSlippageBps": body["maxSlippageBps"],
+                    "priceImpactBps": 14,
+                    "estimatedSeconds": 8,
+                    "ttlSeconds": 20,
+                },
+            )
+        if request.url.path == "/v2/swaps/orders/swap_py_1/submit":
+            assert request.headers.get("idempotency-key")
+            return httpx.Response(200, json={"swapId": "swap_py_1", "status": "locked"})
+        if request.url.path == "/v2/swaps/earnings":
+            return httpx.Response(200, json={"integratorId": "supernova", "swapCount": 42})
+        return httpx.Response(200, json={})
+
+    async with EdelClient(transport=httpx.MockTransport(handler)) as client:
+        quote = await client.get_swap_quote({"fromAsset": "CC", "toAsset": "USDCx", "fromAmount": "100"})
+        assert quote["maxSlippageBps"] == 100
+        assert quote["minAmountOutAtoms"] == "41382000"
+        assert quote["estimatedSeconds"] == 8
+        assert quote["ttlSeconds"] == 20
+
+        submitted = await client.submit_swap_order("swap_py_1", {"txHash": "0xpyhash"})
+        assert submitted["status"] == "locked"
+
+        earnings = await client.get_swap_earnings(integrator_id="supernova", asset="USDCx")
+        assert earnings["swapCount"] == 42
+
+    with SyncEdelClient(transport=httpx.MockTransport(handler)) as sync_client:
+        sync_sub = sync_client.submit_swap_order("swap_py_1", {"txHash": "0xpyhash2"})
+        assert sync_sub["status"] == "locked"
+        sync_earn = sync_client.get_swap_earnings(integrator_id="supernova")
+        assert sync_earn["integratorId"] == "supernova"
+
+    assert seen[0] == (
+        "POST",
+        "https://mainnet.edel-api.xyz/v2/swap/quotes",
+        {"fromAsset": "CC", "toAsset": "USDCx", "fromAmount": "100", "maxSlippageBps": 100},
+    )
+    assert seen[1][0] == "POST"
+    assert seen[1][1] == "https://mainnet.edel-api.xyz/v2/swaps/orders/swap_py_1/submit"
+    assert seen[2][0] == "GET"
+    assert seen[2][1] == "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=supernova&asset=USDCx"

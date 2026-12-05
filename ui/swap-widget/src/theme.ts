@@ -248,6 +248,91 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   background: ${t.accent};
   color: ${t.accentText};
 }
+.edel-sw-slippage {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: ${t.surfaceBg};
+  border: 1px solid ${t.border};
+}
+.edel-sw-slippage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: ${t.textMuted};
+  margin-bottom: 8px;
+}
+.edel-sw-slippage-header strong {
+  color: ${t.text};
+  font-weight: 600;
+}
+.edel-sw-slippage-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.edel-sw-pill {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid ${t.border};
+  background: ${t.cardBg};
+  color: ${t.textMuted};
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.edel-sw-pill[data-active="true"] {
+  border-color: ${t.accent};
+  background: ${t.accent};
+  color: ${t.accentText};
+}
+.edel-sw-custom-wrap {
+  display: flex;
+  align-items: center;
+  flex: 1.2;
+  background: ${t.cardBg};
+  border: 1px solid ${t.border};
+  border-radius: 8px;
+  padding: 0 8px;
+}
+.edel-sw-custom-wrap[data-active="true"] {
+  border-color: ${t.accent};
+}
+.edel-sw-custom-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: ${t.text};
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 0;
+  min-width: 0;
+}
+.edel-sw-custom-suffix {
+  font-size: 11px;
+  color: ${t.textMuted};
+  margin-left: 2px;
+}
+.edel-sw-submit-btn {
+  margin-top: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid ${t.accent};
+  background: transparent;
+  color: ${t.accent};
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.edel-sw-submit-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .edel-sw-error {
   margin-top: 10px;
   font-size: 12px;

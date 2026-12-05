@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
 import {
+  DEFAULT_MAX_SLIPPAGE_BPS,
+  DEFAULT_QUOTE_TTL_SECONDS,
   EdelApiError,
   EdelClient,
   EdelRealtimeClient,
   NETWORK_ENDPOINTS,
   proto,
+  validateMaxSlippageBps,
   type SwapOrder,
   type SwapPair,
   type SwapQuote,
@@ -213,6 +216,107 @@ describe("EdelClient core & typed REST methods", () => {
       "https://mainnet.edel-api.xyz/v2/swap/quotes",
       "https://mainnet.edel-api.xyz/v2/swap/orders/ord_42",
     ]);
+  });
+
+  test("hardened swap RFQ defaults maxSlippageBps to 100 (1.0%), validates 1..5000, and supports submit + earnings", async () => {
+    expect(DEFAULT_MAX_SLIPPAGE_BPS).toBe(100);
+    expect(DEFAULT_QUOTE_TTL_SECONDS).toBe(20);
+    expect(validateMaxSlippageBps(undefined)).toBe(100);
+    expect(validateMaxSlippageBps(1)).toBe(1);
+    expect(validateMaxSlippageBps(5000)).toBe(5000);
+    expect(() => validateMaxSlippageBps(0)).toThrow(RangeError);
+    expect(() => validateMaxSlippageBps(5001)).toThrow(RangeError);
+
+    const requests: Array<{ url: string; method: string; body?: Record<string, unknown>; idem?: string }> = [];
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      requests.push({ url, method, body, idem: headers["Idempotency-Key"] });
+
+      if (url.endsWith("/v2/swap/quotes")) {
+        const quote: SwapQuote = {
+          quoteId: "q_hardened_1",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+          fromAmount: "100",
+          toAmount: "41.80",
+          rate: "0.418",
+          minReceived: "41.38",
+          minAmountOutAtoms: "41382000",
+          maxSlippageBps: Number(body?.maxSlippageBps ?? 100),
+          priceImpactBps: 14,
+          estimatedSeconds: 8,
+          fees: {
+            edelRfqFeeAmount: "0.10",
+            edelRfqFeeBps: 25,
+            networkFeeAmount: "0.02",
+            networkFeeAsset: "CC",
+            integratorFeeAmount: "0.04",
+            integratorFeeBps: 10,
+          },
+          expiresAtEpochMs: Date.now() + 20_000,
+          ttlSeconds: 20,
+        };
+        return mockJsonResponse(quote);
+      }
+
+      if (url.endsWith("/v2/swaps/orders/swap_99/submit")) {
+        return mockJsonResponse({
+          orderId: "swap_99",
+          swapId: "swap_99",
+          status: "locked",
+          txHash: "0xabc123",
+        });
+      }
+
+      if (url.includes("/v2/swaps/earnings")) {
+        return mockJsonResponse({
+          integratorId: "supernova",
+          totalFeesUsd: "1250.40",
+          totalVolumeUsd: "500160.00",
+          swapCount: 88,
+          assets: [{ asset: "USDCx", earnedAtoms: "1250400000" }],
+        });
+      }
+
+      return mockJsonResponse({});
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    const quote = await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "100",
+    });
+    expect(quote.maxSlippageBps).toBe(100);
+    expect(quote.minAmountOutAtoms).toBe("41382000");
+    expect(quote.priceImpactBps).toBe(14);
+    expect(quote.estimatedSeconds).toBe(8);
+    expect(quote.ttlSeconds).toBe(20);
+    expect(requests[0].body?.maxSlippageBps).toBe(100);
+
+    const submitted = await client.submitSwapOrder("swap_99", {
+      txHash: "0xabc123",
+      senderAddress: "canton::alice",
+    });
+    expect(submitted.swapId).toBe("swap_99");
+    expect(submitted.status).toBe("locked");
+    expect(requests[1].url).toBe("https://mainnet.edel-api.xyz/v2/swaps/orders/swap_99/submit");
+    expect(requests[1].method).toBe("POST");
+    expect(requests[1].idem).toBeTruthy();
+
+    const earnings = await client.getSwapEarnings({
+      integratorId: "supernova",
+      asset: "USDCx",
+    });
+    expect(earnings.integratorId).toBe("supernova");
+    expect(earnings.swapCount).toBe(88);
+    expect(requests[2].url).toBe(
+      "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=supernova&asset=USDCx",
+    );
   });
 });
 

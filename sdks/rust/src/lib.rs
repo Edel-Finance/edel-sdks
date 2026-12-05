@@ -72,6 +72,21 @@ impl Default for EdelClientConfig {
     }
 }
 
+pub const DEFAULT_MAX_SLIPPAGE_BPS: u32 = 100;
+pub const MIN_SLIPPAGE_BPS: u32 = 1;
+pub const MAX_SLIPPAGE_BPS: u32 = 5_000;
+pub const DEFAULT_QUOTE_TTL_SECONDS: u64 = 20;
+
+pub fn validate_max_slippage_bps(bps: Option<u32>) -> Result<u32, EdelError> {
+    let effective = bps.unwrap_or(DEFAULT_MAX_SLIPPAGE_BPS);
+    if !(MIN_SLIPPAGE_BPS..=MAX_SLIPPAGE_BPS).contains(&effective) {
+        return Err(EdelError::InvalidParameter(format!(
+            "maxSlippageBps must be between {MIN_SLIPPAGE_BPS} and {MAX_SLIPPAGE_BPS} (got {effective})"
+        )));
+    }
+    Ok(effective)
+}
+
 #[derive(Debug, Error)]
 pub enum EdelError {
     #[error("HTTP transport error: {0}")]
@@ -90,21 +105,51 @@ pub enum EdelError {
 
     #[error("WebSocket error: {0}")]
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
+
+    #[error("Invalid parameter: {0}")]
+    InvalidParameter(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwapQuoteRequest {
     pub from_asset: String,
     pub to_asset: String,
     pub from_amount: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_slippage_bps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub slippage_bps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrator_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrator_fee_bps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipient_address: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwapQuote {
+    pub quote_id: String,
+    pub from_asset: String,
+    pub to_asset: String,
+    pub from_amount: String,
+    pub to_amount: String,
+    pub rate: String,
+    pub min_received: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_amount_out_atoms: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_slippage_bps: Option<u32>,
+    pub price_impact_bps: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_seconds: Option<u64>,
+    pub expires_at_epoch_ms: u64,
+    pub ttl_seconds: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSwapOrderRequest {
     pub quote_id: String,
@@ -112,7 +157,33 @@ pub struct CreateSwapOrderRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refund_address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_slippage_bps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub integrator_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_order_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubmitSwapOrderRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_payload: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tx_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwapEarningsQuery {
+    pub integrator_id: Option<String>,
+    pub from_epoch_ms: Option<u64>,
+    pub to_epoch_ms: Option<u64>,
+    pub asset: Option<String>,
 }
 
 pub struct EdelClient {
@@ -266,8 +337,16 @@ impl EdelClient {
         req: &SwapQuoteRequest,
         idempotency_key: Option<String>,
     ) -> Result<Value, EdelError> {
-        self.request(Method::POST, "/v2/swap/quotes", Some(req), idempotency_key)
-            .await
+        let mut normalized = req.clone();
+        let bps = validate_max_slippage_bps(req.max_slippage_bps.or(req.slippage_bps))?;
+        normalized.max_slippage_bps = Some(bps);
+        self.request(
+            Method::POST,
+            "/v2/swap/quotes",
+            Some(&normalized),
+            idempotency_key,
+        )
+        .await
     }
 
     pub async fn create_swap_order(
@@ -275,8 +354,16 @@ impl EdelClient {
         req: &CreateSwapOrderRequest,
         idempotency_key: Option<String>,
     ) -> Result<Value, EdelError> {
-        self.request(Method::POST, "/v2/swap/orders", Some(req), idempotency_key)
-            .await
+        let mut normalized = req.clone();
+        let bps = validate_max_slippage_bps(req.max_slippage_bps)?;
+        normalized.max_slippage_bps = Some(bps);
+        self.request(
+            Method::POST,
+            "/v2/swap/orders",
+            Some(&normalized),
+            idempotency_key,
+        )
+        .await
     }
 
     pub async fn get_swap_order(&self, order_id: &str) -> Result<Value, EdelError> {
@@ -287,6 +374,49 @@ impl EdelClient {
             None,
         )
         .await
+    }
+
+    pub async fn submit_swap_order(
+        &self,
+        swap_id: &str,
+        req: &SubmitSwapOrderRequest,
+        idempotency_key: Option<String>,
+    ) -> Result<Value, EdelError> {
+        self.request(
+            Method::POST,
+            &format!("/v2/swaps/orders/{swap_id}/submit"),
+            Some(req),
+            idempotency_key,
+        )
+        .await
+    }
+
+    pub async fn get_swap_earnings(
+        &self,
+        query: Option<&SwapEarningsQuery>,
+    ) -> Result<Value, EdelError> {
+        let mut path = "/v2/swaps/earnings".to_string();
+        if let Some(q) = query {
+            let mut params: Vec<String> = Vec::new();
+            if let Some(ref id) = q.integrator_id {
+                params.push(format!("integratorId={id}"));
+            }
+            if let Some(from) = q.from_epoch_ms {
+                params.push(format!("fromEpochMs={from}"));
+            }
+            if let Some(to) = q.to_epoch_ms {
+                params.push(format!("toEpochMs={to}"));
+            }
+            if let Some(ref asset) = q.asset {
+                params.push(format!("asset={asset}"));
+            }
+            if !params.is_empty() {
+                path.push('?');
+                path.push_str(&params.join("&"));
+            }
+        }
+        self.request::<(), Value>(Method::GET, &path, None, None)
+            .await
     }
 }
 
@@ -531,8 +661,7 @@ mod tests {
                 &CreateSwapOrderRequest {
                     quote_id: "q_1".to_string(),
                     recipient_address: "canton::alice".to_string(),
-                    refund_address: None,
-                    integrator_id: None,
+                    ..Default::default()
                 },
                 None,
             )
@@ -543,5 +672,97 @@ mod tests {
         let keys = server.await.unwrap();
         assert_eq!(keys.len(), 2);
         assert_eq!(keys[0], keys[1]);
+    }
+
+    #[tokio::test]
+    async fn hardened_swap_slippage_submit_and_earnings() {
+        assert_eq!(DEFAULT_MAX_SLIPPAGE_BPS, 100);
+        assert_eq!(DEFAULT_QUOTE_TTL_SECONDS, 20);
+        assert_eq!(validate_max_slippage_bps(None).unwrap(), 100);
+        assert_eq!(validate_max_slippage_bps(Some(1)).unwrap(), 1);
+        assert_eq!(validate_max_slippage_bps(Some(5000)).unwrap(), 5000);
+        assert!(validate_max_slippage_bps(Some(0)).is_err());
+        assert!(validate_max_slippage_bps(Some(5001)).is_err());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut seen_requests = Vec::new();
+            for _ in 0..3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                seen_requests.push(req.clone());
+
+                let body = if req.starts_with("POST /v2/swap/quotes ") {
+                    assert!(req.contains("\"maxSlippageBps\":100"));
+                    r#"{"quoteId":"q_rs_1","minAmountOutAtoms":"41382000","maxSlippageBps":100,"priceImpactBps":14,"estimatedSeconds":8,"ttlSeconds":20}"#
+                } else if req.starts_with("POST /v2/swaps/orders/swap_rs_1/submit ") {
+                    r#"{"swapId":"swap_rs_1","status":"locked","txHash":"0xrshash"}"#
+                } else if req.starts_with("GET /v2/swaps/earnings?integratorId=supernova&asset=USDCx ") {
+                    r#"{"integratorId":"supernova","swapCount":12}"#
+                } else {
+                    panic!("unexpected request: {req}");
+                };
+
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            seen_requests
+        });
+
+        let client = EdelClient::new(EdelClientConfig {
+            network: EdelNetwork::Mainnet,
+            base_url: Some(format!("http://{addr}")),
+            ..Default::default()
+        });
+
+        let quote = client
+            .get_swap_quote(
+                &SwapQuoteRequest {
+                    from_asset: "CC".to_string(),
+                    to_asset: "USDCx".to_string(),
+                    from_amount: "100".to_string(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(quote["maxSlippageBps"], 100);
+        assert_eq!(quote["minAmountOutAtoms"], "41382000");
+        assert_eq!(quote["estimatedSeconds"], 8);
+        assert_eq!(quote["ttlSeconds"], 20);
+
+        let submitted = client
+            .submit_swap_order(
+                "swap_rs_1",
+                &SubmitSwapOrderRequest {
+                    tx_hash: Some("0xrshash".to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(submitted["status"], "locked");
+
+        let earnings = client
+            .get_swap_earnings(Some(&SwapEarningsQuery {
+                integrator_id: Some("supernova".to_string()),
+                asset: Some("USDCx".to_string()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        assert_eq!(earnings["swapCount"], 12);
+
+        let seen = server.await.unwrap();
+        assert_eq!(seen.len(), 3);
     }
 }

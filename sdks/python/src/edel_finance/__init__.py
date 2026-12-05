@@ -45,6 +45,32 @@ NETWORK_ENDPOINTS: dict[EdelNetwork, EdelEndpoints] = {
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 
+DEFAULT_MAX_SLIPPAGE_BPS = 100
+MIN_SLIPPAGE_BPS = 1
+MAX_SLIPPAGE_BPS = 5000
+DEFAULT_QUOTE_TTL_SECONDS = 20
+
+
+def validate_max_slippage_bps(bps: int | None = None) -> int:
+    """Validate maxSlippageBps (1..5000), defaulting to 100 bps (1.0%)."""
+    effective = DEFAULT_MAX_SLIPPAGE_BPS if bps is None else bps
+    if isinstance(effective, bool) or not isinstance(effective, int):
+        raise ValueError(f"maxSlippageBps must be an integer between {MIN_SLIPPAGE_BPS} and {MAX_SLIPPAGE_BPS}")
+    if effective < MIN_SLIPPAGE_BPS or effective > MAX_SLIPPAGE_BPS:
+        raise ValueError(
+            f"maxSlippageBps must be between {MIN_SLIPPAGE_BPS} and {MAX_SLIPPAGE_BPS} (got {effective})"
+        )
+    return effective
+
+
+def _with_default_slippage(body: dict[str, Any]) -> dict[str, Any]:
+    raw_bps = body.get("maxSlippageBps")
+    if raw_bps is None:
+        raw_bps = body.get("slippageBps")
+    normalized = dict(body)
+    normalized["maxSlippageBps"] = validate_max_slippage_bps(raw_bps)
+    return normalized
+
 
 class EdelApiError(Exception):
     """Structured error returned by the Edel Markets HTTP API."""
@@ -243,19 +269,59 @@ class EdelClient:
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
         return await self.request(
-            "POST", "/v2/swap/quotes", json_body=body, idempotency_key=idempotency_key
+            "POST",
+            "/v2/swap/quotes",
+            json_body=_with_default_slippage(body),
+            idempotency_key=idempotency_key,
         )
 
     async def create_swap_order(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
         return await self.request(
-            "POST", "/v2/swap/orders", json_body=body, idempotency_key=idempotency_key
+            "POST",
+            "/v2/swap/orders",
+            json_body=_with_default_slippage(body),
+            idempotency_key=idempotency_key,
         )
 
     async def get_swap_order(self, order_id: str) -> Any:
         encoded = urllib.parse.quote(order_id, safe="")
         return await self.request("GET", f"/v2/swap/orders/{encoded}")
+
+    async def submit_swap_order(
+        self,
+        swap_id: str,
+        body: dict[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        encoded = urllib.parse.quote(swap_id, safe="")
+        return await self.request(
+            "POST",
+            f"/v2/swaps/orders/{encoded}/submit",
+            json_body=body if body is not None else {},
+            idempotency_key=idempotency_key,
+        )
+
+    async def get_swap_earnings(
+        self,
+        *,
+        integrator_id: str | None = None,
+        from_epoch_ms: int | None = None,
+        to_epoch_ms: int | None = None,
+        asset: str | None = None,
+    ) -> Any:
+        return await self.request(
+            "GET",
+            "/v2/swaps/earnings",
+            params={
+                "integratorId": integrator_id,
+                "fromEpochMs": from_epoch_ms,
+                "toEpochMs": to_epoch_ms,
+                "asset": asset,
+            },
+        )
 
     def realtime(self, *, ticket: str | None = None) -> EdelRealtimeClient:
         return EdelRealtimeClient(url=self.realtime_url, ticket=ticket)
@@ -356,19 +422,59 @@ class SyncEdelClient:
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
         return self.request(
-            "POST", "/v2/swap/quotes", json_body=body, idempotency_key=idempotency_key
+            "POST",
+            "/v2/swap/quotes",
+            json_body=_with_default_slippage(body),
+            idempotency_key=idempotency_key,
         )
 
     def create_swap_order(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
         return self.request(
-            "POST", "/v2/swap/orders", json_body=body, idempotency_key=idempotency_key
+            "POST",
+            "/v2/swap/orders",
+            json_body=_with_default_slippage(body),
+            idempotency_key=idempotency_key,
         )
 
     def get_swap_order(self, order_id: str) -> Any:
         encoded = urllib.parse.quote(order_id, safe="")
         return self.request("GET", f"/v2/swap/orders/{encoded}")
+
+    def submit_swap_order(
+        self,
+        swap_id: str,
+        body: dict[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        encoded = urllib.parse.quote(swap_id, safe="")
+        return self.request(
+            "POST",
+            f"/v2/swaps/orders/{encoded}/submit",
+            json_body=body if body is not None else {},
+            idempotency_key=idempotency_key,
+        )
+
+    def get_swap_earnings(
+        self,
+        *,
+        integrator_id: str | None = None,
+        from_epoch_ms: int | None = None,
+        to_epoch_ms: int | None = None,
+        asset: str | None = None,
+    ) -> Any:
+        return self.request(
+            "GET",
+            "/v2/swaps/earnings",
+            params={
+                "integratorId": integrator_id,
+                "fromEpochMs": from_epoch_ms,
+                "toEpochMs": to_epoch_ms,
+                "asset": asset,
+            },
+        )
 
 
 class EdelRealtimeClient:
@@ -467,14 +573,19 @@ def _safe_json(raw: str) -> Any:
 
 
 __all__ = [
+    "DEFAULT_MAX_SLIPPAGE_BPS",
+    "DEFAULT_QUOTE_TTL_SECONDS",
     "EdelApiError",
     "EdelClient",
     "EdelEndpoints",
     "EdelNetwork",
     "EdelRealtimeClient",
+    "MAX_SLIPPAGE_BPS",
+    "MIN_SLIPPAGE_BPS",
     "NETWORK_ENDPOINTS",
     "SyncEdelClient",
     "build_subscribe_frame",
     "proto_models",
     "rest_models",
+    "validate_max_slippage_bps",
 ]
