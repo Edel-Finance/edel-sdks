@@ -240,7 +240,7 @@ describe("EdelClient core & typed REST methods", () => {
           asks: [["0.43", "80"]],
         });
       }
-      if (url.endsWith("/v2/swap/pairs")) {
+      if (url.endsWith("/v2/swaps/pairs")) {
         const pairs: SwapPair[] = [
           {
             pairId: "CC-USDCx",
@@ -253,7 +253,7 @@ describe("EdelClient core & typed REST methods", () => {
         ];
         return mockJsonResponse(pairs);
       }
-      if (url.endsWith("/v2/swap/quotes")) {
+      if (url.endsWith("/v2/swaps/quotes")) {
         const quote: SwapQuote = {
           quoteId: "q_42",
           fromAsset: "CC",
@@ -276,7 +276,7 @@ describe("EdelClient core & typed REST methods", () => {
         };
         return mockJsonResponse(quote);
       }
-      if (url.includes("/v2/swap/orders/ord_42")) {
+      if (url.includes("/v2/swaps/orders/ord_42")) {
         const ord: Partial<SwapOrder> = { orderId: "ord_42", status: "settled" };
         return mockJsonResponse(ord);
       }
@@ -305,10 +305,98 @@ describe("EdelClient core & typed REST methods", () => {
       "https://mainnet.edel-api.xyz/v2/markets",
       "https://mainnet.edel-api.xyz/v2/tickers",
       "https://mainnet.edel-api.xyz/v2/markets/CC%2FUSDCx/book?limit=10",
-      "https://mainnet.edel-api.xyz/v2/swap/pairs",
-      "https://mainnet.edel-api.xyz/v2/swap/quotes",
-      "https://mainnet.edel-api.xyz/v2/swap/orders/ord_42",
+      "https://mainnet.edel-api.xyz/v2/swaps/pairs",
+      "https://mainnet.edel-api.xyz/v2/swaps/quotes",
+      "https://mainnet.edel-api.xyz/v2/swaps/orders/ord_42",
     ]);
+  });
+
+  test("normalizes live /v2/swaps/pairs { pairs } and /v2/swaps/quotes { quote } atom payloads", async () => {
+    let sentQuoteBody: Record<string, unknown> | undefined;
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/v2/swaps/pairs")) {
+        return mockJsonResponse({
+          pairs: [
+            {
+              pairId: "CC/USDCx",
+              baseAsset: "CC",
+              quoteAsset: "USDCx",
+              active: true,
+              halted: false,
+              minQuantityAtoms: "100000000",
+              maxSellBaseAtoms: "364342700000000",
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/v2/swaps/quotes")) {
+        sentQuoteBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return mockJsonResponse({
+          quote: {
+            quoteId: "quote_live_1",
+            pairId: "CC/USDCx",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromAmountAtoms: "10000000000",
+            toAmountAtoms: "664833750",
+            minAmountOutAtoms: "658185412",
+            maxSlippageBps: 100,
+            priceImpactBps: 0,
+            estimatedSeconds: 18,
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 2.5,
+              rfqFeeBps: 0,
+              integratorFeeBps: 10,
+              spotTakerFeeAtoms: "166250",
+              rfqFeeAtoms: "0",
+              networkFeeAtoms: "0",
+              integratorFeeAtoms: "665000",
+              totalFeeAtoms: "831250",
+            },
+            expiresAtEpochMs: 1_800_000_020_000,
+            ttlMs: 20_000,
+          },
+        });
+      }
+      return mockJsonResponse({});
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+    const pairs = await client.getSwapPairs();
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0].fromAsset.symbol).toBe("CC");
+    expect(pairs[0].toAsset.symbol).toBe("USDCx");
+    expect(pairs[0].minFromAmount).toBe("1");
+
+    const quote = await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "100",
+      maxSlippageBps: 100,
+      integratorId: "edel-storybook",
+      integratorFeeBps: 10,
+    });
+    expect(sentQuoteBody).toEqual({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      amountAtoms: "10000000000",
+      maxSlippageBps: 100,
+      integratorId: "edel-storybook",
+      integratorFeeBps: 10,
+    });
+    expect(quote.quoteId).toBe("quote_live_1");
+    expect(quote.fromAmount).toBe("100");
+    expect(quote.toAmount).toBe("6.6483375");
+    expect(quote.minReceived).toBe("6.58185412");
+    expect(quote.fees.edelRfqFeeBps).toBe(2.5);
+    expect(quote.fees.edelRfqFeeAmount).toBe("0.0016625");
+    expect(quote.fees.integratorFeeBps).toBe(10);
+    expect(quote.fees.integratorFeeAmount).toBe("0.00665");
+    expect(quote.fees.networkFeeAmount).toBe("0");
+    expect(quote.fees.networkFeeAsset).toBe("USDCx");
+    expect(quote.ttlSeconds).toBe(20);
   });
 
   test("hardened swap RFQ defaults maxSlippageBps to 100 (1.0%), validates 1..5000, and supports submit + earnings", async () => {
@@ -335,7 +423,7 @@ describe("EdelClient core & typed REST methods", () => {
         : undefined;
       requests.push({ url, method, body, idem: headers["Idempotency-Key"] });
 
-      if (url.endsWith("/v2/swap/quotes")) {
+      if (url.endsWith("/v2/swaps/quotes")) {
         const quote: SwapQuote = {
           quoteId: "q_hardened_1",
           fromAsset: "CC",

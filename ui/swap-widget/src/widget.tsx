@@ -952,7 +952,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               )}
             </span>
           )}
-          <span className="edel-sw-badge">{network === "mainnet" ? "MainNet" : "TestNet"}</span>
+          <span className="edel-sw-badge">{network === "mainnet" ? "Mainnet" : "Testnet"}</span>
         </span>
       </div>
 

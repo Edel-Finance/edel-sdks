@@ -420,7 +420,7 @@ impl EdelClient {
     }
 
     pub async fn get_swap_pairs(&self) -> Result<Value, EdelError> {
-        self.request::<(), Value>(Method::GET, "/v2/swap/pairs", None, None)
+        self.request::<(), Value>(Method::GET, "/v2/swaps/pairs", None, None)
             .await
     }
 
@@ -434,7 +434,7 @@ impl EdelClient {
         normalized.max_slippage_bps = Some(bps);
         self.request(
             Method::POST,
-            "/v2/swap/quotes",
+            "/v2/swaps/quotes",
             Some(&normalized),
             idempotency_key,
         )
@@ -451,7 +451,7 @@ impl EdelClient {
         normalized.max_slippage_bps = Some(bps);
         self.request(
             Method::POST,
-            "/v2/swap/orders",
+            "/v2/swaps/orders",
             Some(&normalized),
             idempotency_key,
         )
@@ -462,7 +462,7 @@ impl EdelClient {
         let encoded = encode_path_segment("order_id", order_id)?;
         self.request::<(), Value>(
             Method::GET,
-            &format!("/v2/swap/orders/{encoded}"),
+            &format!("/v2/swaps/orders/{encoded}"),
             None,
             None,
         )
@@ -850,7 +850,7 @@ mod tests {
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 seen_requests.push(req.clone());
 
-                let body = if req.starts_with("POST /v2/swap/quotes ") {
+                let body = if req.starts_with("POST /v2/swaps/quotes ") {
                     assert!(req.contains("\"maxSlippageBps\":100"));
                     r#"{"quoteId":"q_rs_1","minAmountOutAtoms":"41382000","maxSlippageBps":100,"priceImpactBps":14,"estimatedSeconds":8,"ttlSeconds":20}"#
                 } else if req.starts_with("POST /v2/swaps/orders/swap_rs_1/submit ") {
@@ -1033,7 +1033,7 @@ mod tests {
         );
         assert_eq!(
             lines[1],
-            "GET /v2/swap/orders/..%2Fadmin%3Fforce%3D1%23frag HTTP/1.1"
+            "GET /v2/swaps/orders/..%2Fadmin%3Fforce%3D1%23frag HTTP/1.1"
         );
         assert_eq!(
             lines[2],

@@ -317,14 +317,14 @@ class EdelClient:
     # ---- Typed Swap RFQ Methods ----
 
     async def get_swap_pairs(self) -> Any:
-        return await self.request("GET", "/v2/swap/pairs")
+        return await self.request("GET", "/v2/swaps/pairs")
 
     async def get_swap_quote(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
         return await self.request(
             "POST",
-            "/v2/swap/quotes",
+            "/v2/swaps/quotes",
             json_body=_with_default_slippage(body),
             idempotency_key=idempotency_key,
         )
@@ -334,14 +334,14 @@ class EdelClient:
     ) -> Any:
         return await self.request(
             "POST",
-            "/v2/swap/orders",
+            "/v2/swaps/orders",
             json_body=_with_default_slippage(body),
             idempotency_key=idempotency_key,
         )
 
     async def get_swap_order(self, order_id: str) -> Any:
         encoded = urllib.parse.quote(order_id, safe="")
-        return await self.request("GET", f"/v2/swap/orders/{encoded}")
+        return await self.request("GET", f"/v2/swaps/orders/{encoded}")
 
     async def submit_swap_order(
         self,
@@ -503,14 +503,14 @@ class SyncEdelClient:
         )
 
     def get_swap_pairs(self) -> Any:
-        return self.request("GET", "/v2/swap/pairs")
+        return self.request("GET", "/v2/swaps/pairs")
 
     def get_swap_quote(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
         return self.request(
             "POST",
-            "/v2/swap/quotes",
+            "/v2/swaps/quotes",
             json_body=_with_default_slippage(body),
             idempotency_key=idempotency_key,
         )
@@ -520,14 +520,14 @@ class SyncEdelClient:
     ) -> Any:
         return self.request(
             "POST",
-            "/v2/swap/orders",
+            "/v2/swaps/orders",
             json_body=_with_default_slippage(body),
             idempotency_key=idempotency_key,
         )
 
     def get_swap_order(self, order_id: str) -> Any:
         encoded = urllib.parse.quote(order_id, safe="")
-        return self.request("GET", f"/v2/swap/orders/{encoded}")
+        return self.request("GET", f"/v2/swaps/orders/{encoded}")
 
     def submit_swap_order(
         self,

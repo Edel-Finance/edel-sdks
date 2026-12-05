@@ -18,7 +18,10 @@ import {
   type OperationCallParams,
 } from "./generated/operations.js";
 import {
+  atomsToDecimal,
   type CreateSwapOrderRequest,
+  DEFAULT_QUOTE_TTL_SECONDS,
+  decimalToAtoms,
   type SubmitSwapOrderRequest,
   type SwapEarningsQuery,
   type SwapEarningsResponse,
@@ -341,25 +344,42 @@ export class EdelClient {
 
   // ---- Typed Swap RFQ REST Methods ----
 
-  getSwapPairs(): Promise<SwapPair[]> {
-    return this.request<SwapPair[]>("/v2/swap/pairs");
+  async getSwapPairs(): Promise<SwapPair[]> {
+    const raw = await this.request<unknown>("/v2/swaps/pairs");
+    const items = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" && Array.isArray((raw as { pairs?: unknown }).pairs)
+        ? (raw as { pairs: unknown[] }).pairs
+        : [];
+    return items.map((entry) => normalizeSwapPair(entry));
   }
 
-  getSwapQuote(body: SwapQuoteRequest, idempotencyKey?: string): Promise<SwapQuote> {
+  async getSwapQuote(body: SwapQuoteRequest, idempotencyKey?: string): Promise<SwapQuote> {
     const maxSlippageBps = validateMaxSlippageBps(body.maxSlippageBps ?? body.slippageBps);
-    return this.request<SwapQuote>("/v2/swap/quotes", {
+    const amountAtoms = body.amountAtoms ?? decimalToAtoms(body.fromAmount);
+    const payload: Record<string, unknown> = {
+      fromAsset: body.fromAsset,
+      toAsset: body.toAsset,
+      amountAtoms,
+      maxSlippageBps,
+    };
+    if (body.integratorId) {
+      payload.integratorId = body.integratorId;
+    }
+    if (body.integratorFeeBps !== undefined) {
+      payload.integratorFeeBps = body.integratorFeeBps;
+    }
+    const raw = await this.request<unknown>("/v2/swaps/quotes", {
       method: "POST",
-      body: {
-        ...body,
-        maxSlippageBps,
-      },
+      body: payload,
       idempotencyKey,
     });
+    return normalizeSwapQuote(raw);
   }
 
-  createSwapOrder(body: CreateSwapOrderRequest, idempotencyKey?: string): Promise<SwapOrder> {
+  async createSwapOrder(body: CreateSwapOrderRequest, idempotencyKey?: string): Promise<SwapOrder> {
     const maxSlippageBps = validateMaxSlippageBps(body.maxSlippageBps);
-    return this.request<SwapOrder>("/v2/swap/orders", {
+    const raw = await this.request<unknown>("/v2/swaps/orders", {
       method: "POST",
       body: {
         ...body,
@@ -367,22 +387,28 @@ export class EdelClient {
       },
       idempotencyKey,
     });
+    return unwrapSwapOrder(raw);
   }
 
-  getSwapOrder(orderId: string): Promise<SwapOrder> {
-    return this.request<SwapOrder>(`/v2/swap/orders/${encodeURIComponent(orderId)}`);
+  async getSwapOrder(orderId: string): Promise<SwapOrder> {
+    const raw = await this.request<unknown>(`/v2/swaps/orders/${encodeURIComponent(orderId)}`);
+    return unwrapSwapOrder(raw);
   }
 
-  submitSwapOrder(
+  async submitSwapOrder(
     swapId: string,
     body: SubmitSwapOrderRequest = {},
     idempotencyKey?: string,
   ): Promise<SwapOrder> {
-    return this.request<SwapOrder>(`/v2/swaps/orders/${encodeURIComponent(swapId)}/submit`, {
-      method: "POST",
-      body,
-      idempotencyKey,
-    });
+    const raw = await this.request<unknown>(
+      `/v2/swaps/orders/${encodeURIComponent(swapId)}/submit`,
+      {
+        method: "POST",
+        body,
+        idempotencyKey,
+      },
+    );
+    return unwrapSwapOrder(raw);
   }
 
   getSwapEarnings(query?: SwapEarningsQuery): Promise<SwapEarningsResponse> {
@@ -668,6 +694,169 @@ function safeJsonParse(raw: string): unknown {
   } catch {
     return raw;
   }
+}
+
+function normalizeSwapPair(raw: unknown): SwapPair {
+  const entry = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  if (
+    entry.fromAsset &&
+    typeof entry.fromAsset === "object" &&
+    entry.toAsset &&
+    typeof entry.toAsset === "object"
+  ) {
+    return entry as unknown as SwapPair;
+  }
+  const baseSymbol = typeof entry.baseAsset === "string" ? entry.baseAsset : "";
+  const quoteSymbol = typeof entry.quoteAsset === "string" ? entry.quoteAsset : "";
+  const minAtoms = typeof entry.minQuantityAtoms === "string" ? entry.minQuantityAtoms : "0";
+  const maxAtoms = typeof entry.maxSellBaseAtoms === "string" ? entry.maxSellBaseAtoms : "0";
+  return {
+    pairId:
+      typeof entry.pairId === "string" && entry.pairId.length > 0
+        ? entry.pairId
+        : `${baseSymbol}/${quoteSymbol}`,
+    fromAsset: {
+      symbol: baseSymbol,
+      name: baseSymbol,
+      decimals: 8,
+      chain: "canton",
+    },
+    toAsset: {
+      symbol: quoteSymbol,
+      name: quoteSymbol,
+      decimals: 8,
+      chain: "canton",
+    },
+    minFromAmount: atomsToDecimal(minAtoms),
+    maxFromAmount: atomsToDecimal(maxAtoms),
+    active: entry.active !== false && entry.halted !== true,
+  };
+}
+
+function normalizeSwapQuote(raw: unknown): SwapQuote {
+  const unwrapped =
+    raw &&
+    typeof raw === "object" &&
+    "quote" in raw &&
+    (raw as { quote?: unknown }).quote &&
+    typeof (raw as { quote?: unknown }).quote === "object"
+      ? ((raw as { quote: Record<string, unknown> }).quote as Record<string, unknown>)
+      : ((raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>);
+
+  // Already normalized SwapQuote shape (e.g. unit tests / mocks)
+  if (
+    typeof unwrapped.toAmount === "string" &&
+    typeof unwrapped.rate === "string" &&
+    unwrapped.fees &&
+    typeof unwrapped.fees === "object"
+  ) {
+    return unwrapped as unknown as SwapQuote;
+  }
+
+  const fromAsset = typeof unwrapped.fromAsset === "string" ? unwrapped.fromAsset : "";
+  const toAsset = typeof unwrapped.toAsset === "string" ? unwrapped.toAsset : "";
+  const fromAmount =
+    typeof unwrapped.fromAmount === "string"
+      ? unwrapped.fromAmount
+      : typeof unwrapped.fromAmountAtoms === "string"
+        ? atomsToDecimal(unwrapped.fromAmountAtoms)
+        : "0";
+  const toAmount =
+    typeof unwrapped.toAmount === "string"
+      ? unwrapped.toAmount
+      : typeof unwrapped.toAmountAtoms === "string"
+        ? atomsToDecimal(unwrapped.toAmountAtoms)
+        : "0";
+  const minAmountOutAtoms =
+    typeof unwrapped.minAmountOutAtoms === "string" ? unwrapped.minAmountOutAtoms : undefined;
+  const minReceived =
+    typeof unwrapped.minReceived === "string"
+      ? unwrapped.minReceived
+      : minAmountOutAtoms
+        ? atomsToDecimal(minAmountOutAtoms)
+        : toAmount;
+
+  const fromNum = Number(fromAmount);
+  const toNum = Number(toAmount);
+  const computedRate =
+    fromNum > 0 && Number.isFinite(toNum / fromNum)
+      ? Number((toNum / fromNum).toPrecision(6)).toString()
+      : "0";
+
+  const fb = (
+    unwrapped.feeBreakdown && typeof unwrapped.feeBreakdown === "object"
+      ? unwrapped.feeBreakdown
+      : {}
+  ) as Record<string, unknown>;
+
+  const spotTakerAtoms =
+    typeof fb.spotTakerFeeAtoms === "string" && /^\d+$/.test(fb.spotTakerFeeAtoms)
+      ? BigInt(fb.spotTakerFeeAtoms)
+      : 0n;
+  const rfqAtoms =
+    typeof fb.rfqFeeAtoms === "string" && /^\d+$/.test(fb.rfqFeeAtoms)
+      ? BigInt(fb.rfqFeeAtoms)
+      : 0n;
+  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString());
+  const edelRfqFeeBps =
+    (typeof fb.spotTakerFeeBps === "number" ? fb.spotTakerFeeBps : 0) +
+    (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
+  const networkFeeAmount =
+    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms) : "0";
+  const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : toAsset;
+  const integratorFeeAmount =
+    typeof fb.integratorFeeAtoms === "string" ? atomsToDecimal(fb.integratorFeeAtoms) : "0";
+  const integratorFeeBps = typeof fb.integratorFeeBps === "number" ? fb.integratorFeeBps : 0;
+
+  const ttlMs = typeof unwrapped.ttlMs === "number" ? unwrapped.ttlMs : undefined;
+  const ttlSeconds =
+    typeof unwrapped.ttlSeconds === "number"
+      ? unwrapped.ttlSeconds
+      : ttlMs
+        ? Math.max(1, Math.round(ttlMs / 1000))
+        : DEFAULT_QUOTE_TTL_SECONDS;
+
+  return {
+    quoteId: typeof unwrapped.quoteId === "string" ? unwrapped.quoteId : "",
+    fromAsset,
+    toAsset,
+    fromAmount,
+    toAmount,
+    rate: typeof unwrapped.rate === "string" ? unwrapped.rate : computedRate,
+    minReceived,
+    minAmountOutAtoms,
+    maxSlippageBps:
+      typeof unwrapped.maxSlippageBps === "number" ? unwrapped.maxSlippageBps : undefined,
+    priceImpactBps: typeof unwrapped.priceImpactBps === "number" ? unwrapped.priceImpactBps : 0,
+    estimatedSeconds:
+      typeof unwrapped.estimatedSeconds === "number" ? unwrapped.estimatedSeconds : undefined,
+    fees: {
+      edelRfqFeeAmount,
+      edelRfqFeeBps,
+      networkFeeAmount,
+      networkFeeAsset,
+      integratorFeeAmount,
+      integratorFeeBps,
+    },
+    expiresAtEpochMs:
+      typeof unwrapped.expiresAtEpochMs === "number"
+        ? unwrapped.expiresAtEpochMs
+        : Date.now() + ttlSeconds * 1000,
+    ttlSeconds,
+  };
+}
+
+function unwrapSwapOrder(raw: unknown): SwapOrder {
+  if (
+    raw &&
+    typeof raw === "object" &&
+    "order" in raw &&
+    (raw as { order?: unknown }).order &&
+    typeof (raw as { order?: unknown }).order === "object"
+  ) {
+    return (raw as { order: SwapOrder }).order;
+  }
+  return raw as SwapOrder;
 }
 
 /**

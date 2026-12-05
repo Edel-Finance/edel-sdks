@@ -93,9 +93,9 @@ def test_sync_client_market_and_swap_methods() -> None:
         visited.append(str(request.url))
         if request.url.path == "/v2/markets":
             return httpx.Response(200, json=[{"symbol": "CC/USDCx"}])
-        if request.url.path == "/v2/swap/pairs":
+        if request.url.path == "/v2/swaps/pairs":
             return httpx.Response(200, json=[{"pairId": "CC-USDCx"}])
-        if request.url.path == "/v2/swap/orders/ord_7":
+        if request.url.path == "/v2/swaps/orders/ord_7":
             return httpx.Response(200, json={"orderId": "ord_7", "status": "settled"})
         return httpx.Response(200, json={})
 
@@ -107,8 +107,8 @@ def test_sync_client_market_and_swap_methods() -> None:
 
     assert visited == [
         "https://mainnet.edel-api.xyz/v2/markets",
-        "https://mainnet.edel-api.xyz/v2/swap/pairs",
-        "https://mainnet.edel-api.xyz/v2/swap/orders/ord_7",
+        "https://mainnet.edel-api.xyz/v2/swaps/pairs",
+        "https://mainnet.edel-api.xyz/v2/swaps/orders/ord_7",
     ]
 
 
@@ -202,7 +202,7 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode()) if request.content else None
         seen.append((request.method, str(request.url), body))
-        if request.url.path == "/v2/swap/quotes":
+        if request.url.path == "/v2/swaps/quotes":
             return httpx.Response(
                 200,
                 json={
@@ -248,7 +248,7 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
 
     assert seen[0] == (
         "POST",
-        "https://mainnet.edel-api.xyz/v2/swap/quotes",
+        "https://mainnet.edel-api.xyz/v2/swaps/quotes",
         {
             "fromAsset": "CC",
             "toAsset": "USDCx",
