@@ -5,8 +5,8 @@ const preview: Preview = {
     layout: "centered",
     backgrounds: {
       options: {
-        alpineDark: { name: "Alpine Forest Dark", value: "#050d0a" },
-        alpineLight: { name: "Alpine Forest Light", value: "#eef4f1" },
+        alpineDark: { name: "Alpine Forest Dark", value: "#020c0a" },
+        alpineLight: { name: "Alpine Forest Light", value: "#e7eeec" },
       },
     },
   },
