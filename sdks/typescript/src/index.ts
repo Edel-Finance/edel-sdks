@@ -176,7 +176,7 @@ export class EdelClient {
     }
 
     if (MUTATING_METHODS.has(method)) {
-      headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
+      headers["Idempotency-Key"] = options.idempotencyKey ?? generateUuidV4();
     }
 
     let lastError: unknown;
@@ -520,7 +520,7 @@ export class EdelRealtimeClient {
         JSON.stringify({
           type: "unsubscribe",
           version: "realtime-contract/v1",
-          request_id: crypto.randomUUID(),
+          request_id: generateUuidV4(),
           channel: sub.channel,
           market_id: sub.marketId,
           account_id: sub.accountId,
@@ -619,7 +619,7 @@ export class EdelRealtimeClient {
       JSON.stringify({
         type: "subscribe",
         version: "realtime-contract/v1",
-        request_id: crypto.randomUUID(),
+        request_id: generateUuidV4(),
         channel: sub.channel,
         market_id: sub.marketId,
         account_id: sub.accountId,
@@ -667,4 +667,30 @@ function safeJsonParse(raw: string): unknown {
   } catch {
     return raw;
   }
+}
+
+/**
+ * Generate an RFC 4122 v4 UUID safely across secure HTTPS contexts,
+ * non-HTTPS HTTP origins (such as LAN/Tailscale previews), and embedded WebViews
+ * where `crypto.randomUUID` may be undefined.
+ */
+export function generateUuidV4(): string {
+  const cryptoObj = globalThis.crypto;
+  if (typeof cryptoObj?.randomUUID === "function") {
+    return cryptoObj.randomUUID();
+  }
+  if (typeof cryptoObj?.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    cryptoObj.getRandomValues(bytes);
+    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+    bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  }
+  const ts = Date.now().toString(16).padStart(12, "0");
+  const randHex = () =>
+    Math.floor(Math.random() * 0x10000)
+      .toString(16)
+      .padStart(4, "0");
+  return `${ts.slice(0, 8)}-${ts.slice(8, 12)}-4${randHex().slice(1)}-${(8 + Math.floor(Math.random() * 4)).toString(16)}${randHex().slice(1)}-${randHex()}${randHex()}${randHex()}`;
 }

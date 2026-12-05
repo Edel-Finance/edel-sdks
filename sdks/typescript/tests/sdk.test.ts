@@ -6,6 +6,7 @@ import {
   EdelApiError,
   EdelClient,
   EdelRealtimeClient,
+  generateUuidV4,
   NETWORK_ENDPOINTS,
   proto,
   type SwapOrder,
@@ -116,6 +117,57 @@ describe("EdelClient core & typed REST methods", () => {
     expect(calls[0].headers.Authorization).toBe("Bearer edel_test_secret");
     expect(calls[0].headers["Idempotency-Key"]).toBeTruthy();
     expect(calls[0].headers["Idempotency-Key"]).toBe(calls[1].headers["Idempotency-Key"]);
+  });
+
+  test("generates RFC 4122 v4 Idempotency-Key when crypto.randomUUID is unavailable", async () => {
+    const uuidV4Pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+    const realCrypto = globalThis.crypto;
+
+    try {
+      // Simulate non-HTTPS browser context where getRandomValues exists but randomUUID is undefined
+      Object.defineProperty(globalThis, "crypto", {
+        configurable: true,
+        writable: true,
+        value: {
+          getRandomValues: (arr: Uint8Array) => realCrypto.getRandomValues(arr),
+        },
+      });
+
+      const observedKeys: string[] = [];
+      const fakeFetch: typeof fetch = (async (_input, init) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        observedKeys.push(headers["Idempotency-Key"] ?? "");
+        return mockJsonResponse({ quoteId: "q_http_1", toAmount: "41.80" }, 200);
+      }) as typeof fetch;
+
+      const client = new EdelClient({ fetchImpl: fakeFetch });
+      await client.getSwapQuote({ fromAsset: "CC", toAsset: "USDCx", fromAmount: "100" });
+
+      expect(observedKeys).toHaveLength(1);
+      expect(observedKeys[0]).toMatch(uuidV4Pattern);
+      expect(generateUuidV4()).toMatch(uuidV4Pattern);
+
+      // Simulate minimal environment where globalThis.crypto is completely unavailable
+      Object.defineProperty(globalThis, "crypto", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+
+      const fallbackId = generateUuidV4();
+      expect(fallbackId).toMatch(uuidV4Pattern);
+    } finally {
+      if (originalCryptoDescriptor) {
+        Object.defineProperty(globalThis, "crypto", originalCryptoDescriptor);
+      } else {
+        Object.defineProperty(globalThis, "crypto", {
+          configurable: true,
+          writable: true,
+          value: realCrypto,
+        });
+      }
+    }
   });
 
   test("does not retry non-retryable 400 errors and throws EdelApiError", async () => {

@@ -12,6 +12,7 @@ import {
 } from "@edel-finance/sdk";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EdelBrandMark, TokenLogo } from "./logos.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 
 export const SWAP_STATUS_STEPS: ReadonlyArray<{ status: SwapOrderStatus; label: string }> = [
@@ -22,7 +23,17 @@ export const SWAP_STATUS_STEPS: ReadonlyArray<{ status: SwapOrderStatus; label: 
   { status: "settled", label: "Settled" },
 ];
 
-export const DEFAULT_SWAP_ASSETS = ["CC", "USDCx", "ETH", "BTC"] as const;
+export const DEFAULT_SWAP_ASSETS = [
+  "CC",
+  "USDCx",
+  "EDELx",
+  "NVDAe",
+  "SPYe",
+  "QQQe",
+  "SPCXe",
+  "ANTe",
+  "TTWOe",
+] as const;
 
 /** Alpine Forest II slippage presets: 1.0% (default), 2.0%, 3.0%. */
 export const SLIPPAGE_PRESETS_BPS = [100, 200, 300] as const;
@@ -121,6 +132,109 @@ export function formatBps(bps: number): string {
 
 export function formatPresetPercent(bps: number): string {
   return `${(bps / 100).toFixed(1)}%`;
+}
+
+interface TokenSelectorProps {
+  ariaLabel: string;
+  value: string;
+  options: readonly string[];
+  onChange: (next: string) => void;
+  testId: string;
+}
+
+function TokenSelector({ ariaLabel, value, options, onChange, testId }: TokenSelectorProps) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+      if (path.length > 0 ? !path.includes(container) : !container.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="edel-sw-token-picker" ref={containerRef} data-testid={testId}>
+      <button
+        type="button"
+        className="edel-sw-token-trigger"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        data-selected-asset={value}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <TokenLogo symbol={value} size={22} className="edel-sw-token-icon" />
+        <span className="edel-sw-token-symbol">{value}</span>
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className="edel-sw-token-chevron"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path
+            d="M3 4.5L6 7.5L9 4.5"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="edel-sw-token-menu" role="listbox" aria-label={ariaLabel}>
+          {options.map((sym) => {
+            const selected = sym === value;
+            return (
+              <button
+                key={sym}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className="edel-sw-token-option"
+                data-token-option={sym}
+                onClick={() => {
+                  onChange(sym);
+                  setOpen(false);
+                }}
+              >
+                <span className="edel-sw-token-option-main">
+                  <TokenLogo symbol={sym} size={20} className="edel-sw-token-icon" />
+                  <span>{sym}</span>
+                </span>
+                {selected && (
+                  <span className="edel-sw-token-check" aria-hidden="true">
+                    ✓
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function EdelSwapWidget(props: EdelSwapWidgetProps) {
@@ -405,7 +519,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       <style>{getIsolatedWidgetCss(theme)}</style>
 
       <div className="edel-sw-header">
-        <span className="edel-sw-title">Edel Swap</span>
+        <span className="edel-sw-brand">
+          <EdelBrandMark size={22} className="edel-sw-brand-mark" />
+          <span className="edel-sw-title">Edel Swap</span>
+        </span>
         <span className="edel-sw-badge">{network === "mainnet" ? "MainNet" : "TestNet"}</span>
       </div>
 
@@ -420,18 +537,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             onChange={(e) => setFromAmount(e.target.value)}
             placeholder="0.00"
           />
-          <select
-            aria-label="From asset"
-            className="edel-sw-select"
+          <TokenSelector
+            ariaLabel="From asset"
+            testId="from-asset-selector"
             value={fromAsset}
-            onChange={(e) => setFromAsset(e.target.value)}
-          >
-            {assetSymbols.map((sym) => (
-              <option key={sym} value={sym}>
-                {sym}
-              </option>
-            ))}
-          </select>
+            options={assetSymbols}
+            onChange={setFromAsset}
+          />
         </div>
       </div>
 
@@ -455,18 +567,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             readOnly
             value={loadingQuote ? "..." : (quote?.toAmount ?? "0.00")}
           />
-          <select
-            aria-label="To asset"
-            className="edel-sw-select"
+          <TokenSelector
+            ariaLabel="To asset"
+            testId="to-asset-selector"
             value={toAsset}
-            onChange={(e) => setToAsset(e.target.value)}
-          >
-            {assetSymbols.map((sym) => (
-              <option key={sym} value={sym}>
-                {sym}
-              </option>
-            ))}
-          </select>
+            options={assetSymbols}
+            onChange={setToAsset}
+          />
         </div>
       </div>
 

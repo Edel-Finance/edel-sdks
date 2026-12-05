@@ -16,6 +16,15 @@ export {
   type WidgetRootLike,
 } from "./embed.js";
 export {
+  EdelBrandMark,
+  type EdelBrandMarkProps,
+  getTokenMonogram,
+  KNOWN_TOKEN_LOGO_SYMBOLS,
+  type KnownTokenLogoSymbol,
+  TokenLogo,
+  type TokenLogoProps,
+} from "./logos.js";
+export {
   ALPINE_FOREST_THEMES,
   type AlpineThemeTokens,
   getIsolatedWidgetCss,

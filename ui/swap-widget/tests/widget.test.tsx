@@ -7,14 +7,18 @@ import {
   buildSwapWidgetUrl,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
+  EdelBrandMark,
   EdelSwapWidget,
   formatBps,
   getIsolatedWidgetCss,
   getStepState,
+  getTokenMonogram,
+  KNOWN_TOKEN_LOGO_SYMBOLS,
   parseCustomSlippagePercent,
   resolveInitialSlippageBps,
   SLIPPAGE_PRESETS_BPS,
   SWAP_STATUS_STEPS,
+  TokenLogo,
 } from "../src/index.js";
 
 const SAMPLE_QUOTE: SwapQuote = {
@@ -229,5 +233,43 @@ describe("@edel-finance/swap-widget", () => {
     expect(snippet.split("\n")).toHaveLength(3);
     expect(snippet).toContain("https://app.edel.finance/embed/swap");
     expect(snippet).toContain("integratorId=supernova");
+  });
+
+  test("renders inline Edel brand mark, bespoke token SVG logos, Alpine Forest II fallback, and custom pill selectors", () => {
+    const widgetHtml = renderToStaticMarkup(
+      <EdelSwapWidget theme="dark" defaultFrom="NVDAe" defaultTo="USDCx" />,
+    );
+
+    expect(widgetHtml).toContain('data-edel-brand-mark="true"');
+    expect(widgetHtml).toContain('data-testid="from-asset-selector"');
+    expect(widgetHtml).toContain('data-testid="to-asset-selector"');
+    expect(widgetHtml).toContain('data-selected-asset="NVDAe"');
+    expect(widgetHtml).toContain('data-selected-asset="USDCx"');
+    expect(widgetHtml).toContain('data-token-logo="NVDAe"');
+    expect(widgetHtml).toContain('data-token-logo="USDCx"');
+    expect(widgetHtml).not.toContain("<select");
+
+    const brandHtml = renderToStaticMarkup(<EdelBrandMark size={24} />);
+    expect(brandHtml).toContain("<svg");
+    expect(brandHtml).toContain('data-edel-brand-mark="true"');
+
+    for (const symbol of KNOWN_TOKEN_LOGO_SYMBOLS) {
+      const svgHtml = renderToStaticMarkup(<TokenLogo symbol={symbol} size={22} />);
+      expect(svgHtml).toContain("<svg");
+      expect(svgHtml).toContain(`data-token-logo="${symbol}"`);
+      expect(svgHtml).not.toContain("data-token-logo-fallback");
+    }
+
+    const fallbackHtml = renderToStaticMarkup(<TokenLogo symbol="TSLAe" size={22} />);
+    expect(fallbackHtml).toContain('data-token-logo="TSLAe"');
+    expect(fallbackHtml).toContain('data-token-logo-fallback="true"');
+    expect(fallbackHtml).toContain("TSL");
+    expect(getTokenMonogram("TSLAe")).toBe("TSL");
+    expect(getTokenMonogram("USDCx")).toBe("USD");
+
+    const css = getIsolatedWidgetCss("dark");
+    expect(css).toContain(".edel-sw-token-trigger");
+    expect(css).toContain(".edel-sw-token-menu");
+    expect(css).toContain("#52E0A8");
   });
 });
