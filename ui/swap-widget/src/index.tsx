@@ -47,8 +47,11 @@ export {
   type SwapWidgetTheme,
 } from "./theme.js";
 export {
+  createLoopWalletAdapter,
   createSupaWalletAdapter,
   formatPartyId,
+  LOOP_WALLET_INSTALL_URL,
+  LoopWalletNotFoundError,
   SUPA_WALLET_INSTALL_URL,
   SupaWalletNotFoundError,
   type SwapWidgetAllocationInstructions,
