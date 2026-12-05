@@ -761,6 +761,41 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-size: 11px;
   font-weight: 500;
 }
+.edel-sw-quote-ttl[data-expired="true"] {
+  background: ${t.dangerSoft};
+  color: ${t.danger};
+}
+@keyframes edel-sw-live-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+.edel-sw-quote-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(${t.accentRgb}, 0.12);
+  color: ${t.success};
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.edel-sw-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: ${t.success};
+  flex-shrink: 0;
+  animation: edel-sw-live-pulse 2s ease-in-out infinite;
+}
 .edel-sw-quote-chevron {
   display: block;
   flex-shrink: 0;

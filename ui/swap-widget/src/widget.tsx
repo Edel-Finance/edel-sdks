@@ -226,6 +226,212 @@ export function filterTokenOptions(
   });
 }
 
+function normalizeMarketKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[/_]/g, "-");
+}
+
+function parsePositiveNumber(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  return null;
+}
+
+function extractBookTopPrice(side: unknown): number | null {
+  if (!Array.isArray(side) || side.length === 0) return null;
+  const first = side[0];
+  if (Array.isArray(first) && first.length > 0) {
+    return parsePositiveNumber(first[0]);
+  }
+  if (first && typeof first === "object") {
+    const rec = first as Record<string, unknown>;
+    return parsePositiveNumber(rec.price ?? rec.px ?? rec.p);
+  }
+  return null;
+}
+
+function formatLiveDecimal(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1) {
+    const rounded = Number(value.toFixed(4));
+    return rounded.toString();
+  }
+  return Number(value.toPrecision(6)).toString();
+}
+
+export interface ResolvedSpotMarket {
+  marketId: string;
+  inverted: boolean;
+}
+
+/**
+ * Resolve the canonical Edel Spot market ID and quote direction for a swap pair.
+ */
+export function resolveSpotMarketForPair(
+  fromAsset: string,
+  toAsset: string,
+  markets: readonly MarketSummary[] = [],
+): ResolvedSpotMarket {
+  const fromUpper = fromAsset.trim().toUpperCase();
+  const toUpper = toAsset.trim().toUpperCase();
+
+  for (const market of markets) {
+    const base = typeof market.base === "string" ? market.base.trim().toUpperCase() : "";
+    const quote = typeof market.quote === "string" ? market.quote.trim().toUpperCase() : "";
+    const marketId =
+      typeof market.id === "string" && market.id.trim().length > 0
+        ? market.id.trim()
+        : market.symbol.replace(/\//g, "-");
+    if (base === fromUpper && quote === toUpper) {
+      return { marketId, inverted: false };
+    }
+    if (base === toUpper && quote === fromUpper) {
+      return { marketId, inverted: true };
+    }
+  }
+
+  if (fromUpper === "USDCX") {
+    return { marketId: `${toAsset}-${fromAsset}`, inverted: true };
+  }
+  return { marketId: `${fromAsset}-${toAsset}`, inverted: false };
+}
+
+const LIVE_PRICE_CHANNELS = new Set([
+  "market.ticker",
+  "spot.orderbook",
+  "market.orderbook",
+  "market.book",
+  "market.price",
+  "markets.prices",
+  "swap.quote",
+]);
+
+/**
+ * Extract a live execution rate (`toAsset` per 1 `fromAsset`) from an
+ * `edel-realtime` WebSocket frame (`market.ticker`, `spot.orderbook`, or `swap.quote`).
+ */
+export function extractLivePriceFromFrame(
+  frame: unknown,
+  fromAsset: string,
+  toAsset: string,
+  marketId: string,
+  inverted: boolean,
+): number | null {
+  if (!frame || typeof frame !== "object") return null;
+  const record = frame as Record<string, unknown>;
+  const channel = typeof record.channel === "string" ? record.channel : undefined;
+  if (channel && !LIVE_PRICE_CHANNELS.has(channel)) {
+    return null;
+  }
+
+  const payload =
+    record.payload && typeof record.payload === "object"
+      ? (record.payload as Record<string, unknown>)
+      : record.data && typeof record.data === "object"
+        ? (record.data as Record<string, unknown>)
+        : record;
+
+  // Direct swap.quote channel frame
+  if (channel === "swap.quote" || (payload.fromAsset && payload.toAsset && payload.rate)) {
+    const frameFrom = typeof payload.fromAsset === "string" ? payload.fromAsset.toUpperCase() : "";
+    const frameTo = typeof payload.toAsset === "string" ? payload.toAsset.toUpperCase() : "";
+    if (
+      (!frameFrom || frameFrom === fromAsset.toUpperCase()) &&
+      (!frameTo || frameTo === toAsset.toUpperCase())
+    ) {
+      const directRate = parsePositiveNumber(payload.rate);
+      if (directRate !== null) return directRate;
+    }
+  }
+
+  // Verify market identity if present on frame or payload
+  const expectedKey = normalizeMarketKey(marketId);
+  const frameMarketRaw =
+    (typeof record.market_id === "string" && record.market_id) ||
+    (typeof record.marketId === "string" && record.marketId) ||
+    (typeof payload.market_id === "string" && payload.market_id) ||
+    (typeof payload.marketId === "string" && payload.marketId) ||
+    (typeof payload.symbol === "string" && payload.symbol) ||
+    "";
+  if (frameMarketRaw && normalizeMarketKey(frameMarketRaw) !== expectedKey) {
+    return null;
+  }
+
+  const bestBid =
+    parsePositiveNumber(payload.bid ?? payload.bestBid ?? payload.best_bid) ??
+    extractBookTopPrice(payload.bids);
+  const bestAsk =
+    parsePositiveNumber(payload.ask ?? payload.bestAsk ?? payload.best_ask) ??
+    extractBookTopPrice(payload.asks);
+  const mid =
+    parsePositiveNumber(payload.mid ?? payload.midPrice ?? payload.mid_price) ??
+    (bestBid !== null && bestAsk !== null ? (bestBid + bestAsk) / 2 : null);
+  const last = parsePositiveNumber(
+    payload.last ?? payload.lastPrice ?? payload.last_price ?? payload.price ?? payload.markPrice,
+  );
+
+  const spotPrice = inverted
+    ? (bestAsk ?? mid ?? last ?? bestBid)
+    : (bestBid ?? mid ?? last ?? bestAsk);
+  if (spotPrice === null) return null;
+
+  const rate = inverted ? 1 / spotPrice : spotPrice;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+/**
+ * Recalculate a browsing `SwapQuote` in place when a live WebSocket price tick arrives.
+ */
+export function recalculateQuoteWithLiveRate(
+  quote: SwapQuote,
+  liveRate: number,
+  maxSlippageBps: number,
+): SwapQuote {
+  const fromNum = Number(quote.fromAmount);
+  if (!Number.isFinite(liveRate) || liveRate <= 0 || !Number.isFinite(fromNum) || fromNum <= 0) {
+    return quote;
+  }
+
+  const prevRate = Number(quote.rate);
+  const scale = Number.isFinite(prevRate) && prevRate > 0 ? liveRate / prevRate : null;
+  const toAmountNum = fromNum * liveRate;
+  const minReceivedNum = toAmountNum * (1 - maxSlippageBps / 10_000);
+
+  let nextMinAmountOutAtoms = quote.minAmountOutAtoms;
+  if (scale !== null && quote.minAmountOutAtoms && /^\d+$/.test(quote.minAmountOutAtoms)) {
+    const scaledAtoms = Math.max(0, Math.floor(Number(quote.minAmountOutAtoms) * scale));
+    if (Number.isFinite(scaledAtoms)) {
+      nextMinAmountOutAtoms = String(scaledAtoms);
+    }
+  }
+
+  const edelRfqFeeAmount =
+    quote.fees.edelRfqFeeBps > 0
+      ? formatLiveDecimal(toAmountNum * (quote.fees.edelRfqFeeBps / 10_000))
+      : quote.fees.edelRfqFeeAmount;
+  const integratorFeeAmount =
+    quote.fees.integratorFeeBps > 0
+      ? formatLiveDecimal(toAmountNum * (quote.fees.integratorFeeBps / 10_000))
+      : quote.fees.integratorFeeAmount;
+
+  return {
+    ...quote,
+    rate: formatLiveDecimal(liveRate),
+    toAmount: formatLiveDecimal(toAmountNum),
+    minReceived: formatLiveDecimal(minReceivedNum),
+    minAmountOutAtoms: nextMinAmountOutAtoms,
+    fees: {
+      ...quote.fees,
+      edelRfqFeeAmount,
+      integratorFeeAmount,
+    },
+  };
+}
+
 interface TokenPickerButtonProps {
   ariaLabel: string;
   value: string;
@@ -454,6 +660,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const isInitialPreset = (SLIPPAGE_PRESETS_BPS as readonly number[]).includes(initialSlippage);
 
   const [pairs, setPairs] = useState<SwapPair[]>([]);
+  const [markets, setMarkets] = useState<MarketSummary[]>([]);
   const [logoUrls, setLogoUrls] = useState<Record<string, string>>(() => ({
     ...initialLogoUrls,
   }));
@@ -561,9 +768,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       client
         .getMarkets()
         .catch(() => [])
-        .then((markets) => {
-          if (!active || !Array.isArray(markets)) return;
-          const next = extractMarketLogoUrls(markets);
+        .then((fetchedMarkets) => {
+          if (!active || !Array.isArray(fetchedMarkets)) return;
+          setMarkets(fetchedMarkets);
+          const next = extractMarketLogoUrls(fetchedMarkets);
           if (Object.keys(next).length > 0) {
             setLogoUrls((prev) => ({ ...prev, ...next }));
           }
@@ -631,20 +839,78 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     onError,
   ]);
 
-  // Countdown quote TTL (20s default window)
+  const activeOrderId = order?.swapId ?? order?.orderId;
+  const activeOrderStatus = order?.status;
+  const isFirmReviewOrder =
+    order !== null && (order.status === "quoted" || order.status === "awaiting_lock");
+
+  const { marketId: spotMarketId, inverted: spotMarketInverted } = useMemo(
+    () => resolveSpotMarketForPair(fromAsset, toAsset, markets),
+    [fromAsset, toAsset, markets],
+  );
+  const maxSlippageBpsRef = useRef(maxSlippageBps);
+  maxSlippageBpsRef.current = maxSlippageBps;
+
+  // Subscribe to live WebSocket market ticks while browsing (zero REST polling)
   useEffect(() => {
-    if (!quote) return;
+    if (order !== null || fromAsset === toAsset || typeof client.realtime !== "function") {
+      return;
+    }
+
+    const rt = client.realtime();
+    const unsubs: Array<() => void> = [];
+
+    if (typeof rt.subscribe === "function") {
+      unsubs.push(rt.subscribe({ channel: "market.ticker", marketId: spotMarketId }));
+      unsubs.push(rt.subscribe({ channel: "spot.orderbook", marketId: spotMarketId }));
+      unsubs.push(rt.subscribe({ channel: "swap.quote", marketId: spotMarketId }));
+    }
+
+    if (typeof rt.onMessage === "function") {
+      unsubs.push(
+        rt.onMessage((frame) => {
+          const liveRate = extractLivePriceFromFrame(
+            frame,
+            fromAsset,
+            toAsset,
+            spotMarketId,
+            spotMarketInverted,
+          );
+          if (liveRate === null) return;
+          setQuote((prev) =>
+            prev ? recalculateQuoteWithLiveRate(prev, liveRate, maxSlippageBpsRef.current) : prev,
+          );
+        }),
+      );
+    }
+
+    if (typeof rt.connect === "function") {
+      rt.connect();
+    }
+
+    return () => {
+      for (const unsub of unsubs) {
+        unsub();
+      }
+      if (typeof rt.close === "function") {
+        rt.close();
+      }
+    };
+  }, [client, order, fromAsset, toAsset, spotMarketId, spotMarketInverted]);
+
+  // Countdown firm-quote TTL (20s window) ONLY during Review / Sign step
+  useEffect(() => {
+    if (!isFirmReviewOrder) return;
+    const expiryMs = order?.expiresAtEpochMs ?? quote?.expiresAtEpochMs;
+    if (!expiryMs) return;
     const tick = () => {
-      const secs = Math.max(0, Math.ceil((quote.expiresAtEpochMs - Date.now()) / 1000));
+      const secs = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
       setRemainingSec(secs);
     };
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [quote]);
-
-  const activeOrderId = order?.swapId ?? order?.orderId;
-  const activeOrderStatus = order?.status;
+  }, [isFirmReviewOrder, order?.expiresAtEpochMs, quote?.expiresAtEpochMs]);
 
   // Subscribe to WebSocket live swap status transitions
   useEffect(() => {
@@ -760,12 +1026,32 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setErrorMessage(null);
     setWalletInstallUrl(null);
     try {
+      let firmQuote = quote;
+      const needsFreshQuote =
+        quote.expiresAtEpochMs <= Date.now() || (order !== null && remainingSec === 0);
+      if (needsFreshQuote) {
+        firmQuote = await client.getSwapQuote({
+          fromAsset,
+          toAsset,
+          fromAmount,
+          maxSlippageBps,
+          integratorId: effectiveIntegratorId,
+          integratorFeeBps,
+          recipientAddress: recipient || undefined,
+        });
+        setQuote(firmQuote);
+        onQuote?.(firmQuote);
+      }
       const created = await client.createSwapOrder({
-        quoteId: quote.quoteId,
+        quoteId: firmQuote.quoteId,
         recipientAddress: recipient || activePartyId || "self",
         maxSlippageBps,
         integratorId: effectiveIntegratorId,
       });
+      const expiryMs = created.expiresAtEpochMs || firmQuote.expiresAtEpochMs;
+      const fallbackTtl = firmQuote.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
+      const secs = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
+      setRemainingSec(secs || fallbackTtl);
       setOrder(created);
       if (created.status === "settled" && completedRef.current !== created.orderId) {
         completedRef.current = created.orderId;
@@ -839,6 +1125,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const orderTerminal =
     order !== null &&
     (order.status === "settled" || order.status === "failed" || order.status === "expired");
+  const showFirmCountdown = order !== null && !orderTerminal;
+  const firmQuoteExpired = orderNeedsSignature && remainingSec === 0;
   const rail = getSwapRailProgress(quote, order);
   const primaryCtaLabel = ctaLabel?.trim() || "Swap";
 
@@ -854,6 +1142,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     ctaText = "Swap again";
     ctaDisabled = false;
     ctaAction = handleResetSwap;
+  } else if (firmQuoteExpired) {
+    ctaText = submitting ? "Refreshing quote..." : primaryCtaLabel;
+    ctaDisabled = submitting;
+    ctaAction = handleSwap;
   } else if (orderNeedsSignature) {
     ctaText = submittingSigned ? "Signing..." : `Sign in ${walletName}`;
     ctaDisabled = submittingSigned;
@@ -870,7 +1162,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         : loadingQuote
           ? "Fetching live quote..."
           : primaryCtaLabel;
-    ctaDisabled = !hasPositiveAmount || !quote || submitting || remainingSec === 0;
+    ctaDisabled = !hasPositiveAmount || !quote || submitting;
     ctaAction = handleSwap;
   }
 
@@ -886,6 +1178,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         text: `Settled ${order.fromAmount} ${order.fromAsset} to ${order.toAmount} ${order.toAsset}`,
         badge: "Settled",
         tone: "success",
+      };
+    } else if (firmQuoteExpired) {
+      statusCaption = {
+        text: "Quote expired \u2014 click Swap to refresh",
+        badge: "Expired",
+        tone: "danger",
       };
     } else if (order.status === "failed" || order.status === "expired") {
       statusCaption = {
@@ -1194,9 +1492,20 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                   {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
                 </span>
               </span>
-              <span className="edel-sw-quote-ttl" data-testid="quote-ttl-countdown">
-                {remainingSec}s
-              </span>
+              {showFirmCountdown ? (
+                <span
+                  className="edel-sw-quote-ttl"
+                  data-testid="quote-ttl-countdown"
+                  data-expired={firmQuoteExpired ? "true" : undefined}
+                >
+                  {firmQuoteExpired ? "Expired" : `${remainingSec}s`}
+                </span>
+              ) : (
+                <span className="edel-sw-quote-live" data-testid="quote-live-badge">
+                  <span className="edel-sw-live-dot" aria-hidden="true" />
+                  <span>Live</span>
+                </span>
+              )}
               <svg
                 width="14"
                 height="14"
@@ -1216,9 +1525,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 />
               </svg>
             </span>
-            <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
-              <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
-            </span>
+            {showFirmCountdown && (
+              <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
+                <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
+              </span>
+            )}
           </button>
 
           {detailsOpen && (
@@ -1270,8 +1581,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 </div>
               )}
               <div className="edel-sw-fee-line">
-                <span>Quote expires in</span>
-                <strong>{remainingSec}s</strong>
+                <span>{showFirmCountdown ? "Quote expires in" : "Price feed"}</span>
+                <strong>
+                  {showFirmCountdown ? (firmQuoteExpired ? "Expired" : `${remainingSec}s`) : "Live"}
+                </strong>
               </div>
             </div>
           )}

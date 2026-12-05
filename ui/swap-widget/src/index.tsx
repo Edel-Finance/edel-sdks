@@ -1,4 +1,13 @@
 export {
+  createSupaSdkWalletAdapter,
+  type SupaSdkAuthState,
+  type SupaSdkBridgeInput,
+  type SupaSdkCantonState,
+  type SupaSdkCantonUser,
+  type SupaSdkSignRawHashInput,
+  type SupaSdkSignRawHashResult,
+} from "./adapters/supa.js";
+export {
   buildSwapWidgetEmbedSnippet,
   buildSwapWidgetUrl,
   EDEL_SWAP_WIDGET_EVENTS,
@@ -53,6 +62,7 @@ export {
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelSwapWidget,
   type EdelSwapWidgetProps,
+  extractLivePriceFromFrame,
   extractMarketLogoUrls,
   filterTokenOptions,
   formatBps,
@@ -60,7 +70,10 @@ export {
   getStepState,
   getSwapRailProgress,
   parseCustomSlippagePercent,
+  type ResolvedSpotMarket,
+  recalculateQuoteWithLiveRate,
   resolveInitialSlippageBps,
+  resolveSpotMarketForPair,
   SLIPPAGE_PRESETS_BPS,
   SWAP_RAIL_STEPS,
   SWAP_STATUS_STEPS,
