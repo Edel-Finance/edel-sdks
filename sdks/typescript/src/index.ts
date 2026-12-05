@@ -7,13 +7,17 @@
  * REST bindings and Protobuf realtime schemas are re-exported under `rest` and `proto`.
  */
 
-import type {
-  CreateSwapOrderRequest,
-  SwapOrder,
-  SwapOrderStatusEvent,
-  SwapPair,
-  SwapQuote,
-  SwapQuoteRequest,
+import {
+  validateMaxSlippageBps,
+  type CreateSwapOrderRequest,
+  type SubmitSwapOrderRequest,
+  type SwapEarningsQuery,
+  type SwapEarningsResponse,
+  type SwapOrder,
+  type SwapOrderStatusEvent,
+  type SwapPair,
+  type SwapQuote,
+  type SwapQuoteRequest,
 } from "./swap.js";
 
 export * from "./swap.js";
@@ -317,23 +321,56 @@ export class EdelClient {
   }
 
   getSwapQuote(body: SwapQuoteRequest, idempotencyKey?: string): Promise<SwapQuote> {
+    const maxSlippageBps = validateMaxSlippageBps(body.maxSlippageBps ?? body.slippageBps);
     return this.request<SwapQuote>("/v2/swap/quotes", {
       method: "POST",
-      body,
+      body: {
+        ...body,
+        maxSlippageBps,
+      },
       idempotencyKey,
     });
   }
 
   createSwapOrder(body: CreateSwapOrderRequest, idempotencyKey?: string): Promise<SwapOrder> {
+    const maxSlippageBps = validateMaxSlippageBps(body.maxSlippageBps);
     return this.request<SwapOrder>("/v2/swap/orders", {
       method: "POST",
-      body,
+      body: {
+        ...body,
+        maxSlippageBps,
+      },
       idempotencyKey,
     });
   }
 
   getSwapOrder(orderId: string): Promise<SwapOrder> {
     return this.request<SwapOrder>(`/v2/swap/orders/${encodeURIComponent(orderId)}`);
+  }
+
+  submitSwapOrder(
+    swapId: string,
+    body: SubmitSwapOrderRequest = {},
+    idempotencyKey?: string,
+  ): Promise<SwapOrder> {
+    return this.request<SwapOrder>(`/v2/swaps/orders/${encodeURIComponent(swapId)}/submit`, {
+      method: "POST",
+      body,
+      idempotencyKey,
+    });
+  }
+
+  getSwapEarnings(query?: SwapEarningsQuery): Promise<SwapEarningsResponse> {
+    return this.request<SwapEarningsResponse>("/v2/swaps/earnings", {
+      query: query
+        ? {
+            integratorId: query.integratorId,
+            fromEpochMs: query.fromEpochMs,
+            toEpochMs: query.toEpochMs,
+            asset: query.asset,
+          }
+        : undefined,
+    });
   }
 
   realtime(options: Omit<EdelRealtimeOptions, "url"> = {}): EdelRealtimeClient {

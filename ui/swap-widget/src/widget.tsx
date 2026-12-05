@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
+  DEFAULT_MAX_SLIPPAGE_BPS,
+  DEFAULT_QUOTE_TTL_SECONDS,
   EdelClient,
+  MAX_SLIPPAGE_BPS,
+  MIN_SLIPPAGE_BPS,
   type EdelNetwork,
   type SwapOrder,
   type SwapOrderStatus,
@@ -20,6 +24,41 @@ export const SWAP_STATUS_STEPS: ReadonlyArray<{ status: SwapOrderStatus; label: 
 
 export const DEFAULT_SWAP_ASSETS = ["CC", "USDCx", "ETH", "BTC"] as const;
 
+/** Alpine Forest II slippage presets: 1.0% (default), 2.0%, 3.0%. */
+export const SLIPPAGE_PRESETS_BPS = [100, 200, 300] as const;
+export const DEFAULT_WIDGET_SLIPPAGE_BPS = DEFAULT_MAX_SLIPPAGE_BPS;
+export const DEFAULT_WIDGET_QUOTE_TTL_SECONDS = DEFAULT_QUOTE_TTL_SECONDS;
+
+/**
+ * Resolve initial slippage in basis points.
+ * Never defaults below 100 bps (1.0%) when omitted or invalid; explicit valid
+ * values within 1..5000 bps are respected.
+ */
+export function resolveInitialSlippageBps(bps?: number): number {
+  if (bps === undefined || !Number.isFinite(bps)) {
+    return DEFAULT_WIDGET_SLIPPAGE_BPS;
+  }
+  const rounded = Math.round(bps);
+  if (rounded < MIN_SLIPPAGE_BPS || rounded > MAX_SLIPPAGE_BPS) {
+    return DEFAULT_WIDGET_SLIPPAGE_BPS;
+  }
+  return rounded;
+}
+
+/**
+ * Parse a user-entered custom slippage percentage string (e.g. "1.5" -> 150 bps).
+ * Returns null if the input is outside 0.01%..50.00% (1..5000 bps).
+ */
+export function parseCustomSlippagePercent(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const pct = Number(trimmed);
+  if (!Number.isFinite(pct) || pct <= 0) return null;
+  const bps = Math.round(pct * 100);
+  if (bps < MIN_SLIPPAGE_BPS || bps > MAX_SLIPPAGE_BPS) return null;
+  return bps;
+}
+
 export interface EdelSwapWidgetProps {
   /** Integrator / partner identifier for fee attribution (SuperNova, Loop, etc.). */
   integratorId?: string;
@@ -37,6 +76,8 @@ export interface EdelSwapWidgetProps {
   defaultFromAsset?: string;
   /** Backwards-compatible alias for defaultTo. */
   defaultToAsset?: string;
+  /** Initial max slippage in basis points (1..5000). Defaults to 100 (1.0%). */
+  defaultMaxSlippageBps?: number;
   /** Optional recipient Canton party / address for settlement. */
   recipientAddress?: string;
   /** Optional integrator fee markup in basis points. */
@@ -49,6 +90,8 @@ export interface EdelSwapWidgetProps {
   initialOrder?: SwapOrder | null;
   /** Callback fired when an active swap reaches the "settled" state. */
   onSwapComplete?: (order: SwapOrder) => void;
+  /** Callback fired when an order is submitted via POST /v2/swaps/orders/:swapId/submit. */
+  onOrderSubmitted?: (order: SwapOrder) => void;
   /** Callback fired on quote or execution errors. */
   onError?: (error: Error) => void;
   /** Additional inline styles applied to the root container. */
@@ -72,6 +115,10 @@ export function formatBps(bps: number): string {
   return `${(bps / 100).toFixed(2)}%`;
 }
 
+export function formatPresetPercent(bps: number): string {
+  return `${(bps / 100).toFixed(1)}%`;
+}
+
 export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const {
     integratorId,
@@ -82,12 +129,14 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     defaultTo,
     defaultFromAsset,
     defaultToAsset,
+    defaultMaxSlippageBps,
     recipientAddress = "",
     integratorFeeBps,
     client: providedClient,
     initialQuote = null,
     initialOrder = null,
     onSwapComplete,
+    onOrderSubmitted,
     onError,
     style,
   } = props;
@@ -98,17 +147,28 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     [providedClient, network],
   );
 
+  const initialSlippage = resolveInitialSlippageBps(defaultMaxSlippageBps);
+  const isInitialPreset = (SLIPPAGE_PRESETS_BPS as readonly number[]).includes(initialSlippage);
+
   const [pairs, setPairs] = useState<SwapPair[]>([]);
   const [fromAsset, setFromAsset] = useState<string>(defaultFrom ?? defaultFromAsset ?? "CC");
   const [toAsset, setToAsset] = useState<string>(defaultTo ?? defaultToAsset ?? "USDCx");
   const [fromAmount, setFromAmount] = useState<string>("100");
-  const [recipient, setRecipient] = useState<string>(recipientAddress);
+  const [recipient] = useState<string>(recipientAddress);
+  const [maxSlippageBps, setMaxSlippageBps] = useState<number>(initialSlippage);
+  const [customMode, setCustomMode] = useState<boolean>(!isInitialPreset);
+  const [customSlippageInput, setCustomSlippageInput] = useState<string>(
+    isInitialPreset ? "" : (initialSlippage / 100).toFixed(2),
+  );
   const [quote, setQuote] = useState<SwapQuote | null>(initialQuote);
   const [order, setOrder] = useState<SwapOrder | null>(initialOrder);
   const [loadingQuote, setLoadingQuote] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [submittingSigned, setSubmittingSigned] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [remainingSec, setRemainingSec] = useState<number>(initialQuote?.ttlSeconds ?? 0);
+  const [remainingSec, setRemainingSec] = useState<number>(
+    initialQuote?.ttlSeconds ?? DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
+  );
 
   const completedRef = useRef<string | null>(null);
 
@@ -142,7 +202,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, [client]);
 
-  // Fetch live RFQ quote when pair or input amount changes
+  // Fetch live RFQ quote when pair, amount, or maxSlippageBps changes
   useEffect(() => {
     const parsedAmount = Number(fromAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || fromAsset === toAsset) {
@@ -159,6 +219,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         fromAsset,
         toAsset,
         fromAmount,
+        maxSlippageBps,
         integratorId: effectiveIntegratorId,
         integratorFeeBps,
         recipientAddress: recipient || undefined,
@@ -166,8 +227,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       .then((q) => {
         if (cancelled) return;
         setQuote(q);
+        const fallbackTtl = q.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
         const secs = Math.max(0, Math.ceil((q.expiresAtEpochMs - Date.now()) / 1000));
-        setRemainingSec(secs || q.ttlSeconds);
+        setRemainingSec(secs || fallbackTtl);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -182,9 +244,19 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     return () => {
       cancelled = true;
     };
-  }, [client, fromAsset, toAsset, fromAmount, effectiveIntegratorId, integratorFeeBps, recipient, onError]);
+  }, [
+    client,
+    fromAsset,
+    toAsset,
+    fromAmount,
+    maxSlippageBps,
+    effectiveIntegratorId,
+    integratorFeeBps,
+    recipient,
+    onError,
+  ]);
 
-  // Countdown quote TTL
+  // Countdown quote TTL (20s default window)
   useEffect(() => {
     if (!quote) return;
     const tick = () => {
@@ -202,9 +274,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       return;
     }
     const rt = client.realtime();
-    const unsubscribe = rt.subscribeSwapOrder(order.orderId, (event) => {
+    const unsubscribe = rt.subscribeSwapOrder(order.swapId ?? order.orderId, (event) => {
       setOrder((prev) => {
-        if (!prev || prev.orderId !== event.orderId) return prev;
+        if (!prev || (prev.swapId ?? prev.orderId) !== event.orderId) return prev;
         const next: SwapOrder = {
           ...prev,
           status: event.status,
@@ -224,11 +296,26 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       unsubscribe();
       rt.close();
     };
-  }, [client, order?.orderId, order?.status, onSwapComplete]);
+  }, [client, order?.orderId, order?.swapId, order?.status, onSwapComplete]);
 
   const handleFlip = () => {
     setFromAsset(toAsset);
     setToAsset(fromAsset);
+  };
+
+  const handleSelectPreset = (bps: number) => {
+    setCustomMode(false);
+    setCustomSlippageInput("");
+    setMaxSlippageBps(bps);
+  };
+
+  const handleCustomSlippageChange = (raw: string) => {
+    setCustomMode(true);
+    setCustomSlippageInput(raw);
+    const parsed = parseCustomSlippagePercent(raw);
+    if (parsed !== null) {
+      setMaxSlippageBps(parsed);
+    }
   };
 
   const handleSwap = async () => {
@@ -239,6 +326,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       const created = await client.createSwapOrder({
         quoteId: quote.quoteId,
         recipientAddress: recipient || "self",
+        maxSlippageBps,
         integratorId: effectiveIntegratorId,
       });
       setOrder(created);
@@ -255,16 +343,45 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     }
   };
 
+  const handleSubmitOrder = async () => {
+    if (!order || submittingSigned) return;
+    setSubmittingSigned(true);
+    setErrorMessage(null);
+    try {
+      const targetSwapId = order.swapId ?? order.orderId;
+      const submitted = await client.submitSwapOrder(targetSwapId, {
+        senderAddress: recipient || undefined,
+      });
+      setOrder(submitted);
+      onOrderSubmitted?.(submitted);
+      if (submitted.status === "settled" && completedRef.current !== submitted.orderId) {
+        completedRef.current = submitted.orderId;
+        onSwapComplete?.(submitted);
+      }
+    } catch (err: unknown) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      setErrorMessage(e.message);
+      onError?.(e);
+    } finally {
+      setSubmittingSigned(false);
+    }
+  };
+
+  const effectiveTtlSeconds = quote?.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
   const ttlPercent =
-    quote && quote.ttlSeconds > 0
-      ? Math.max(0, Math.min(100, (remainingSec / quote.ttlSeconds) * 100))
+    quote && effectiveTtlSeconds > 0
+      ? Math.max(0, Math.min(100, (remainingSec / effectiveTtlSeconds) * 100))
       : 0;
+
+  const canSubmitOrder =
+    order !== null && (order.status === "quoted" || order.status === "awaiting_lock");
 
   return (
     <div
       className="edel-sw-root"
       data-edel-theme={theme}
       data-edel-network={network}
+      data-max-slippage-bps={maxSlippageBps}
       style={style}
     >
       <style>{getIsolatedWidgetCss(theme)}</style>
@@ -337,8 +454,49 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         </div>
       </div>
 
+      <div className="edel-sw-slippage" data-testid="slippage-selector">
+        <div className="edel-sw-slippage-header">
+          <span>Max slippage</span>
+          <strong>{formatBps(maxSlippageBps)}</strong>
+        </div>
+        <div className="edel-sw-slippage-pills" role="group" aria-label="Max slippage presets">
+          {SLIPPAGE_PRESETS_BPS.map((bps) => {
+            const isActive = !customMode && maxSlippageBps === bps;
+            return (
+              <button
+                key={bps}
+                type="button"
+                className="edel-sw-pill"
+                data-slippage-bps={bps}
+                data-active={isActive ? "true" : "false"}
+                aria-pressed={isActive}
+                onClick={() => handleSelectPreset(bps)}
+              >
+                {formatPresetPercent(bps)}
+              </button>
+            );
+          })}
+          <div className="edel-sw-custom-wrap" data-active={customMode ? "true" : "false"}>
+            <input
+              aria-label="Custom slippage percent"
+              className="edel-sw-custom-input"
+              inputMode="decimal"
+              placeholder="Custom"
+              value={customSlippageInput}
+              onFocus={() => setCustomMode(true)}
+              onChange={(e) => handleCustomSlippageChange(e.target.value)}
+            />
+            <span className="edel-sw-custom-suffix">%</span>
+          </div>
+        </div>
+      </div>
+
       {quote && (
-        <div className="edel-sw-fees" data-testid="quote-fee-breakdown">
+        <div
+          className="edel-sw-fees"
+          data-testid="quote-fee-breakdown"
+          data-min-amount-out-atoms={quote.minAmountOutAtoms}
+        >
           <div className="edel-sw-fee-line">
             <span>Rate</span>
             <strong>
@@ -375,6 +533,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               {quote.minReceived} {quote.toAsset}
             </strong>
           </div>
+          {quote.minAmountOutAtoms !== undefined && (
+            <div className="edel-sw-fee-line">
+              <span>Min output (atoms)</span>
+              <strong>{quote.minAmountOutAtoms}</strong>
+            </div>
+          )}
+          {quote.estimatedSeconds !== undefined && (
+            <div className="edel-sw-fee-line">
+              <span>Estimated settlement</span>
+              <strong>~{quote.estimatedSeconds}s</strong>
+            </div>
+          )}
           <div className="edel-sw-fee-line">
             <span>Quote expires in</span>
             <strong>{remainingSec}s</strong>
@@ -388,7 +558,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       {order && (
         <div className="edel-sw-tracker" data-testid="swap-status-tracker">
           <div className="edel-sw-fee-line">
-            <span>Order {order.orderId}</span>
+            <span>Order {order.swapId ?? order.orderId}</span>
             <strong>{order.status}</strong>
           </div>
           <div className="edel-sw-steps">
@@ -403,6 +573,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               </div>
             ))}
           </div>
+          {canSubmitOrder && (
+            <button
+              type="button"
+              className="edel-sw-submit-btn"
+              data-testid="submit-swap-order-btn"
+              disabled={submittingSigned}
+              onClick={handleSubmitOrder}
+            >
+              {submittingSigned ? "Submitting swap..." : "Submit Swap Order"}
+            </button>
+          )}
         </div>
       )}
 
