@@ -20,7 +20,24 @@ from typing import Any, Literal
 
 import httpx
 
-from edel_finance.generated import proto_models, rest_models
+from edel_finance.generated import (
+    asyncapi_channels,
+    proto_models,
+    rest_models,
+    rest_operations,
+)
+from edel_finance.generated.asyncapi_channels import (
+    ASYNCAPI_CHANNELS,
+    ASYNCAPI_CHANNEL_SPECS,
+    RealtimeChannelsApi,
+)
+from edel_finance.generated.rest_operations import (
+    OPENAPI_OPERATION_SPECS,
+    AsyncOperationsApi,
+    OpenApiOperationSpec,
+    SyncOperationsApi,
+    resolve_operation_path,
+)
 
 EdelNetwork = Literal["mainnet", "testnet"]
 
@@ -144,6 +161,26 @@ class EdelClient:
             base_url=self.base_url,
             timeout=timeout,
             transport=transport,
+        )
+        self.operations = AsyncOperationsApi(self)
+
+    async def call_operation(
+        self,
+        operation_id: str,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.operations.call(
+            operation_id,
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
         )
 
     async def __aenter__(self) -> EdelClient:
@@ -368,6 +405,26 @@ class SyncEdelClient:
         self._http = httpx.Client(
             base_url=self.base_url, timeout=timeout, transport=transport
         )
+        self.operations = SyncOperationsApi(self)
+
+    def call_operation(
+        self,
+        operation_id: str,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.operations.call(
+            operation_id,
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
 
     def __enter__(self) -> SyncEdelClient:
         return self
@@ -521,6 +578,7 @@ class EdelRealtimeClient:
         self.ticket = ticket
         self._connect_fn = connect_fn
         self._ws: Any = None
+        self.channels = RealtimeChannelsApi(self)
 
     @property
     def target_url(self) -> str:
@@ -549,6 +607,17 @@ class EdelRealtimeClient:
         await self._ws.send(
             build_subscribe_frame(channel, market_id=market_id, account_id=account_id)
         )
+
+    async def subscribe_channel(
+        self,
+        channel: str,
+        *,
+        market_id: str | None = None,
+        account_id: str | None = None,
+    ) -> None:
+        if channel not in ASYNCAPI_CHANNEL_SPECS:
+            raise ValueError(f"Unknown AsyncAPI channel: {channel}")
+        await self.subscribe(channel, market_id=market_id, account_id=account_id)
 
     async def ping(self) -> None:
         if self._ws is None:
@@ -603,6 +672,9 @@ def _safe_json(raw: str) -> Any:
 
 
 __all__ = [
+    "ASYNCAPI_CHANNELS",
+    "ASYNCAPI_CHANNEL_SPECS",
+    "AsyncOperationsApi",
     "DEFAULT_MAX_SLIPPAGE_BPS",
     "DEFAULT_QUOTE_TTL_SECONDS",
     "EdelApiError",
@@ -613,9 +685,16 @@ __all__ = [
     "MAX_SLIPPAGE_BPS",
     "MIN_SLIPPAGE_BPS",
     "NETWORK_ENDPOINTS",
+    "OPENAPI_OPERATION_SPECS",
+    "OpenApiOperationSpec",
+    "RealtimeChannelsApi",
     "SyncEdelClient",
+    "SyncOperationsApi",
+    "asyncapi_channels",
     "build_subscribe_frame",
     "proto_models",
+    "resolve_operation_path",
     "rest_models",
+    "rest_operations",
     "validate_max_slippage_bps",
 ]

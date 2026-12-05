@@ -1,0 +1,255 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*-beta"
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel override (alpha, beta, or stable)"
+        required: false
+        default: "alpha"
+        type: choice
+        options:
+          - alpha
+          - beta
+          - stable
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Compute release channel and versions
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      channel: ${{ steps.compute.outputs.channel }}
+      npm_tag: ${{ steps.compute.outputs.npm_tag }}
+      semver: ${{ steps.compute.outputs.semver }}
+      pypi_version: ${{ steps.compute.outputs.pypi_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release versions
+        id: compute
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_VERSION=$(node -p "require('./sdks/typescript/package.json').version")
+          MAJOR_MINOR=$(echo "$BASE_VERSION" | awk -F. '{print $1 "." $2}')
+          EVENT="${{ github.event_name }}"
+          REF_NAME="${{ github.ref_name }}"
+          IS_PRERELEASE="${{ github.event.release.prerelease }}"
+          RUN_NUMBER="${{ github.run_number }}"
+
+          if [[ "$EVENT" == "release" && "$IS_PRERELEASE" != "true" ]]; then
+            # Stable GitHub Release: dashless vX.Y.Z tag
+            STRIPPED="${REF_NAME#v}"
+            if [[ ! "$STRIPPED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Stable release tag must match v<major>.<minor>.<patch> (got: $REF_NAME)" >&2
+              exit 1
+            fi
+            CHANNEL="stable"
+            NPM_TAG="latest"
+            SEMVER="$STRIPPED"
+            PYPI_VERSION="$STRIPPED"
+          elif [[ "$EVENT" == "release" && "$IS_PRERELEASE" == "true" ]] || [[ "$EVENT" == "push" && "$REF_NAME" == v*-beta ]]; then
+            # Beta pre-release: vX.Y.Z-beta
+            STRIPPED="${REF_NAME#v}"
+            BASE_XYZ="${STRIPPED%-beta}"
+            if [[ ! "$BASE_XYZ" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Beta tag must match v<major>.<minor>.<patch>-beta (got: $REF_NAME)" >&2
+              exit 1
+            fi
+            CHANNEL="beta"
+            NPM_TAG="beta"
+            SEMVER="${BASE_XYZ}-beta"
+            PYPI_VERSION="${BASE_XYZ}b0"
+          else
+            # Merge to main (or manual alpha dispatch): <major>.<minor>.<run_number>-alpha
+            CHANNEL="alpha"
+            NPM_TAG="alpha"
+            SEMVER="${MAJOR_MINOR}.${RUN_NUMBER}-alpha"
+            PYPI_VERSION="${MAJOR_MINOR}.${RUN_NUMBER}a0"
+          fi
+
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "npm_tag=$NPM_TAG" >> "$GITHUB_OUTPUT"
+          echo "semver=$SEMVER" >> "$GITHUB_OUTPUT"
+          echo "pypi_version=$PYPI_VERSION" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Release Plan"
+            echo "- Channel: \`$CHANNEL\`"
+            echo "- SemVer (npm and crates.io): \`$SEMVER\`"
+            echo "- PEP 440 (PyPI): \`$PYPI_VERSION\`"
+            echo "- npm dist-tag: \`$NPM_TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-npm:
+    name: Publish TypeScript SDK and Swap Widget (pnpm)
+    needs: plan
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          cache: "pnpm"
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stamp package versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const ver = process.env.RELEASE_VERSION;
+            for (const p of ["sdks/typescript/package.json", "ui/swap-widget/package.json"]) {
+              const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+              pkg.version = ver;
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+            }
+          '
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.semver }}
+
+      - name: Build TypeScript SDK and Swap Widget
+        run: |
+          pnpm --filter @edel-finance/sdk build
+          pnpm --filter @edel-finance/swap-widget build
+
+      - name: Verify package tarballs with pnpm pack
+        run: |
+          pnpm --filter @edel-finance/sdk pack --pack-destination /tmp/packs
+          pnpm --filter @edel-finance/swap-widget pack --pack-destination /tmp/packs
+          ls -lh /tmp/packs
+
+      - name: Publish packages with pnpm publish
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NPM_TOKEN secret is not configured. Packages built and packed cleanly; skipping npm publish." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pnpm --filter @edel-finance/sdk publish --tag "${{ needs.plan.outputs.npm_tag }}" --no-git-checks --access public
+          pnpm --filter @edel-finance/swap-widget publish --tag "${{ needs.plan.outputs.npm_tag }}" --no-git-checks --access public
+
+  publish-pypi:
+    name: Publish Python SDK (PyPI)
+    needs: plan
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Stamp Python package version
+        working-directory: sdks/python
+        shell: bash
+        env:
+          PYPI_VERSION: ${{ needs.plan.outputs.pypi_version }}
+        run: |
+          set -euo pipefail
+          python -c '
+          import os, re
+          from pathlib import Path
+          p = Path("pyproject.toml")
+          text = p.read_text(encoding="utf-8")
+          updated = re.sub(r"^version\s*=\s*\"[^\"]+\"", f"version = \"{os.environ[\x27PYPI_VERSION\x27]}\"", text, count=1, flags=re.M)
+          p.write_text(updated, encoding="utf-8")
+          '
+
+      - name: Build Python sdist and wheel with uv
+        working-directory: sdks/python
+        run: |
+          uv build
+          ls -lh dist/
+
+      - name: Publish to PyPI
+        working-directory: sdks/python
+        shell: bash
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${UV_PUBLISH_TOKEN:-}" ]]; then
+            echo "PYPI_API_TOKEN secret is not configured. Python sdist and wheel built cleanly; skipping PyPI publish." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          uv publish
+
+  publish-crates:
+    name: Publish Rust SDK (crates.io)
+    needs: plan
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Stamp Cargo crate version
+        working-directory: sdks/rust
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.semver }}
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import os, re
+          from pathlib import Path
+          p = Path("Cargo.toml")
+          text = p.read_text(encoding="utf-8")
+          updated = re.sub(r"^version\s*=\s*\"[^\"]+\"", f"version = \"{os.environ[\x27RELEASE_VERSION\x27]}\"", text, count=1, flags=re.M)
+          p.write_text(updated, encoding="utf-8")
+          '
+
+      - name: Verify crate packaging
+        working-directory: sdks/rust
+        run: cargo package --allow-dirty --no-verify
+
+      - name: Publish to crates.io
+        working-directory: sdks/rust
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
+            echo "CARGO_REGISTRY_TOKEN secret is not configured. Rust crate packaged cleanly; skipping crates.io publish." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cargo publish --allow-dirty --no-verify

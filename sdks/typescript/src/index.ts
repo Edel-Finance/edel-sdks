@@ -8,6 +8,16 @@
  */
 
 import {
+  type AsyncApiChannel,
+  EdelRealtimeChannels,
+  type RealtimeChannelSubscribeOptions,
+} from "./generated/asyncapi.js";
+import {
+  EdelOperationsClient,
+  type OpenApiOperationId,
+  type OperationCallParams,
+} from "./generated/operations.js";
+import {
   type CreateSwapOrderRequest,
   type SubmitSwapOrderRequest,
   type SwapEarningsQuery,
@@ -20,6 +30,8 @@ import {
   validateMaxSlippageBps,
 } from "./swap.js";
 
+export * from "./generated/asyncapi.js";
+export * from "./generated/operations.js";
 export * as proto from "./generated/proto/realtime-streams_pb.js";
 export * as rest from "./generated/rest/index.js";
 export * from "./swap.js";
@@ -120,6 +132,7 @@ export class EdelClient {
   private readonly retryBaseDelayMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly webSocketImpl?: typeof WebSocket;
+  readonly operations: EdelOperationsClient;
 
   constructor(options: EdelClientOptions = {}) {
     this.network = options.network ?? "mainnet";
@@ -131,6 +144,14 @@ export class EdelClient {
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 250;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.webSocketImpl = options.webSocketImpl;
+    this.operations = new EdelOperationsClient(this);
+  }
+
+  callOperation<T = unknown>(
+    operationId: OpenApiOperationId,
+    params: OperationCallParams = {},
+  ): Promise<T> {
+    return this.operations.call<T>(operationId, params);
   }
 
   async request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -417,6 +438,7 @@ export class EdelRealtimeClient {
   private readonly listeners = new Set<(frame: unknown) => void>();
   private readonly openListeners = new Set<() => void>();
   private readonly closeListeners = new Set<() => void>();
+  readonly channels: EdelRealtimeChannels;
 
   constructor(options: EdelRealtimeOptions) {
     this.url = options.url;
@@ -425,6 +447,7 @@ export class EdelRealtimeClient {
     this.reconnectDelayMs = options.reconnectDelayMs ?? 1_500;
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 30_000;
     this.webSocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
+    this.channels = new EdelRealtimeChannels(this);
   }
 
   get isConnected(): boolean {
@@ -505,6 +528,34 @@ export class EdelRealtimeClient {
         }),
       );
     }
+  }
+
+  subscribeChannel(
+    channel: AsyncApiChannel,
+    options: RealtimeChannelSubscribeOptions = {},
+  ): () => void {
+    const unsubChannel = this.subscribe({
+      channel,
+      marketId: options.marketId,
+      accountId: options.accountId,
+      orderId: options.orderId,
+    });
+    if (!options.onMessage) {
+      return unsubChannel;
+    }
+    const onMessage = options.onMessage;
+    const unsubListener = this.onMessage((frame) => {
+      if (typeof frame === "object" && frame !== null) {
+        const record = frame as Record<string, unknown>;
+        if (record.channel === undefined || record.channel === channel) {
+          onMessage(frame);
+        }
+      }
+    });
+    return () => {
+      unsubListener();
+      unsubChannel();
+    };
   }
 
   subscribeSwapOrder(orderId: string, onStatus: (event: SwapOrderStatusEvent) => void): () => void {
