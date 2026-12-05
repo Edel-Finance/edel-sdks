@@ -2,7 +2,7 @@
 name = "edel-sdk"
 version = "0.1.0"
 edition = "2021"
-description = "Official Rust SDK for Edel Markets (REST + Realtime WebSockets) - buffa experiment."
+description = "Official Rust SDK for Edel Markets (REST + Realtime WebSockets)."
 license = "MIT"
 repository = "https://github.com/Edel-Finance/edel-sdks"
 

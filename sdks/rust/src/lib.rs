@@ -4,7 +4,7 @@
 //! `Idempotency-Key` UUID headers on mutating requests, bounded exponential
 //! backoff retries, typed REST methods, a `tokio-tungstenite` realtime client,
 //! and generated Protobuf schemas (`proto`) compiled from
-//! `contracts/realtime-streams.proto` using `prost`.
+//! `contracts/realtime-streams.proto` using `buffa`.
 
 use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Method, StatusCode};
