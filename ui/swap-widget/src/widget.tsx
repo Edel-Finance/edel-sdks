@@ -88,6 +88,10 @@ export interface EdelSwapWidgetProps {
   initialQuote?: SwapQuote | null;
   /** Optional initial active order (useful for SSR preview or testing). */
   initialOrder?: SwapOrder | null;
+  /** Callback fired whenever a live quote is fetched. */
+  onQuote?: (quote: SwapQuote) => void;
+  /** Callback fired when the user updates max slippage (in basis points). */
+  onSlippageChange?: (maxSlippageBps: number) => void;
   /** Callback fired when an active swap reaches the "settled" state. */
   onSwapComplete?: (order: SwapOrder) => void;
   /** Callback fired when an order is submitted via POST /v2/swaps/orders/:swapId/submit. */
@@ -135,6 +139,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     client: providedClient,
     initialQuote = null,
     initialOrder = null,
+    onQuote,
+    onSlippageChange,
     onSwapComplete,
     onOrderSubmitted,
     onError,
@@ -230,6 +236,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         const fallbackTtl = q.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
         const secs = Math.max(0, Math.ceil((q.expiresAtEpochMs - Date.now()) / 1000));
         setRemainingSec(secs || fallbackTtl);
+        onQuote?.(q);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -253,6 +260,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     effectiveIntegratorId,
     integratorFeeBps,
     recipient,
+    onQuote,
     onError,
   ]);
 
@@ -315,6 +323,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setCustomMode(false);
     setCustomSlippageInput("");
     setMaxSlippageBps(bps);
+    onSlippageChange?.(bps);
   };
 
   const handleCustomSlippageChange = (raw: string) => {
@@ -323,6 +332,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     const parsed = parseCustomSlippagePercent(raw);
     if (parsed !== null) {
       setMaxSlippageBps(parsed);
+      onSlippageChange?.(parsed);
     }
   };
 
