@@ -9,10 +9,12 @@ import {
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
   EdelSwapWidget,
+  extractMarketLogoUrls,
   formatBps,
   getIsolatedWidgetCss,
   getStepState,
   getTokenMonogram,
+  isValidHttpsLogoUrl,
   KNOWN_TOKEN_LOGO_SYMBOLS,
   parseCustomSlippagePercent,
   resolveInitialSlippageBps,
@@ -271,5 +273,99 @@ describe("@edel-finance/swap-widget", () => {
     expect(css).toContain(".edel-sw-token-trigger");
     expect(css).toContain(".edel-sw-token-menu");
     expect(css).toContain("#52E0A8");
+  });
+
+  test("dynamically resolves HTTPS logoUrl from client.getMarkets() and falls back to inline SVG when missing or unavailable", async () => {
+    const fakeMarkets = [
+      {
+        id: "NVDAe-USDCx",
+        symbol: "NVDAe/USDCx",
+        base: "NVDAe",
+        quote: "USDCx",
+        active: true,
+        info: {
+          baseAsset: "NVDAe",
+          logoUrl: "https://cdn.edel.finance/logos/nvda.png",
+          logoUnavailable: false,
+        },
+      },
+      {
+        id: "SPYe-USDCx",
+        symbol: "SPYe/USDCx",
+        base: "SPYe",
+        quote: "USDCx",
+        active: true,
+        info: {
+          baseAsset: "SPYe",
+          logoUrl: "https://cdn.edel.finance/logos/spy.png",
+          logoUnavailable: true,
+        },
+      },
+      {
+        id: "QQQe-USDCx",
+        symbol: "QQQe/USDCx",
+        base: "QQQe",
+        quote: "USDCx",
+        active: true,
+        info: {
+          baseAsset: "QQQe",
+          logoUrl: "http://insecure.example/qqq.png",
+          logoUnavailable: false,
+        },
+      },
+      {
+        id: "TSLAe-USDCx",
+        symbol: "TSLAe/USDCx",
+        base: "TSLAe",
+        quote: "USDCx",
+        active: true,
+        info: {
+          baseAsset: "TSLAe",
+          logoUrl: null,
+          logoUnavailable: false,
+        },
+      },
+    ];
+
+    const fakeFetch: typeof fetch = (async () =>
+      new Response(JSON.stringify(fakeMarkets), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+    const markets = await client.getMarkets();
+    const logoMap = extractMarketLogoUrls(markets);
+
+    expect(logoMap).toEqual({
+      NVDAe: "https://cdn.edel.finance/logos/nvda.png",
+    });
+    expect(isValidHttpsLogoUrl("https://cdn.edel.finance/logos/nvda.png")).toBe(true);
+    expect(isValidHttpsLogoUrl("http://insecure.example/qqq.png")).toBe(false);
+    expect(isValidHttpsLogoUrl("javascript:alert(1)")).toBe(false);
+    expect(isValidHttpsLogoUrl(null)).toBe(false);
+
+    const widgetHtml = renderToStaticMarkup(
+      <EdelSwapWidget
+        theme="dark"
+        defaultFrom="NVDAe"
+        defaultTo="TSLAe"
+        initialLogoUrls={logoMap}
+      />,
+    );
+
+    expect(widgetHtml).toContain('<img src="https://cdn.edel.finance/logos/nvda.png"');
+    expect(widgetHtml).toContain('alt="NVDAe"');
+    expect(widgetHtml).toContain('loading="lazy"');
+    expect(widgetHtml).toContain('referrerPolicy="no-referrer"');
+    expect(widgetHtml).toContain('data-token-logo="NVDAe" data-token-logo-src="remote"');
+    expect(widgetHtml).toContain('data-token-logo="TSLAe" data-token-logo-fallback="true"');
+
+    const insecureFallbackHtml = renderToStaticMarkup(
+      <TokenLogo symbol="QQQe" size={22} logoUrl="http://insecure.example/qqq.png" />,
+    );
+    expect(insecureFallbackHtml).toContain("<svg");
+    expect(insecureFallbackHtml).not.toContain("<img");
+    expect(insecureFallbackHtml).toContain('data-token-logo="QQQe"');
   });
 });
