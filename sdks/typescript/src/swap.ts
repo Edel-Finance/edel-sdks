@@ -6,6 +6,36 @@ export const DEFAULT_MAX_SLIPPAGE_BPS = 100;
 export const MIN_SLIPPAGE_BPS = 1;
 export const MAX_SLIPPAGE_BPS = 5_000;
 export const DEFAULT_QUOTE_TTL_SECONDS = 20;
+export const DEFAULT_SWAP_ATOM_DECIMALS = 8;
+
+/**
+ * Convert a human-readable decimal amount string (e.g. "100" or "0.25") into
+ * base integer atom units (10^decimals, default 10^8) without floating-point loss.
+ */
+export function decimalToAtoms(amount: string, decimals = DEFAULT_SWAP_ATOM_DECIMALS): string {
+  const trimmed = amount.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`Invalid decimal swap amount: ${amount}`);
+  }
+  const [whole = "0", frac = ""] = trimmed.split(".");
+  const paddedFrac = frac.slice(0, decimals).padEnd(decimals, "0");
+  const combined = `${whole}${paddedFrac}`.replace(/^0+(?=\d)/, "");
+  return combined || "0";
+}
+
+/**
+ * Convert a base integer atom string (10^decimals, default 10^8) into a
+ * trimmed human-readable decimal string.
+ */
+export function atomsToDecimal(atoms: string, decimals = DEFAULT_SWAP_ATOM_DECIMALS): string {
+  const trimmed = atoms.trim();
+  if (!/^\d+$/.test(trimmed)) return trimmed;
+  if (decimals <= 0) return trimmed;
+  const padded = trimmed.padStart(decimals + 1, "0");
+  const whole = padded.slice(0, -decimals);
+  const frac = padded.slice(-decimals).replace(/0+$/, "");
+  return frac.length > 0 ? `${whole}.${frac}` : whole;
+}
 
 export function validateMaxSlippageBps(bps?: number): number {
   const effective = bps === undefined ? DEFAULT_MAX_SLIPPAGE_BPS : bps;
@@ -51,7 +81,10 @@ export interface SwapPair {
 export interface SwapQuoteRequest {
   fromAsset: string;
   toAsset: string;
+  /** Human-readable input amount (converted to 1e8 amountAtoms when amountAtoms is omitted). */
   fromAmount: string;
+  /** Optional explicit input amount in base atomic units (1e8 scale). */
+  amountAtoms?: string;
   /** Maximum allowed slippage in basis points (1..5000). Defaults to 100 (1.0%). */
   maxSlippageBps?: number;
   /** Deprecated alias for maxSlippageBps. */

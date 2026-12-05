@@ -141,24 +141,19 @@ function createInteractiveMockClient(): EdelClient {
       });
     }
 
-    if (
-      method === "GET" &&
-      (url.pathname.endsWith("/v2/swap/pairs") || url.pathname.endsWith("/v2/swaps/pairs"))
-    ) {
+    if (method === "GET" && url.pathname.endsWith("/v2/swaps/pairs")) {
       return new Response(JSON.stringify(MOCK_PAIRS), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
     }
 
-    if (
-      method === "POST" &&
-      (url.pathname.endsWith("/v2/swap/quotes") || url.pathname.endsWith("/v2/swaps/quotes"))
-    ) {
+    if (method === "POST" && url.pathname.endsWith("/v2/swaps/quotes")) {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         fromAsset: string;
         toAsset: string;
-        fromAmount: string;
+        fromAmount?: string;
+        amountAtoms?: string;
         maxSlippageBps?: number;
         integratorFeeBps?: number;
       };
@@ -167,7 +162,12 @@ function createInteractiveMockClient(): EdelClient {
         body.fromAsset === "USDCx" ? 1 : (MOCK_RATES[`${body.fromAsset}:USDCx`] ?? 1);
       const toToUsdc = body.toAsset === "USDCx" ? 1 : (MOCK_RATES[`${body.toAsset}:USDCx`] ?? 1);
       const rate = directRate ?? fromToUsdc / toToUsdc;
-      const fromNum = Number(body.fromAmount) || 0;
+      const fromNum = body.fromAmount
+        ? Number(body.fromAmount) || 0
+        : body.amountAtoms
+          ? Number(body.amountAtoms) / 1e8 || 0
+          : 0;
+      const fromAmountStr = body.fromAmount ?? String(fromNum);
       const maxSlippageBps = body.maxSlippageBps ?? 100;
       const integratorFeeBps = body.integratorFeeBps ?? 10;
       const edelRfqFeeBps = 25;
@@ -181,11 +181,11 @@ function createInteractiveMockClient(): EdelClient {
         quoteId,
         fromAsset: body.fromAsset,
         toAsset: body.toAsset,
-        fromAmount: body.fromAmount,
+        fromAmount: fromAmountStr,
         toAmount: netOut.toFixed(4),
         rate: rate.toFixed(4),
         minReceived: minReceived.toFixed(4),
-        minAmountOutAtoms: String(Math.floor(minReceived * 1_000_000)),
+        minAmountOutAtoms: String(Math.floor(minReceived * 100_000_000)),
         maxSlippageBps,
         priceImpactBps: 12,
         estimatedSeconds: 8,
@@ -207,10 +207,7 @@ function createInteractiveMockClient(): EdelClient {
       });
     }
 
-    if (
-      method === "POST" &&
-      (url.pathname.endsWith("/v2/swap/orders") || url.pathname.endsWith("/v2/swaps/orders"))
-    ) {
+    if (method === "POST" && url.pathname.endsWith("/v2/swaps/orders")) {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         quoteId: string;
         maxSlippageBps?: number;
@@ -553,6 +550,19 @@ export const LiveMainNetQuotes: Story = {
   args: {
     theme: "dark",
     network: "mainnet",
+    integratorId: "edel-storybook",
+    defaultFrom: "CC",
+    defaultTo: "USDCx",
+    defaultMaxSlippageBps: 100,
+    ctaLabel: "Swap",
+  },
+  render: (args) => <EdelSwapWidget initialLogoUrls={MAINNET_SPOT_LOGO_URLS} {...args} />,
+};
+
+export const LiveTestNetQuotes: Story = {
+  args: {
+    theme: "dark",
+    network: "testnet",
     integratorId: "edel-storybook",
     defaultFrom: "CC",
     defaultTo: "USDCx",

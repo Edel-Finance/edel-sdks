@@ -119,6 +119,7 @@ describe("@edel-finance/swap-widget", () => {
     expect(htmlDark).not.toContain("Edel RFQ fee (0.25%)");
     expect(htmlDark).toContain("~8s");
     expect(htmlDark).toContain("20s");
+    expect(htmlDark).toContain("Mainnet");
     expect(htmlDark).toContain('data-testid="swap-status-caption"');
     expect(htmlDark).toContain("Order ord_widget_99 locked");
     expect(htmlDark).toContain(">Settling...</button>");
@@ -130,7 +131,7 @@ describe("@edel-finance/swap-widget", () => {
     );
     expect(htmlLight).toContain('data-edel-theme="light"');
     expect(htmlLight).toContain('data-max-slippage-bps="100"');
-    expect(htmlLight).toContain("TestNet");
+    expect(htmlLight).toContain("Testnet");
     expect(htmlLight).toContain(ALPINE_FOREST_THEMES.light.cardBg);
   });
 
