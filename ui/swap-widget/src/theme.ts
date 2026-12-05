@@ -91,6 +91,16 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   justify-content: space-between;
   margin-bottom: 16px;
 }
+.edel-sw-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.edel-sw-brand-mark {
+  color: ${theme === "dark" ? "#52E0A8" : t.accent};
+  flex-shrink: 0;
+  display: block;
+}
 .edel-sw-title {
   font-size: 16px;
   font-weight: 700;
@@ -135,15 +145,105 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   color: ${t.text};
   min-width: 0;
 }
-.edel-sw-select {
+.edel-sw-token-picker {
+  position: relative;
+  flex-shrink: 0;
+}
+.edel-sw-token-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   background: ${t.cardBg};
   color: ${t.text};
   border: 1px solid ${t.borderStrong};
-  border-radius: 10px;
-  padding: 7px 10px;
+  border-radius: 999px;
+  padding: 6px 11px 6px 7px;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+.edel-sw-token-trigger:hover {
+  background: ${t.surfaceHover};
+  border-color: #52E0A8;
+}
+.edel-sw-token-trigger:focus-visible,
+.edel-sw-token-trigger[aria-expanded="true"] {
+  outline: none;
+  border-color: #52E0A8;
+  box-shadow: 0 0 0 2px rgba(82, 224, 168, 0.28);
+}
+.edel-sw-token-icon {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 999px;
+}
+.edel-sw-token-symbol {
+  letter-spacing: -0.01em;
+}
+.edel-sw-token-chevron {
+  color: ${t.textMuted};
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+.edel-sw-token-trigger[aria-expanded="true"] .edel-sw-token-chevron {
+  transform: rotate(180deg);
+  color: #52E0A8;
+}
+.edel-sw-token-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 158px;
+  max-height: 236px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 14px;
+  background: ${t.cardBg};
+  border: 1px solid ${t.borderStrong};
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.edel-sw-token-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: ${t.text};
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+  transition: background-color 0.12s ease;
+}
+.edel-sw-token-option:hover,
+.edel-sw-token-option:focus-visible {
+  background: ${t.surfaceHover};
+  outline: none;
+}
+.edel-sw-token-option[aria-selected="true"] {
+  background: ${t.surfaceBg};
+  color: ${theme === "dark" ? "#52E0A8" : t.accent};
+}
+.edel-sw-token-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.edel-sw-token-check {
+  font-size: 12px;
+  color: ${theme === "dark" ? "#52E0A8" : t.accent};
 }
 .edel-sw-flip-wrap {
   display: flex;
@@ -162,9 +262,16 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-size: 16px;
   font-weight: 700;
   cursor: pointer;
+  outline: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.edel-sw-flip:focus-visible {
+  outline: none;
+  border-color: #52E0A8;
+  box-shadow: 0 0 0 2px rgba(82, 224, 168, 0.28);
 }
 .edel-sw-fees {
   margin-top: 14px;
@@ -210,6 +317,12 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
+  outline: none;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.edel-sw-cta:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(82, 224, 168, 0.35);
 }
 .edel-sw-cta:disabled {
   opacity: 0.5;
@@ -285,7 +398,14 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  outline: none;
   text-align: center;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.edel-sw-pill:focus-visible {
+  outline: none;
+  border-color: #52E0A8;
+  box-shadow: 0 0 0 2px rgba(82, 224, 168, 0.28);
 }
 .edel-sw-pill[data-active="true"] {
   border-color: ${t.accent};
@@ -300,6 +420,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   border: 1px solid ${t.border};
   border-radius: 8px;
   padding: 0 8px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.edel-sw-custom-wrap:focus-within {
+  border-color: #52E0A8;
+  box-shadow: 0 0 0 2px rgba(82, 224, 168, 0.28);
 }
 .edel-sw-custom-wrap[data-active="true"] {
   border-color: ${t.accent};

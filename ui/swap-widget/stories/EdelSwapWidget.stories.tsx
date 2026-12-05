@@ -19,16 +19,24 @@ import {
 const MOCK_RATES: Record<string, number> = {
   "CC:USDCx": 0.418,
   "USDCx:CC": 2.3923,
+  "EDELx:USDCx": 1.84,
+  "USDCx:EDELx": 0.5435,
+  "NVDAe:USDCx": 138.42,
+  "USDCx:NVDAe": 0.007224,
+  "SPYe:USDCx": 602.5,
+  "USDCx:SPYe": 0.00166,
+  "QQQe:USDCx": 518.2,
+  "USDCx:QQQe": 0.00193,
+  "SPCXe:USDCx": 185.0,
+  "USDCx:SPCXe": 0.005405,
+  "ANTe:USDCx": 92.4,
+  "USDCx:ANTe": 0.01082,
+  "TTWOe:USDCx": 184.75,
+  "USDCx:TTWOe": 0.005413,
   "ETH:USDCx": 3420.5,
   "USDCx:ETH": 0.000292,
   "BTC:USDCx": 96500.0,
   "USDCx:BTC": 0.00001036,
-  "ETH:CC": 8183.0,
-  "CC:ETH": 0.000122,
-  "BTC:CC": 230861.0,
-  "CC:BTC": 0.00000433,
-  "BTC:ETH": 28.21,
-  "ETH:BTC": 0.0354,
 };
 
 const MOCK_PAIRS: SwapPair[] = [
@@ -41,19 +49,59 @@ const MOCK_PAIRS: SwapPair[] = [
     active: true,
   },
   {
-    pairId: "ETH-USDCx",
-    fromAsset: { symbol: "ETH", name: "Ether", decimals: 8 },
+    pairId: "EDELx-USDCx",
+    fromAsset: { symbol: "EDELx", name: "Edel Token", decimals: 6 },
     toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
-    minFromAmount: "0.01",
-    maxFromAmount: "200",
+    minFromAmount: "1",
+    maxFromAmount: "250000",
     active: true,
   },
   {
-    pairId: "BTC-USDCx",
-    fromAsset: { symbol: "BTC", name: "Bitcoin", decimals: 8 },
+    pairId: "NVDAe-USDCx",
+    fromAsset: { symbol: "NVDAe", name: "NVIDIA Token", decimals: 6 },
     toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
-    minFromAmount: "0.001",
-    maxFromAmount: "20",
+    minFromAmount: "0.01",
+    maxFromAmount: "5000",
+    active: true,
+  },
+  {
+    pairId: "SPYe-USDCx",
+    fromAsset: { symbol: "SPYe", name: "S&P 500 Token", decimals: 6 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    minFromAmount: "0.01",
+    maxFromAmount: "2000",
+    active: true,
+  },
+  {
+    pairId: "QQQe-USDCx",
+    fromAsset: { symbol: "QQQe", name: "Nasdaq 100 Token", decimals: 6 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    minFromAmount: "0.01",
+    maxFromAmount: "2000",
+    active: true,
+  },
+  {
+    pairId: "SPCXe-USDCx",
+    fromAsset: { symbol: "SPCXe", name: "SpaceX Token", decimals: 6 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    minFromAmount: "0.05",
+    maxFromAmount: "5000",
+    active: true,
+  },
+  {
+    pairId: "ANTe-USDCx",
+    fromAsset: { symbol: "ANTe", name: "Anthropic Token", decimals: 6 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    minFromAmount: "0.05",
+    maxFromAmount: "5000",
+    active: true,
+  },
+  {
+    pairId: "TTWOe-USDCx",
+    fromAsset: { symbol: "TTWOe", name: "Take-Two Token", decimals: 6 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    minFromAmount: "0.05",
+    maxFromAmount: "5000",
     active: true,
   },
 ];
@@ -68,14 +116,20 @@ function createInteractiveMockClient(): EdelClient {
     const url = new URL(String(input));
     const method = (init?.method ?? "GET").toUpperCase();
 
-    if (method === "GET" && url.pathname.endsWith("/v2/swaps/pairs")) {
+    if (
+      method === "GET" &&
+      (url.pathname.endsWith("/v2/swap/pairs") || url.pathname.endsWith("/v2/swaps/pairs"))
+    ) {
       return new Response(JSON.stringify(MOCK_PAIRS), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
     }
 
-    if (method === "POST" && url.pathname.endsWith("/v2/swaps/quotes")) {
+    if (
+      method === "POST" &&
+      (url.pathname.endsWith("/v2/swap/quotes") || url.pathname.endsWith("/v2/swaps/quotes"))
+    ) {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         fromAsset: string;
         toAsset: string;
@@ -124,7 +178,10 @@ function createInteractiveMockClient(): EdelClient {
       });
     }
 
-    if (method === "POST" && url.pathname.endsWith("/v2/swaps/orders")) {
+    if (
+      method === "POST" &&
+      (url.pathname.endsWith("/v2/swap/orders") || url.pathname.endsWith("/v2/swaps/orders"))
+    ) {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         quoteId: string;
         maxSlippageBps?: number;
