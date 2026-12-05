@@ -1,20 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import { EdelClient, type SwapOrder, type SwapQuote } from "@edel-finance/sdk";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   ALPINE_FOREST_THEMES,
+  buildSwapWidgetEmbedSnippet,
+  buildSwapWidgetUrl,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelSwapWidget,
-  SLIPPAGE_PRESETS_BPS,
-  SWAP_STATUS_STEPS,
-  buildSwapWidgetEmbedSnippet,
-  buildSwapWidgetUrl,
   formatBps,
   getIsolatedWidgetCss,
   getStepState,
   parseCustomSlippagePercent,
   resolveInitialSlippageBps,
+  SLIPPAGE_PRESETS_BPS,
+  SWAP_STATUS_STEPS,
 } from "../src/index.js";
 
 const SAMPLE_QUOTE: SwapQuote = {

@@ -1,29 +1,27 @@
 export {
+  buildSwapWidgetEmbedSnippet,
+  buildSwapWidgetUrl,
+  registerEdelSwapWidgetElement,
+  SWAP_WIDGET_ORIGINS,
+  type SwapWidgetEmbedOptions,
+} from "./embed.js";
+export {
   ALPINE_FOREST_THEMES,
-  getIsolatedWidgetCss,
   type AlpineThemeTokens,
+  getIsolatedWidgetCss,
   type SwapWidgetTheme,
 } from "./theme.js";
-
 export {
   DEFAULT_SWAP_ASSETS,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelSwapWidget,
-  SLIPPAGE_PRESETS_BPS,
-  SWAP_STATUS_STEPS,
+  type EdelSwapWidgetProps,
   formatBps,
   formatPresetPercent,
   getStepState,
   parseCustomSlippagePercent,
   resolveInitialSlippageBps,
-  type EdelSwapWidgetProps,
+  SLIPPAGE_PRESETS_BPS,
+  SWAP_STATUS_STEPS,
 } from "./widget.js";
-
-export {
-  SWAP_WIDGET_ORIGINS,
-  buildSwapWidgetEmbedSnippet,
-  buildSwapWidgetUrl,
-  registerEdelSwapWidgetElement,
-  type SwapWidgetEmbedOptions,
-} from "./embed.js";

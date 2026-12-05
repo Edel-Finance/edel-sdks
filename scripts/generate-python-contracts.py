@@ -23,7 +23,14 @@ def _safe_field_name(name: str) -> str:
     clean = re.sub(r"[^a-zA-Z0-9_]", "_", name)
     if not clean or clean[0].isdigit():
         clean = f"f_{clean}"
-    if keyword.iskeyword(clean) or clean in {"model_config", "model_fields", "schema", "copy", "dict", "json"}:
+    if keyword.iskeyword(clean) or clean in {
+        "model_config",
+        "model_fields",
+        "schema",
+        "copy",
+        "dict",
+        "json",
+    }:
         clean = f"{clean}_"
     return clean
 
@@ -58,7 +65,11 @@ def _schema_to_py_type(schema: dict[str, Any], known: set[str]) -> str:
     if isinstance(t, list):
         non_null = [x for x in t if x != "null"]
         nullable = "null" in t
-        inner = _schema_to_py_type({**schema, "type": non_null[0]}, known) if non_null else "Any"
+        inner = (
+            _schema_to_py_type({**schema, "type": non_null[0]}, known)
+            if non_null
+            else "Any"
+        )
         return f"{inner} | None" if nullable else inner
     if t == "string":
         return "str"
@@ -80,7 +91,9 @@ def _schema_to_py_type(schema: dict[str, Any], known: set[str]) -> str:
 
 
 def generate_rest_models() -> int:
-    spec = json.loads((CONTRACTS_DIR / "external-rest.openapi.json").read_text(encoding="utf-8"))
+    spec = json.loads(
+        (CONTRACTS_DIR / "external-rest.openapi.json").read_text(encoding="utf-8")
+    )
     schemas: dict[str, Any] = spec.get("components", {}).get("schemas", {})
     known = set(schemas.keys())
 
@@ -106,7 +119,9 @@ def generate_rest_models() -> int:
             props = schema.get("properties", {})
             required = set(schema.get("required", []))
             lines.append(f"class {name}(BaseModel):")
-            lines.append('    model_config = ConfigDict(extra="allow", populate_by_name=True)')
+            lines.append(
+                '    model_config = ConfigDict(extra="allow", populate_by_name=True)'
+            )
             if not props:
                 lines.append("    pass")
             else:
@@ -117,13 +132,21 @@ def generate_rest_models() -> int:
                     alias_part = f'alias="{prop_name}"' if py_name != prop_name else ""
                     if is_req:
                         if alias_part:
-                            lines.append(f"    {py_name}: {py_type} = Field({alias_part})")
+                            lines.append(
+                                f"    {py_name}: {py_type} = Field({alias_part})"
+                            )
                         else:
                             lines.append(f"    {py_name}: {py_type}")
                     else:
-                        opt_type = py_type if py_type.endswith("| None") else f"{py_type} | None"
+                        opt_type = (
+                            py_type
+                            if py_type.endswith("| None")
+                            else f"{py_type} | None"
+                        )
                         if alias_part:
-                            lines.append(f"    {py_name}: {opt_type} = Field(default=None, {alias_part})")
+                            lines.append(
+                                f"    {py_name}: {opt_type} = Field(default=None, {alias_part})"
+                            )
                         else:
                             lines.append(f"    {py_name}: {opt_type} = None")
             lines.append("")
@@ -234,10 +257,14 @@ def generate_proto_models() -> tuple[int, int]:
         m_rr = re.match(r"^repeated\s+repeated\s+(\w+)\s+(\w+)\s*=\s*\d+\s*;$", line)
         if m_rr:
             inner_t = PROTO_SCALAR_MAP.get(m_rr.group(1), m_rr.group(1))
-            msg_fields[enclosing_msg].append((m_rr.group(2), f"list[list[{inner_t}]]", False, True))
+            msg_fields[enclosing_msg].append(
+                (m_rr.group(2), f"list[list[{inner_t}]]", False, True)
+            )
             continue
 
-        m_field = re.match(r"^(optional\s+|repeated\s+)?(\w+)\s+(\w+)\s*=\s*\d+\s*;$", line)
+        m_field = re.match(
+            r"^(optional\s+|repeated\s+)?(\w+)\s+(\w+)\s*=\s*\d+\s*;$", line
+        )
         if m_field:
             mod = (m_field.group(1) or "").strip()
             ftype = m_field.group(2)
@@ -278,7 +305,9 @@ def generate_proto_models() -> tuple[int, int]:
             continue
         seen_msgs.add(mname)
         out.append(f"class {mname}(BaseModel):")
-        out.append('    model_config = ConfigDict(extra="allow", populate_by_name=True)')
+        out.append(
+            '    model_config = ConfigDict(extra="allow", populate_by_name=True)'
+        )
         if not fields:
             out.append("    pass")
         else:
@@ -286,9 +315,13 @@ def generate_proto_models() -> tuple[int, int]:
                 safe = _safe_field_name(fname)
                 alias_arg = f', alias="{fname}"' if safe != fname else ""
                 if is_rep:
-                    out.append(f"    {safe}: {py_t} = Field(default_factory=list{alias_arg})")
+                    out.append(
+                        f"    {safe}: {py_t} = Field(default_factory=list{alias_arg})"
+                    )
                 elif is_opt or py_t.startswith('"'):
-                    out.append(f"    {safe}: {py_t} | None = Field(default=None{alias_arg})")
+                    out.append(
+                        f"    {safe}: {py_t} | None = Field(default=None{alias_arg})"
+                    )
                 elif py_t == "str":
                     out.append(f'    {safe}: str = Field(default=""{alias_arg})')
                 elif py_t == "int":
@@ -298,7 +331,9 @@ def generate_proto_models() -> tuple[int, int]:
                 elif py_t == "bool":
                     out.append(f"    {safe}: bool = Field(default=False{alias_arg})")
                 else:
-                    out.append(f"    {safe}: {py_t} | None = Field(default=None{alias_arg})")
+                    out.append(
+                        f"    {safe}: {py_t} | None = Field(default=None{alias_arg})"
+                    )
         out.append("")
 
     for mname in seen_msgs:
@@ -317,4 +352,6 @@ def generate_proto_models() -> tuple[int, int]:
 if __name__ == "__main__":
     rest_count = generate_rest_models()
     enum_count, msg_count = generate_proto_models()
-    print(f"[python-codegen] Generated {rest_count} REST schemas, {enum_count} proto enums, {msg_count} proto messages.")
+    print(
+        f"[python-codegen] Generated {rest_count} REST schemas, {enum_count} proto enums, {msg_count} proto messages."
+    )

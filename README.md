@@ -9,6 +9,7 @@ Official multi-language SDKs and embeddable Swap Widget for **Edel Markets** (Ma
 `edel-perps-backend` publishes canonical API contracts on every production release (`external-rest.openapi.json`, `asyncapi.json`, `realtime-streams.proto`, and `realtime-stream-contract.json`). On every successful production deploy, `sync-contracts.yml` pulls the tagged contracts into `contracts/`, verifies SHA-256 digests and release boundaries, and regenerates all language clients locally with zero external SaaS dependencies.
 
 Each SDK follows a 2-layer architecture:
+
 1. **Thin handwritten core (~150 lines)**: MainNet/TestNet routing, bearer authentication, automatic `Idempotency-Key` UUID injection on mutating calls, bounded exponential backoff retries, and resilient WebSocket heartbeats/reconnects.
 2. **100% auto-generated bindings**: REST operations and types from OpenAPI 3.1 (`@hey-api/openapi-ts`, `openapi-python-client`, `progenitor`), plus realtime schemas from Protobuf (`buf generate` with local `protoc-gen-es`, `betterproto`, and `prost`).
 
@@ -24,8 +25,8 @@ flowchart LR
 
 ## Supported Networks
 
-| Network | REST Base URL | Realtime WebSocket URL |
-| --- | --- | --- |
+| Network | REST Base URL                  | Realtime WebSocket URL                              |
+| ------- | ------------------------------ | --------------------------------------------------- |
 | MainNet | `https://mainnet.edel-api.xyz` | `wss://realtime-mainnet.edel-api.xyz/streams/v1/ws` |
 | TestNet | `https://testnet.edel-api.xyz` | `wss://realtime-testnet.edel-api.xyz/streams/v1/ws` |
 

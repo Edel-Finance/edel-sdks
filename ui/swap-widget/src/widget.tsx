@@ -1,17 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import {
   DEFAULT_MAX_SLIPPAGE_BPS,
   DEFAULT_QUOTE_TTL_SECONDS,
   EdelClient,
+  type EdelNetwork,
   MAX_SLIPPAGE_BPS,
   MIN_SLIPPAGE_BPS,
-  type EdelNetwork,
   type SwapOrder,
   type SwapOrderStatus,
   type SwapPair,
   type SwapQuote,
 } from "@edel-finance/sdk";
+import type { CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 
 export const SWAP_STATUS_STEPS: ReadonlyArray<{ status: SwapOrderStatus; label: string }> = [
@@ -268,13 +268,21 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     return () => clearInterval(timer);
   }, [quote]);
 
+  const activeOrderId = order?.swapId ?? order?.orderId;
+  const activeOrderStatus = order?.status;
+
   // Subscribe to WebSocket live swap status transitions
   useEffect(() => {
-    if (!order || order.status === "settled" || order.status === "failed" || order.status === "expired") {
+    if (
+      !activeOrderId ||
+      activeOrderStatus === "settled" ||
+      activeOrderStatus === "failed" ||
+      activeOrderStatus === "expired"
+    ) {
       return;
     }
     const rt = client.realtime();
-    const unsubscribe = rt.subscribeSwapOrder(order.swapId ?? order.orderId, (event) => {
+    const unsubscribe = rt.subscribeSwapOrder(activeOrderId, (event) => {
       setOrder((prev) => {
         if (!prev || (prev.swapId ?? prev.orderId) !== event.orderId) return prev;
         const next: SwapOrder = {
@@ -296,7 +304,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       unsubscribe();
       rt.close();
     };
-  }, [client, order?.orderId, order?.swapId, order?.status, onSwapComplete]);
+  }, [client, activeOrderId, activeOrderStatus, onSwapComplete]);
 
   const handleFlip = () => {
     setFromAsset(toAsset);
@@ -388,9 +396,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
       <div className="edel-sw-header">
         <span className="edel-sw-title">Edel Swap</span>
-        <span className="edel-sw-badge">
-          {network === "mainnet" ? "MainNet" : "TestNet"}
-        </span>
+        <span className="edel-sw-badge">{network === "mainnet" ? "MainNet" : "TestNet"}</span>
       </div>
 
       <div className="edel-sw-box">
@@ -459,7 +465,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           <span>Max slippage</span>
           <strong>{formatBps(maxSlippageBps)}</strong>
         </div>
-        <div className="edel-sw-slippage-pills" role="group" aria-label="Max slippage presets">
+        <fieldset className="edel-sw-slippage-pills" aria-label="Max slippage presets">
           {SLIPPAGE_PRESETS_BPS.map((bps) => {
             const isActive = !customMode && maxSlippageBps === bps;
             return (
@@ -488,7 +494,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             />
             <span className="edel-sw-custom-suffix">%</span>
           </div>
-        </div>
+        </fieldset>
       </div>
 
       {quote && (
@@ -516,9 +522,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             </strong>
           </div>
           <div className="edel-sw-fee-line">
-            <span>
-              Integrator markup ({formatBps(quote.fees.integratorFeeBps)})
-            </span>
+            <span>Integrator markup ({formatBps(quote.fees.integratorFeeBps)})</span>
             <strong>
               {quote.fees.integratorFeeAmount} {quote.toAsset}
             </strong>

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * Orchestrates contract integrity verification and zero-SaaS multi-language SDK generation.
  *
@@ -13,8 +14,8 @@
  *   node scripts/generate-sdks.mjs [--skip-missing-tools]
  */
 
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

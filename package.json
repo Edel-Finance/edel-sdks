@@ -9,7 +9,12 @@
   ],
   "scripts": {
     "contracts:verify": "node scripts/generate-sdks.mjs --verify-only",
+    "format": "biome check --write .",
     "generate": "node scripts/generate-sdks.mjs",
+    "lint": "biome check .",
     "typecheck": "bun run --filter '*' typecheck"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10"
   }
 }

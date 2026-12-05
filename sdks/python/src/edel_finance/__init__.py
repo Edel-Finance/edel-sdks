@@ -55,7 +55,9 @@ def validate_max_slippage_bps(bps: int | None = None) -> int:
     """Validate maxSlippageBps (1..5000), defaulting to 100 bps (1.0%)."""
     effective = DEFAULT_MAX_SLIPPAGE_BPS if bps is None else bps
     if isinstance(effective, bool) or not isinstance(effective, int):
-        raise ValueError(f"maxSlippageBps must be an integer between {MIN_SLIPPAGE_BPS} and {MAX_SLIPPAGE_BPS}")
+        raise ValueError(
+            f"maxSlippageBps must be an integer between {MIN_SLIPPAGE_BPS} and {MAX_SLIPPAGE_BPS}"
+        )
     if effective < MIN_SLIPPAGE_BPS or effective > MAX_SLIPPAGE_BPS:
         raise ValueError(
             f"maxSlippageBps must be between {MIN_SLIPPAGE_BPS} and {MAX_SLIPPAGE_BPS} (got {effective})"
@@ -75,7 +77,9 @@ def _with_default_slippage(body: dict[str, Any]) -> dict[str, Any]:
 class EdelApiError(Exception):
     """Structured error returned by the Edel Markets HTTP API."""
 
-    def __init__(self, status: int, code: str, message: str, details: Any = None) -> None:
+    def __init__(
+        self, status: int, code: str, message: str, details: Any = None
+    ) -> None:
         super().__init__(f"[{status}] {code}: {message}")
         self.status = status
         self.code = code
@@ -162,7 +166,9 @@ class EdelClient:
         idempotency_key: str | None = None,
     ) -> Any:
         upper_method = method.upper()
-        req_headers = _build_headers(self._token, upper_method, headers, idempotency_key)
+        req_headers = _build_headers(
+            self._token, upper_method, headers, idempotency_key
+        )
         clean_params = {k: v for k, v in (params or {}).items() if v is not None}
 
         last_exc: Exception | None = None
@@ -180,7 +186,10 @@ class EdelClient:
                     return payload
 
                 api_err = _extract_api_error(response, payload)
-                if response.status_code not in _RETRYABLE_STATUSES or attempt == self._max_retries:
+                if (
+                    response.status_code not in _RETRYABLE_STATUSES
+                    or attempt == self._max_retries
+                ):
                     raise api_err
                 last_exc = api_err
             except EdelApiError:
@@ -197,7 +206,9 @@ class EdelClient:
 
     # ---- Typed Market Data & Trading Methods ----
 
-    async def get_markets(self, *, market_type: Literal["spot", "perps"] | None = None) -> Any:
+    async def get_markets(
+        self, *, market_type: Literal["spot", "perps"] | None = None
+    ) -> Any:
         path = f"/v2/{market_type}/markets" if market_type else "/v2/markets"
         return await self.request("GET", path)
 
@@ -219,7 +230,9 @@ class EdelClient:
     ) -> Any:
         encoded = urllib.parse.quote(symbol, safe="")
         prefix = f"/v2/{market_type}/markets" if market_type else "/v2/markets"
-        return await self.request("GET", f"{prefix}/{encoded}/book", params={"limit": limit})
+        return await self.request(
+            "GET", f"{prefix}/{encoded}/book", params={"limit": limit}
+        )
 
     async def get_trades(
         self,
@@ -230,7 +243,9 @@ class EdelClient:
     ) -> Any:
         encoded = urllib.parse.quote(symbol, safe="")
         return await self.request(
-            "GET", f"/v2/markets/{encoded}/trades", params={"limit": limit, "since": since}
+            "GET",
+            f"/v2/markets/{encoded}/trades",
+            params={"limit": limit, "since": since},
         )
 
     async def get_candles(
@@ -250,7 +265,9 @@ class EdelClient:
     async def place_order(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
-        return await self.request("POST", "/v2/orders", json_body=body, idempotency_key=idempotency_key)
+        return await self.request(
+            "POST", "/v2/orders", json_body=body, idempotency_key=idempotency_key
+        )
 
     async def cancel_order(
         self, order_id: str, *, idempotency_key: str | None = None
@@ -348,7 +365,9 @@ class SyncEdelClient:
         self._token = bearer_token or api_key
         self._max_retries = max_retries
         self._retry_base_delay = retry_base_delay
-        self._http = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
+        self._http = httpx.Client(
+            base_url=self.base_url, timeout=timeout, transport=transport
+        )
 
     def __enter__(self) -> SyncEdelClient:
         return self
@@ -370,7 +389,9 @@ class SyncEdelClient:
         idempotency_key: str | None = None,
     ) -> Any:
         upper_method = method.upper()
-        req_headers = _build_headers(self._token, upper_method, headers, idempotency_key)
+        req_headers = _build_headers(
+            self._token, upper_method, headers, idempotency_key
+        )
         clean_params = {k: v for k, v in (params or {}).items() if v is not None}
 
         last_exc: Exception | None = None
@@ -388,7 +409,10 @@ class SyncEdelClient:
                     return payload
 
                 api_err = _extract_api_error(response, payload)
-                if response.status_code not in _RETRYABLE_STATUSES or attempt == self._max_retries:
+                if (
+                    response.status_code not in _RETRYABLE_STATUSES
+                    or attempt == self._max_retries
+                ):
                     raise api_err
                 last_exc = api_err
             except EdelApiError:
@@ -403,17 +427,23 @@ class SyncEdelClient:
         assert last_exc is not None
         raise last_exc
 
-    def get_markets(self, *, market_type: Literal["spot", "perps"] | None = None) -> Any:
+    def get_markets(
+        self, *, market_type: Literal["spot", "perps"] | None = None
+    ) -> Any:
         path = f"/v2/{market_type}/markets" if market_type else "/v2/markets"
         return self.request("GET", path)
 
-    def get_tickers(self, *, market_type: Literal["spot", "perps"] | None = None) -> Any:
+    def get_tickers(
+        self, *, market_type: Literal["spot", "perps"] | None = None
+    ) -> Any:
         path = f"/v2/{market_type}/tickers" if market_type else "/v2/tickers"
         return self.request("GET", path)
 
     def get_order_book(self, symbol: str, *, limit: int | None = None) -> Any:
         encoded = urllib.parse.quote(symbol, safe="")
-        return self.request("GET", f"/v2/markets/{encoded}/book", params={"limit": limit})
+        return self.request(
+            "GET", f"/v2/markets/{encoded}/book", params={"limit": limit}
+        )
 
     def get_swap_pairs(self) -> Any:
         return self.request("GET", "/v2/swap/pairs")

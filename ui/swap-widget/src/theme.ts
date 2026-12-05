@@ -271,6 +271,9 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: flex;
   align-items: center;
   gap: 6px;
+  border: 0;
+  margin: 0;
+  padding: 0;
 }
 .edel-sw-pill {
   flex: 1;

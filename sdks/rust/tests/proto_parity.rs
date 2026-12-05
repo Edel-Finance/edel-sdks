@@ -45,8 +45,8 @@ where
         "{name}: wire bytes FNV-1a digest differs from prost 0.13.5"
     );
 
-    let decoded = M::decode_from_slice(&wire)
-        .unwrap_or_else(|e| panic!("{name}: owned decode failed: {e}"));
+    let decoded =
+        M::decode_from_slice(&wire).unwrap_or_else(|e| panic!("{name}: owned decode failed: {e}"));
     assert_eq!(&decoded, msg, "{name}: owned decode mismatch");
 
     let re_encoded = decoded.encode_to_vec();
@@ -709,7 +709,10 @@ fn parity_market_candle_wire_and_zero_copy_view() {
                 Some(proto::realtime_stream_data_message::PayloadView::MarketCandle(
                     ref candle,
                 )) => {
-                    assert_eq!(candle.series, EnumValue::Known(proto::MarketDataCandleSeries::Mark));
+                    assert_eq!(
+                        candle.series,
+                        EnumValue::Known(proto::MarketDataCandleSeries::Mark)
+                    );
                     assert_eq!(candle.trade_count, Some(1_234));
                     assert_borrowed_from_wire(candle.close, &wire, "candle.close");
                 }
@@ -828,12 +831,8 @@ fn parity_edge_cases_and_canonical_proto3_json() {
     assert!(json_max.contains("\"18446744073709551615\""));
     assert!(json_max.contains("\"occurredAtEpochMs\":\"18446744073709551614\""));
 
-    let wire_sub = assert_parity_and_json(
-        "edge_subscribe_request",
-        &sub_req,
-        88,
-        0xe644ed4cd73f0dc1,
-    );
+    let wire_sub =
+        assert_parity_and_json("edge_subscribe_request", &sub_req, 88, 0xe644ed4cd73f0dc1);
     let sub_view = proto::RealtimeStreamSubscribeRequestView::decode_view(&wire_sub).unwrap();
     assert_eq!(sub_view.snapshot_sequence, Some(0));
     assert_eq!(sub_view.from_sequence, Some(u64::MAX));
@@ -853,7 +852,8 @@ fn parity_edge_cases_and_canonical_proto3_json() {
 
     let wire_auth_err =
         assert_parity_and_json("edge_auth_error", &auth_err, 41, 0x56a73d809589fc30);
-    let auth_err_view = proto::RealtimeStreamServerMessageView::decode_view(&wire_auth_err).unwrap();
+    let auth_err_view =
+        proto::RealtimeStreamServerMessageView::decode_view(&wire_auth_err).unwrap();
     match auth_err_view.message {
         Some(proto::realtime_stream_server_message::MessageView::AuthError(ref e)) => {
             assert_eq!(e.code, "TICKET_EXPIRED");

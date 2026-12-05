@@ -10,16 +10,19 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+
 class MarketDataCandleSeries(IntEnum):
     MARKET_DATA_CANDLE_SERIES_UNSPECIFIED = 0
     MARKET_DATA_CANDLE_SERIES_TRADE = 1
     MARKET_DATA_CANDLE_SERIES_INDEX = 2
     MARKET_DATA_CANDLE_SERIES_MARK = 3
 
+
 class OrderSides(IntEnum):
     ORDER_SIDES_UNSPECIFIED = 0
     ORDER_SIDES_BUY = 1
     ORDER_SIDES_SELL = 2
+
 
 class RealtimeStreamSubscribeRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -34,6 +37,7 @@ class RealtimeStreamSubscribeRequest(BaseModel):
     from_sequence: int | None = Field(default=None)
     replay_from_projection: bool | None = Field(default=None)
     limit: int | None = Field(default=None)
+
 
 class RealtimeStreamSubscribeAcceptedReplaySnapshotItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -56,6 +60,7 @@ class RealtimeStreamSubscribeAcceptedReplaySnapshotItem(BaseModel):
     time_in_force: str | None = Field(default=None)
     client_order_id: str | None = Field(default=None)
 
+
 class RealtimeStreamSubscribeAcceptedReplayPositionSnapshotItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     account_id: str = Field(default="")
@@ -76,6 +81,7 @@ class RealtimeStreamSubscribeAcceptedReplayPositionSnapshotItem(BaseModel):
     maintenance_requirement_atoms: str | None = Field(default=None)
     leverage: str | None = Field(default=None)
 
+
 class RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItemCheckpoint(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     kind: str = Field(default="")
@@ -85,9 +91,11 @@ class RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItemCheckpoint(BaseModel
     read_model_digest: str | None = Field(default=None)
     source_event_id: str | None = Field(default=None)
 
+
 class RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItemPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     pass
+
 
 class RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -101,8 +109,13 @@ class RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItem(BaseModel):
     market_id: str | None = Field(default=None)
     account_id: str | None = Field(default=None)
     environment: str | None = Field(default=None)
-    checkpoint: RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItemCheckpoint | None = Field(default=None)
-    payload: RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItemPayload | None = Field(default=None)
+    checkpoint: (
+        RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItemCheckpoint | None
+    ) = Field(default=None)
+    payload: RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItemPayload | None = (
+        Field(default=None)
+    )
+
 
 class RealtimeStreamSubscribeAcceptedReplay(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -111,10 +124,17 @@ class RealtimeStreamSubscribeAcceptedReplay(BaseModel):
     gap_error_code: str = Field(default="")
     resync_error_code: str = Field(default="")
     watermark_journal_sequence: int | None = Field(default=None)
-    snapshot: list[RealtimeStreamSubscribeAcceptedReplaySnapshotItem] = Field(default_factory=list)
+    snapshot: list[RealtimeStreamSubscribeAcceptedReplaySnapshotItem] = Field(
+        default_factory=list
+    )
     position_watermark_journal_sequence: int | None = Field(default=None)
-    position_snapshot: list[RealtimeStreamSubscribeAcceptedReplayPositionSnapshotItem] = Field(default_factory=list)
-    trade_snapshot: list[RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItem] = Field(default_factory=list)
+    position_snapshot: list[
+        RealtimeStreamSubscribeAcceptedReplayPositionSnapshotItem
+    ] = Field(default_factory=list)
+    trade_snapshot: list[RealtimeStreamSubscribeAcceptedReplayTradeSnapshotItem] = (
+        Field(default_factory=list)
+    )
+
 
 class RealtimeStreamSubscribeAcceptedAccountSnapshot(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -131,6 +151,7 @@ class RealtimeStreamSubscribeAcceptedAccountSnapshot(BaseModel):
     position_initial_margin_atoms: str | None = Field(default=None)
     order_reserve_atoms: str | None = Field(default=None)
 
+
 class RealtimeStreamSubscribeAccepted(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     version: str = Field(default="")
@@ -144,8 +165,11 @@ class RealtimeStreamSubscribeAccepted(BaseModel):
     next_sequence: int = Field(default=0)
     heartbeat_interval_ms: int = Field(default=0)
     replay: RealtimeStreamSubscribeAcceptedReplay | None = Field(default=None)
-    account_snapshot: RealtimeStreamSubscribeAcceptedAccountSnapshot | None = Field(default=None)
+    account_snapshot: RealtimeStreamSubscribeAcceptedAccountSnapshot | None = Field(
+        default=None
+    )
     limit: int | None = Field(default=None)
+
 
 class RealtimeStreamDataMessageCheckpoint(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -155,6 +179,7 @@ class RealtimeStreamDataMessageCheckpoint(BaseModel):
     read_model_sequence: int | None = Field(default=None)
     read_model_digest: str | None = Field(default=None)
     source_event_id: str | None = Field(default=None)
+
 
 class RealtimeStreamDataMessage(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -183,7 +208,9 @@ class RealtimeStreamDataMessage(BaseModel):
     account_margin: RealtimeAccountMarginPayload | None = Field(default=None)
     account_balance: RealtimeAccountBalancePayload | None = Field(default=None)
     account_withdrawal: RealtimeAccountWithdrawalPayload | None = Field(default=None)
-    account_reconciliation: RealtimeAccountReconciliationPayload | None = Field(default=None)
+    account_reconciliation: RealtimeAccountReconciliationPayload | None = Field(
+        default=None
+    )
     account_alert: RealtimeAccountAlertPayload | None = Field(default=None)
     admin_markets: RealtimeAdminMarketsPayload | None = Field(default=None)
     admin_bots: RealtimeAdminBotsPayload | None = Field(default=None)
@@ -195,12 +222,17 @@ class RealtimeStreamDataMessage(BaseModel):
     account_deposit: RealtimeAccountDepositPayload | None = Field(default=None)
     markets_prices: RealtimeMarketsPricesPayload | None = Field(default=None)
     system_status: RealtimeSystemStatusPayload | None = Field(default=None)
-    account_performance_snapshot: AccountPerformanceSnapshot | None = Field(default=None)
+    account_performance_snapshot: AccountPerformanceSnapshot | None = Field(
+        default=None
+    )
     fee_share_offer_event: FeeShareOfferEvent | None = Field(default=None)
     squid_transfer_observation: SquidTransferObservation | None = Field(default=None)
-    xreserve_bridge_state: RealtimeXreserveBridgeStatePayload | None = Field(default=None)
+    xreserve_bridge_state: RealtimeXreserveBridgeStatePayload | None = Field(
+        default=None
+    )
     account_settlement: RealtimeAccountSettlementPayload | None = Field(default=None)
     market_orderbook: RealtimeMarketOrderbookPayload | None = Field(default=None)
+
 
 class RealtimeStreamHeartbeatSubscriptionsItemCheckpoint(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -211,6 +243,7 @@ class RealtimeStreamHeartbeatSubscriptionsItemCheckpoint(BaseModel):
     read_model_digest: str | None = Field(default=None)
     source_event_id: str | None = Field(default=None)
 
+
 class RealtimeStreamHeartbeatSubscriptionsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     channel: str = Field(default="")
@@ -219,7 +252,10 @@ class RealtimeStreamHeartbeatSubscriptionsItem(BaseModel):
     account_id: str | None = Field(default=None)
     environment: str | None = Field(default=None)
     next_sequence: int = Field(default=0)
-    checkpoint: RealtimeStreamHeartbeatSubscriptionsItemCheckpoint | None = Field(default=None)
+    checkpoint: RealtimeStreamHeartbeatSubscriptionsItemCheckpoint | None = Field(
+        default=None
+    )
+
 
 class RealtimeStreamHeartbeat(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -229,7 +265,10 @@ class RealtimeStreamHeartbeat(BaseModel):
     channel: str = Field(default="")
     sequence: int = Field(default=0)
     occurred_at_epoch_ms: int = Field(default=0)
-    subscriptions: list[RealtimeStreamHeartbeatSubscriptionsItem] = Field(default_factory=list)
+    subscriptions: list[RealtimeStreamHeartbeatSubscriptionsItem] = Field(
+        default_factory=list
+    )
+
 
 class RealtimeStreamError(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -242,30 +281,36 @@ class RealtimeStreamError(BaseModel):
     recovery_action: str = Field(default="")
     occurred_at_epoch_ms: int = Field(default=0)
 
+
 class TraderWsAuthRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     op: str = Field(default="")
     token: str | None = Field(default=None)
     ticket: str | None = Field(default=None)
 
+
 class TraderWsAuthOk(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     pass
 
+
 class TraderWsAuthExpiring(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     pass
+
 
 class TraderWsPrivateSubscriptionsDropped(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     op: str = Field(default="")
     reason: str = Field(default="")
 
+
 class TraderWsAuthError(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     op: str = Field(default="")
     code: str = Field(default="")
     realtime_ticket_failure: str | None = Field(default=None)
+
 
 class RealtimeStreamServerMessage(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -275,8 +320,11 @@ class RealtimeStreamServerMessage(BaseModel):
     error: RealtimeStreamError | None = Field(default=None)
     auth_ok: TraderWsAuthOk | None = Field(default=None)
     auth_expiring: TraderWsAuthExpiring | None = Field(default=None)
-    private_subscriptions_dropped: TraderWsPrivateSubscriptionsDropped | None = Field(default=None)
+    private_subscriptions_dropped: TraderWsPrivateSubscriptionsDropped | None = Field(
+        default=None
+    )
     auth_error: TraderWsAuthError | None = Field(default=None)
+
 
 class RealtimeMarketTradePayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -287,12 +335,14 @@ class RealtimeMarketTradePayload(BaseModel):
     taker_side: OrderSides | None = Field(default=None)
     event_id: str | None = Field(default=None)
 
+
 class RealtimeMarketBookPayloadBidsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     price_atoms: str = Field(default="")
     price: str = Field(default="")
     size_atoms: str = Field(default="")
     size: str = Field(default="")
+
 
 class RealtimeMarketBookPayloadAsksItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -301,12 +351,14 @@ class RealtimeMarketBookPayloadAsksItem(BaseModel):
     size_atoms: str = Field(default="")
     size: str = Field(default="")
 
+
 class RealtimeMarketBookPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     market_id: str = Field(default="")
     snapshot_sequence: int = Field(default=0)
     bids: list[RealtimeMarketBookPayloadBidsItem] = Field(default_factory=list)
     asks: list[RealtimeMarketBookPayloadAsksItem] = Field(default_factory=list)
+
 
 class RealtimeMarketTickerPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -321,6 +373,7 @@ class RealtimeMarketTickerPayload(BaseModel):
     high24h_atoms: str | None = Field(default=None)
     low24h_atoms: str | None = Field(default=None)
     predicted_funding_rate_bps: str | None = Field(default=None)
+
 
 class RealtimeMarketPricePayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -337,6 +390,7 @@ class RealtimeMarketPricePayload(BaseModel):
     confidence_bps: int = Field(default=0)
     mark_as_of_epoch_ms: int | None = Field(default=None)
 
+
 class RealtimeMarketFundingPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     market_id: str = Field(default="")
@@ -351,11 +405,13 @@ class RealtimeMarketFundingPayload(BaseModel):
     funding_payment_per_base_atoms: str | None = Field(default=None)
     cumulative_funding_index_atoms: str | None = Field(default=None)
 
+
 class RealtimeMarketStatusPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     market_id: str = Field(default="")
     status: str = Field(default="")
     reason: str | None = Field(default=None)
+
 
 class RealtimeMarketCandlePayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -372,6 +428,7 @@ class RealtimeMarketCandlePayload(BaseModel):
     trade_count: int | None = Field(default=None)
     orderbook_mid_price_open: str | None = Field(default=None)
     orderbook_mid_price_close: str | None = Field(default=None)
+
 
 class RealtimeAccountOrderPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -394,6 +451,7 @@ class RealtimeAccountOrderPayload(BaseModel):
     time_in_force: str | None = Field(default=None)
     client_order_id: str | None = Field(default=None)
 
+
 class RealtimeAccountFillPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     trade_id: str = Field(default="")
@@ -407,6 +465,7 @@ class RealtimeAccountFillPayload(BaseModel):
     size_atoms: str = Field(default="")
     order_id: str = Field(default="")
     origin: str | None = Field(default=None)
+
 
 class RealtimeAccountPositionPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -428,6 +487,7 @@ class RealtimeAccountPositionPayload(BaseModel):
     maintenance_requirement_atoms: str | None = Field(default=None)
     leverage: str | None = Field(default=None)
 
+
 class RealtimeAccountPnlPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     account_id: str = Field(default="")
@@ -441,6 +501,7 @@ class RealtimeAccountPnlPayload(BaseModel):
     realized_pnl_atoms: str = Field(default="")
     realized_pnl_delta_atoms: str = Field(default="")
     market_data_sequence: int | None = Field(default=None)
+
 
 class RealtimeAccountMarginPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -461,6 +522,7 @@ class RealtimeAccountMarginPayload(BaseModel):
     position_initial_margin_atoms: str | None = Field(default=None)
     order_reserve_atoms: str | None = Field(default=None)
 
+
 class RealtimeAccountBalancePayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     account_id: str = Field(default="")
@@ -476,6 +538,7 @@ class RealtimeAccountBalancePayload(BaseModel):
     free_atoms: str | None = Field(default=None)
     mark_revision: str | None = Field(default=None)
 
+
 class RealtimeAccountWithdrawalPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     withdrawal_id: str = Field(default="")
@@ -487,6 +550,7 @@ class RealtimeAccountWithdrawalPayload(BaseModel):
     public_status: str | None = Field(default=None)
     route: str | None = Field(default=None)
 
+
 class RealtimeAccountReconciliationPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     account_id: str = Field(default="")
@@ -494,6 +558,7 @@ class RealtimeAccountReconciliationPayload(BaseModel):
     withdrawals_blocked: bool = Field(default=False)
     reason_codes: list[str] = Field(default_factory=list)
     severity: str | None = Field(default=None)
+
 
 class RealtimeAccountAlertPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -503,13 +568,16 @@ class RealtimeAccountAlertPayload(BaseModel):
     account_id: str = Field(default="")
     market_id: str | None = Field(default=None)
 
+
 class RealtimeAdminMarketsPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     pass
 
+
 class RealtimeAdminBotsPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     pass
+
 
 class RealtimeAdminCommandsPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -520,17 +588,20 @@ class RealtimeAdminCommandsPayload(BaseModel):
     event_type: str = Field(default="")
     command_status: str | None = Field(default=None)
 
+
 class RealtimeAdminContractsPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     kind: str = Field(default="")
     environment: str = Field(default="")
     movement_id: str = Field(default="")
 
+
 class RealtimeAccountDurabilityPayloadNativeCommitment(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     committed_through_ordinal: int = Field(default=0)
     covering_group_digest: str = Field(default="")
     storage_chain_digest: str = Field(default="")
+
 
 class RealtimeAccountDurabilityPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -539,17 +610,22 @@ class RealtimeAccountDurabilityPayload(BaseModel):
     source: str = Field(default="")
     saved_through_sequence: int = Field(default=0)
     durable_at_epoch_ms: int = Field(default=0)
-    native_commitment: RealtimeAccountDurabilityPayloadNativeCommitment | None = Field(default=None)
+    native_commitment: RealtimeAccountDurabilityPayloadNativeCommitment | None = Field(
+        default=None
+    )
+
 
 class RealtimeAccountEarningsPayloadAcknowledgedShortfall(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     journal_sequences: list[int] = Field(default_factory=list)
     reason: str = Field(default="")
 
+
 class RealtimeAccountEarningsPayloadHold(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     status: str = Field(default="")
     reason: str = Field(default="")
+
 
 class RealtimeAccountEarningsPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -564,7 +640,9 @@ class RealtimeAccountEarningsPayload(BaseModel):
     through_journal_sequence: int | None = Field(default=None)
     fill_count: int | None = Field(default=None)
     settled_at_epoch_ms: int | None = Field(default=None)
-    acknowledged_shortfall: RealtimeAccountEarningsPayloadAcknowledgedShortfall | None = Field(default=None)
+    acknowledged_shortfall: (
+        RealtimeAccountEarningsPayloadAcknowledgedShortfall | None
+    ) = Field(default=None)
     program: str | None = Field(default=None)
     base_atoms: str | None = Field(default=None)
     share_bps: int | None = Field(default=None)
@@ -572,6 +650,7 @@ class RealtimeAccountEarningsPayload(BaseModel):
     paid: bool | None = Field(default=None)
     payout_stage: str | None = Field(default=None)
     hold: RealtimeAccountEarningsPayloadHold | None = Field(default=None)
+
 
 class RealtimeAccountAgentPayloadSignal(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -586,6 +665,7 @@ class RealtimeAccountAgentPayloadSignal(BaseModel):
     profit: float | None = Field(default=None)
     loss: float | None = Field(default=None)
 
+
 class RealtimeAccountAgentPayloadSkill(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     skill_id: str = Field(default="")
@@ -594,10 +674,12 @@ class RealtimeAccountAgentPayloadSkill(BaseModel):
     requested_size_atoms: str | None = Field(default=None)
     size_atoms: str | None = Field(default=None)
 
+
 class RealtimeAccountAgentPayloadModel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     model_id: str = Field(default="")
     version: str = Field(default="")
+
 
 class RealtimeAccountAgentPayloadFill(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -608,6 +690,7 @@ class RealtimeAccountAgentPayloadFill(BaseModel):
     size_atoms: str = Field(default="")
     source_ref: str = Field(default="")
 
+
 class RealtimeAccountAgentPayloadLedger(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     position_base_atoms: str = Field(default="")
@@ -617,10 +700,12 @@ class RealtimeAccountAgentPayloadLedger(BaseModel):
     mark_price_atoms: str = Field(default="")
     equity_quote_atoms: str = Field(default="")
 
+
 class RealtimeAccountAgentPayloadGateModel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     model_id: str = Field(default="")
     version: str = Field(default="")
+
 
 class RealtimeAccountAgentPayloadGate(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -628,6 +713,7 @@ class RealtimeAccountAgentPayloadGate(BaseModel):
     probability: float = Field(default=0.0)
     threshold: float = Field(default=0.0)
     model: RealtimeAccountAgentPayloadGateModel | None = Field(default=None)
+
 
 class RealtimeAccountAgentPayloadFunding(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -642,10 +728,12 @@ class RealtimeAccountAgentPayloadFunding(BaseModel):
     journal_record_digest: str = Field(default="")
     refusal_reason: str | None = Field(default=None)
 
+
 class RealtimeAccountAgentPayloadChatMessageModel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     model_id: str = Field(default="")
     version: str = Field(default="")
+
 
 class RealtimeAccountAgentPayloadChatMessage(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -658,10 +746,12 @@ class RealtimeAccountAgentPayloadChatMessage(BaseModel):
     completed_at_epoch_ms: int = Field(default=0)
     model: RealtimeAccountAgentPayloadChatMessageModel | None = Field(default=None)
 
+
 class RealtimeAccountAgentPayloadExitPrices(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     entry_price_atoms: str = Field(default="")
     mark_price_atoms: str = Field(default="")
+
 
 class RealtimeAccountAgentPayloadLiveFill(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -672,6 +762,7 @@ class RealtimeAccountAgentPayloadLiveFill(BaseModel):
     price_atoms: str = Field(default="")
     size_atoms: str = Field(default="")
     origin: str | None = Field(default=None)
+
 
 class RealtimeAccountAgentPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -709,10 +800,12 @@ class RealtimeAccountAgentPayload(BaseModel):
     strategy_version: str | None = Field(default=None)
     reasoning: str | None = Field(default=None)
 
+
 class RealtimeAccountDepositPayloadConversion(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     status: str = Field(default="")
     reason: str = Field(default="")
+
 
 class RealtimeAccountDepositPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -741,6 +834,7 @@ class RealtimeAccountDepositPayload(BaseModel):
     asset: str | None = Field(default=None)
     decimals: int | None = Field(default=None)
 
+
 class RealtimeMarketsPricesPayloadItemsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     market_id: str = Field(default="")
@@ -750,6 +844,7 @@ class RealtimeMarketsPricesPayloadItemsItem(BaseModel):
     index_price_atoms: str = Field(default="")
     mark_price_atoms: str = Field(default="")
 
+
 class RealtimeMarketsPricesPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     version: str = Field(default="")
@@ -757,11 +852,13 @@ class RealtimeMarketsPricesPayload(BaseModel):
     window_ms: float = Field(default=0.0)
     items: list[RealtimeMarketsPricesPayloadItemsItem] = Field(default_factory=list)
 
+
 class RealtimeSystemStatusPayloadActionsOrders(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     available: bool = Field(default=False)
     reason: str = Field(default="")
     message: str = Field(default="")
+
 
 class RealtimeSystemStatusPayloadActionsCancels(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -769,11 +866,13 @@ class RealtimeSystemStatusPayloadActionsCancels(BaseModel):
     reason: str = Field(default="")
     message: str = Field(default="")
 
+
 class RealtimeSystemStatusPayloadActionsDeposit(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     available: bool = Field(default=False)
     reason: str = Field(default="")
     message: str = Field(default="")
+
 
 class RealtimeSystemStatusPayloadActionsWithdraw(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -781,11 +880,13 @@ class RealtimeSystemStatusPayloadActionsWithdraw(BaseModel):
     reason: str = Field(default="")
     message: str = Field(default="")
 
+
 class RealtimeSystemStatusPayloadActionsAgentFund(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     available: bool = Field(default=False)
     reason: str = Field(default="")
     message: str = Field(default="")
+
 
 class RealtimeSystemStatusPayloadActionsAgentMoneyBack(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -793,11 +894,13 @@ class RealtimeSystemStatusPayloadActionsAgentMoneyBack(BaseModel):
     reason: str = Field(default="")
     message: str = Field(default="")
 
+
 class RealtimeSystemStatusPayloadActionsAgentActions(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     available: bool = Field(default=False)
     reason: str = Field(default="")
     message: str = Field(default="")
+
 
 class RealtimeSystemStatusPayloadActions(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -806,8 +909,13 @@ class RealtimeSystemStatusPayloadActions(BaseModel):
     deposit: RealtimeSystemStatusPayloadActionsDeposit | None = Field(default=None)
     withdraw: RealtimeSystemStatusPayloadActionsWithdraw | None = Field(default=None)
     agent_fund: RealtimeSystemStatusPayloadActionsAgentFund | None = Field(default=None)
-    agent_money_back: RealtimeSystemStatusPayloadActionsAgentMoneyBack | None = Field(default=None)
-    agent_actions: RealtimeSystemStatusPayloadActionsAgentActions | None = Field(default=None)
+    agent_money_back: RealtimeSystemStatusPayloadActionsAgentMoneyBack | None = Field(
+        default=None
+    )
+    agent_actions: RealtimeSystemStatusPayloadActionsAgentActions | None = Field(
+        default=None
+    )
+
 
 class RealtimeSystemStatusPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -817,6 +925,7 @@ class RealtimeSystemStatusPayload(BaseModel):
     actions: RealtimeSystemStatusPayloadActions | None = Field(default=None)
     kind: str = Field(default="")
 
+
 class AccountPerformanceSnapshotAccount(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     realized_pnl_atoms: str = Field(default="")
@@ -824,6 +933,7 @@ class AccountPerformanceSnapshotAccount(BaseModel):
     fees_paid_atoms: str = Field(default="")
     funding_paid_atoms: str = Field(default="")
     net_pnl_atoms: str = Field(default="")
+
 
 class AccountPerformanceSnapshotMarketsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -833,6 +943,7 @@ class AccountPerformanceSnapshotMarketsItem(BaseModel):
     funding_paid_atoms: str = Field(default="")
     net_pnl_atoms: str = Field(default="")
     market_id: str = Field(default="")
+
 
 class AccountPerformanceSnapshot(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -845,6 +956,7 @@ class AccountPerformanceSnapshot(BaseModel):
     account: AccountPerformanceSnapshotAccount | None = Field(default=None)
     markets: list[AccountPerformanceSnapshotMarketsItem] = Field(default_factory=list)
 
+
 class FeeShareOfferEventOffer(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     id: str = Field(default="")
@@ -853,10 +965,12 @@ class FeeShareOfferEventOffer(BaseModel):
     state: str = Field(default="")
     expires_at_epoch_ms: int = Field(default=0)
 
+
 class FeeShareOfferEvent(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     account_id: str = Field(default="")
     offer: FeeShareOfferEventOffer | None = Field(default=None)
+
 
 class SquidTransferObservation(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -871,6 +985,7 @@ class SquidTransferObservation(BaseModel):
     observed_at_epoch_ms: int = Field(default=0)
     revision: int = Field(default=0)
 
+
 class RealtimeXreserveBridgeStatePayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     version: str = Field(default="")
@@ -878,10 +993,12 @@ class RealtimeXreserveBridgeStatePayload(BaseModel):
     bridge_state: str = Field(default="")
     observed_at_epoch_ms: int = Field(default=0)
 
+
 class RealtimeAccountSettlementPayloadPendingAmountsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     asset: str = Field(default="")
     delta_atoms: str = Field(default="")
+
 
 class RealtimeAccountSettlementPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -890,24 +1007,30 @@ class RealtimeAccountSettlementPayload(BaseModel):
     state: str = Field(default="")
     settled_through_sequence: int = Field(default=0)
     last_fill_sequence: int = Field(default=0)
-    pending_amounts: list[RealtimeAccountSettlementPayloadPendingAmountsItem] = Field(default_factory=list)
+    pending_amounts: list[RealtimeAccountSettlementPayloadPendingAmountsItem] = Field(
+        default_factory=list
+    )
     next_batch_cut_at_epoch_ms: int = Field(default=0)
+
 
 class RealtimeMarketOrderbookPayloadInfoBidsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     price_atoms: str = Field(default="")
     size_atoms: str = Field(default="")
 
+
 class RealtimeMarketOrderbookPayloadInfoAsksItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     price_atoms: str = Field(default="")
     size_atoms: str = Field(default="")
+
 
 class RealtimeMarketOrderbookPayloadInfo(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     market_id: str = Field(default="")
     bids: list[RealtimeMarketOrderbookPayloadInfoBidsItem] = Field(default_factory=list)
     asks: list[RealtimeMarketOrderbookPayloadInfoAsksItem] = Field(default_factory=list)
+
 
 class RealtimeMarketOrderbookPayload(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -921,6 +1044,7 @@ class RealtimeMarketOrderbookPayload(BaseModel):
     previous_nonce: int = Field(default=0)
     checksum: int = Field(default=0)
     info: RealtimeMarketOrderbookPayloadInfo | None = Field(default=None)
+
 
 RealtimeStreamDataMessageCheckpoint.model_rebuild()
 RealtimeAdminMarketsPayload.model_rebuild()

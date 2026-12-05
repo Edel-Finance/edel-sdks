@@ -13,16 +13,13 @@ use serde_json::Value;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::Message,
-    MaybeTlsStream, WebSocketStream,
-};
+use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 
 /// Auto-generated Protobuf realtime stream schemas compiled from
 /// `contracts/realtime-streams.proto` via `buffa-build` (with zero-copy views
 /// and canonical proto3 JSON).
+#[allow(clippy::all)]
 pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/edel.perps.realtime.v1.mod.rs"));
 }
@@ -323,8 +320,13 @@ impl EdelClient {
 
     pub async fn get_order_book(&self, symbol: &str) -> Result<Value, EdelError> {
         let encoded = symbol.replace('/', "%2F");
-        self.request::<(), Value>(Method::GET, &format!("/v2/markets/{encoded}/book"), None, None)
-            .await
+        self.request::<(), Value>(
+            Method::GET,
+            &format!("/v2/markets/{encoded}/book"),
+            None,
+            None,
+        )
+        .await
     }
 
     pub async fn get_swap_pairs(&self) -> Result<Value, EdelError> {
@@ -510,8 +512,14 @@ mod tests {
 
     #[test]
     fn network_endpoints_are_mainnet_and_testnet_only() {
-        assert_eq!(EdelNetwork::Mainnet.rest_url(), "https://mainnet.edel-api.xyz");
-        assert_eq!(EdelNetwork::Testnet.rest_url(), "https://testnet.edel-api.xyz");
+        assert_eq!(
+            EdelNetwork::Mainnet.rest_url(),
+            "https://mainnet.edel-api.xyz"
+        );
+        assert_eq!(
+            EdelNetwork::Testnet.rest_url(),
+            "https://testnet.edel-api.xyz"
+        );
         assert_eq!(
             EdelNetwork::Mainnet.realtime_url(),
             "wss://realtime-mainnet.edel-api.xyz/streams/v1/ws"
@@ -621,7 +629,10 @@ mod tests {
                 let mut buf = vec![0u8; 4096];
                 let n = socket.read(&mut buf).await.unwrap();
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                assert!(req.contains("authorization: Bearer rust_secret") || req.contains("Authorization: Bearer rust_secret"));
+                assert!(
+                    req.contains("authorization: Bearer rust_secret")
+                        || req.contains("Authorization: Bearer rust_secret")
+                );
                 for line in req.lines() {
                     if line.to_ascii_lowercase().starts_with("idempotency-key:") {
                         idem_keys.push(line.split(':').nth(1).unwrap().trim().to_string());
@@ -701,7 +712,9 @@ mod tests {
                     r#"{"quoteId":"q_rs_1","minAmountOutAtoms":"41382000","maxSlippageBps":100,"priceImpactBps":14,"estimatedSeconds":8,"ttlSeconds":20}"#
                 } else if req.starts_with("POST /v2/swaps/orders/swap_rs_1/submit ") {
                     r#"{"swapId":"swap_rs_1","status":"locked","txHash":"0xrshash"}"#
-                } else if req.starts_with("GET /v2/swaps/earnings?integratorId=supernova&asset=USDCx ") {
+                } else if req
+                    .starts_with("GET /v2/swaps/earnings?integratorId=supernova&asset=USDCx ")
+                {
                     r#"{"integratorId":"supernova","swapCount":12}"#
                 } else {
                     panic!("unexpected request: {req}");
