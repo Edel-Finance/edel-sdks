@@ -21,8 +21,10 @@ import {
 } from "./logos.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 import {
+  createLoopWalletAdapter,
   createSupaWalletAdapter,
   formatPartyId,
+  LoopWalletNotFoundError,
   SupaWalletNotFoundError,
   type SwapWidgetWalletAccount,
   type SwapWidgetWalletAdapter,
@@ -129,10 +131,14 @@ export interface EdelSwapWidgetProps {
   recipientAddress?: string;
   /** Optional integrator fee markup in basis points. */
   integratorFeeBps?: number;
-  /** Custom label for the primary swap CTA button when connected. Defaults to "Swap". */
+  /** Custom label for the primary swap CTA button when connected. Defaults to "Confirm Swap". */
   ctaLabel?: string;
+  /** Custom label for the disconnected Connect Wallet CTA button. Defaults to "Connect Wallet". */
+  connectLabel?: string;
   /** Optional custom wallet adapter (defaults to built-in Supa Wallet connector). */
   walletAdapter?: SwapWidgetWalletAdapter;
+  /** Optional list of wallet adapters shown in the inline Connect Wallet sheet. */
+  walletAdapters?: readonly SwapWidgetWalletAdapter[];
   /** Optional already-connected Canton party ID supplied by the host application. */
   connectedPartyId?: string;
   /** Callback fired when the built-in wallet connects. */
@@ -620,6 +626,57 @@ function TokenDropdown({
   );
 }
 
+function getWalletAdapterSubtitle(adapter: SwapWidgetWalletAdapter): string {
+  const custom = adapter.subtitle?.trim();
+  if (custom) return custom;
+  const lower = adapter.name.toLowerCase();
+  if (lower.includes("supa")) {
+    return "Canton & Multi-Chain";
+  }
+  if (lower.includes("loop")) {
+    return "Five North Canton Wallet";
+  }
+  return "Connect wallet";
+}
+
+function WalletIcon({
+  size = 16,
+  className,
+  testId,
+}: {
+  size?: number;
+  className?: string;
+  testId?: string;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      data-testid={testId}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M3.5 7.5C3.5 5.84315 4.84315 4.5 6.5 4.5H18C19.1046 4.5 20 5.39543 20 6.5V8.5H16.5C14.8431 8.5 13.5 9.84315 13.5 11.5V12.5C13.5 14.1569 14.8431 15.5 16.5 15.5H20V17.5C20 18.6046 19.1046 19.5 18 19.5H6.5C4.84315 19.5 3.5 18.1569 3.5 16.5V7.5Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M16.5 8.5H20.5V15.5H16.5C14.8431 15.5 13.5 14.1569 13.5 12.5V11.5C13.5 9.84315 14.8431 8.5 16.5 8.5Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <circle cx="16.75" cy="12" r="1.15" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const {
     integratorId,
@@ -634,7 +691,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     recipientAddress = "",
     integratorFeeBps,
     ctaLabel,
+    connectLabel,
     walletAdapter,
+    walletAdapters,
     connectedPartyId,
     onWalletConnect,
     onWalletDisconnect,
@@ -667,6 +726,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [fromAsset, setFromAsset] = useState<string>(defaultFrom ?? defaultFromAsset ?? "CC");
   const [toAsset, setToAsset] = useState<string>(defaultTo ?? defaultToAsset ?? "USDCx");
   const [fromAmount, setFromAmount] = useState<string>("100");
+  const [debouncedFromAmount, setDebouncedFromAmount] = useState<string>("100");
   const [recipient] = useState<string>(recipientAddress);
   const [maxSlippageBps, setMaxSlippageBps] = useState<number>(initialSlippage);
   const [customMode, setCustomMode] = useState<boolean>(!isInitialPreset);
@@ -687,18 +747,66 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const [internalPartyId, setInternalPartyId] = useState<string | null>(null);
   const [connectingWallet, setConnectingWallet] = useState<boolean>(false);
+  const [connectingAdapterName, setConnectingAdapterName] = useState<string | null>(null);
+  const [walletSheetOpen, setWalletSheetOpen] = useState<boolean>(false);
+  const [selectedAdapter, setSelectedAdapter] = useState<SwapWidgetWalletAdapter | null>(null);
   const [walletInstallUrl, setWalletInstallUrl] = useState<string | null>(null);
+  const [walletInstallLabel, setWalletInstallLabel] = useState<string>("Install Supa Wallet");
 
-  const effectiveAdapter = useMemo(
-    () => walletAdapter ?? createSupaWalletAdapter(),
-    [walletAdapter],
-  );
+  const defaultSupaAdapter = useMemo(() => createSupaWalletAdapter(), []);
+  const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
+  const availableAdapters = useMemo<readonly SwapWidgetWalletAdapter[]>(() => {
+    const defaults: SwapWidgetWalletAdapter[] = walletAdapter
+      ? walletAdapter.name.toLowerCase().includes("loop")
+        ? [defaultSupaAdapter, walletAdapter]
+        : [walletAdapter, defaultLoopAdapter]
+      : [defaultSupaAdapter, defaultLoopAdapter];
+
+    if (!walletAdapters || walletAdapters.length === 0) {
+      return defaults;
+    }
+
+    const existingNames = new Set(defaults.map((a) => a.name.trim().toLowerCase()));
+    const merged: SwapWidgetWalletAdapter[] = [...defaults];
+    for (const custom of walletAdapters) {
+      const key = custom.name.trim().toLowerCase();
+      const idx = merged.findIndex((a) => a.name.trim().toLowerCase() === key);
+      if (idx >= 0) {
+        merged[idx] = custom;
+      } else if (!existingNames.has(key)) {
+        existingNames.add(key);
+        merged.push(custom);
+      }
+    }
+    return merged;
+  }, [walletAdapters, walletAdapter, defaultSupaAdapter, defaultLoopAdapter]);
+
+  const effectiveAdapter = useMemo(() => {
+    if (selectedAdapter && availableAdapters.includes(selectedAdapter)) {
+      return selectedAdapter;
+    }
+    return availableAdapters[0] ?? defaultSupaAdapter;
+  }, [selectedAdapter, availableAdapters, defaultSupaAdapter]);
   const walletName = effectiveAdapter.name || "Supa Wallet";
   const activePartyId = connectedPartyId?.trim() || internalPartyId;
   const isWalletConnected = Boolean(activePartyId);
   const canDisconnectWallet = Boolean(
     activePartyId && (!connectedPartyId?.trim() || onWalletDisconnect),
   );
+
+  // Close inline Connect Wallet sheet on Escape
+  useEffect(() => {
+    if (!walletSheetOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !connectingWallet) {
+        setWalletSheetOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [walletSheetOpen, connectingWallet]);
 
   const completedRef = useRef<string | null>(null);
   const pairRef = useRef<HTMLDivElement | null>(null);
@@ -783,9 +891,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, [client]);
 
-  // Fetch live RFQ quote when pair, amount, or maxSlippageBps changes
+  // Debounce amount input (~300ms) so typing smoothly triggers a fresh RFQ quote
   useEffect(() => {
-    const parsedAmount = Number(fromAmount);
+    if (fromAmount === debouncedFromAmount) return;
+    const timer = setTimeout(() => {
+      setDebouncedFromAmount(fromAmount);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [fromAmount, debouncedFromAmount]);
+
+  // Fetch live RFQ quote when pair, debounced amount, or maxSlippageBps changes
+  useEffect(() => {
+    const parsedAmount = Number(debouncedFromAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || fromAsset === toAsset) {
       setQuote(null);
       return;
@@ -799,7 +916,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       .getSwapQuote({
         fromAsset,
         toAsset,
-        fromAmount,
+        fromAmount: debouncedFromAmount,
         maxSlippageBps,
         integratorId: effectiveIntegratorId,
         integratorFeeBps,
@@ -830,7 +947,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     client,
     fromAsset,
     toAsset,
-    fromAmount,
+    debouncedFromAmount,
     maxSlippageBps,
     effectiveIntegratorId,
     integratorFeeBps,
@@ -987,24 +1104,44 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     }
   };
 
-  const handleConnectWallet = async () => {
+  const handleOpenWalletSheet = () => {
+    setOpenPicker(null);
+    setErrorMessage(null);
+    setWalletInstallUrl(null);
+    setWalletSheetOpen(true);
+  };
+
+  const handleCloseWalletSheet = () => {
+    if (connectingWallet) return;
+    setWalletSheetOpen(false);
+  };
+
+  const handleSelectWalletAdapter = async (adapter: SwapWidgetWalletAdapter) => {
     if (connectingWallet) return;
     setConnectingWallet(true);
+    setConnectingAdapterName(adapter.name);
     setErrorMessage(null);
     setWalletInstallUrl(null);
     try {
-      const account = await effectiveAdapter.connect();
+      const account = await adapter.connect();
+      setSelectedAdapter(adapter);
       setInternalPartyId(account.partyId);
+      setWalletSheetOpen(false);
       onWalletConnect?.(account);
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
       setErrorMessage(e.message);
       if (err instanceof SupaWalletNotFoundError) {
         setWalletInstallUrl(err.installUrl);
+        setWalletInstallLabel("Install Supa Wallet");
+      } else if (err instanceof LoopWalletNotFoundError) {
+        setWalletInstallUrl(err.installUrl);
+        setWalletInstallLabel("Install Loop");
       }
       onError?.(e);
     } finally {
       setConnectingWallet(false);
+      setConnectingAdapterName(null);
     }
   };
 
@@ -1017,6 +1154,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       // Ignore provider disconnect errors and clear local session state
     }
     setInternalPartyId(null);
+    setSelectedAdapter(null);
+    setWalletSheetOpen(false);
     onWalletDisconnect?.();
   };
 
@@ -1098,6 +1237,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       setErrorMessage(e.message);
       if (err instanceof SupaWalletNotFoundError) {
         setWalletInstallUrl(err.installUrl);
+        setWalletInstallLabel("Install Supa Wallet");
+      } else if (err instanceof LoopWalletNotFoundError) {
+        setWalletInstallUrl(err.installUrl);
+        setWalletInstallLabel("Install Loop");
       }
       onError?.(e);
     } finally {
@@ -1128,16 +1271,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const showFirmCountdown = order !== null && !orderTerminal;
   const firmQuoteExpired = orderNeedsSignature && remainingSec === 0;
   const rail = getSwapRailProgress(quote, order);
-  const primaryCtaLabel = ctaLabel?.trim() || "Swap";
+  const primaryCtaLabel = ctaLabel?.trim() || "Confirm Swap";
+  const connectCtaLabel = connectLabel?.trim() || "Connect Wallet";
+  const showConnectWalletCta = !isWalletConnected && !order;
 
   let ctaText: string;
   let ctaDisabled: boolean;
   let ctaAction: () => void;
 
-  if (!isWalletConnected && !order) {
-    ctaText = connectingWallet ? "Connecting..." : `Connect ${walletName}`;
+  if (showConnectWalletCta) {
+    ctaText = connectingWallet ? "Connecting..." : connectCtaLabel;
     ctaDisabled = connectingWallet;
-    ctaAction = handleConnectWallet;
+    ctaAction = handleOpenWalletSheet;
   } else if (orderTerminal) {
     ctaText = "Swap again";
     ctaDisabled = false;
@@ -1603,7 +1748,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         </div>
       )}
 
-      {errorMessage && (
+      {errorMessage && !walletSheetOpen && (
         <div className="edel-sw-error" role="alert">
           <span>{errorMessage}</span>
           {walletInstallUrl && (
@@ -1613,7 +1758,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               rel="noopener noreferrer"
               className="edel-sw-error-link"
             >
-              Install Supa Wallet
+              {walletInstallLabel}
             </a>
           )}
         </div>
@@ -1626,8 +1771,106 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         disabled={ctaDisabled}
         onClick={ctaAction}
       >
+        {showConnectWalletCta && (
+          <WalletIcon size={17} className="edel-sw-cta-icon" testId="cta-wallet-icon" />
+        )}
         {ctaText}
       </button>
+
+      {walletSheetOpen && !isWalletConnected && (
+        <div className="edel-sw-wallet-backdrop" data-testid="wallet-connect-backdrop">
+          <button
+            type="button"
+            tabIndex={-1}
+            className="edel-sw-wallet-scrim"
+            aria-label="Dismiss wallet picker"
+            onClick={handleCloseWalletSheet}
+          />
+          <div
+            className="edel-sw-wallet-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Connect wallet"
+            data-testid="wallet-connect-sheet"
+          >
+            <div className="edel-sw-wallet-sheet-header">
+              <span className="edel-sw-wallet-sheet-title">Connect Wallet</span>
+              <button
+                type="button"
+                className="edel-sw-wallet-sheet-close"
+                aria-label="Close wallet picker"
+                data-testid="wallet-sheet-close"
+                onClick={handleCloseWalletSheet}
+              >
+                &times;
+              </button>
+            </div>
+            <div className="edel-sw-wallet-sheet-desc">Select a wallet to sign Canton swaps</div>
+            <div className="edel-sw-wallet-list">
+              {availableAdapters.map((adapter, idx) => {
+                const isConnectingThis = connectingWallet && connectingAdapterName === adapter.name;
+                return (
+                  <button
+                    key={adapter.name}
+                    type="button"
+                    className="edel-sw-wallet-option"
+                    data-testid={`wallet-option-${idx}`}
+                    data-wallet-name={adapter.name}
+                    disabled={connectingWallet}
+                    onClick={() => handleSelectWalletAdapter(adapter)}
+                  >
+                    <span className="edel-sw-wallet-option-icon" aria-hidden="true">
+                      <WalletIcon size={18} />
+                    </span>
+                    <span className="edel-sw-wallet-option-text">
+                      <strong>{adapter.name}</strong>
+                      <span>{getWalletAdapterSubtitle(adapter)}</span>
+                    </span>
+                    <span className="edel-sw-wallet-option-aside">
+                      {isConnectingThis ? (
+                        "Connecting..."
+                      ) : (
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path
+                            d="M6 4L10 8L6 12"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {errorMessage && (
+              <div className="edel-sw-error" role="alert">
+                <span>{errorMessage}</span>
+                {walletInstallUrl && (
+                  <a
+                    href={walletInstallUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="edel-sw-error-link"
+                  >
+                    {walletInstallLabel}
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

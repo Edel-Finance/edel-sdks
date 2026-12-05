@@ -108,6 +108,7 @@ export function createSupaSdkWalletAdapter(bridge: SupaSdkBridgeInput): SwapWidg
 
   return {
     name,
+    subtitle: "Canton & Multi-Chain",
     async connect(): Promise<SwapWidgetWalletAccount> {
       const auth = readAuth(bridge.auth);
       if (auth.ready === false) {

@@ -506,12 +506,25 @@ describe("@edel-finance/swap-widget", () => {
     }
   });
 
-  test("shows Connect Supa Wallet when disconnected and defaults CTA label to Swap when connected", () => {
+  test("shows Wallet icon + Connect Wallet when disconnected, respects connectLabel, and skips connect when connectedPartyId is passed", () => {
     const disconnectedHtml = renderToStaticMarkup(
       <EdelSwapWidget defaultFrom="CC" defaultTo="USDCx" initialQuote={SAMPLE_QUOTE} />,
     );
-    expect(disconnectedHtml).toContain(">Connect Supa Wallet</button>");
+    expect(disconnectedHtml).toContain('data-testid="cta-wallet-icon"');
+    expect(disconnectedHtml).toContain("Connect Wallet</button>");
     expect(disconnectedHtml).not.toContain('data-testid="wallet-connected-pill"');
+    expect(disconnectedHtml).not.toContain('data-testid="wallet-connect-sheet"');
+
+    const customConnectHtml = renderToStaticMarkup(
+      <EdelSwapWidget
+        defaultFrom="CC"
+        defaultTo="USDCx"
+        initialQuote={SAMPLE_QUOTE}
+        connectLabel="Link Wallet"
+      />,
+    );
+    expect(customConnectHtml).toContain('data-testid="cta-wallet-icon"');
+    expect(customConnectHtml).toContain("Link Wallet</button>");
 
     const defaultHtml = renderToStaticMarkup(
       <EdelSwapWidget
@@ -523,7 +536,8 @@ describe("@edel-finance/swap-widget", () => {
     );
     expect(defaultHtml).toContain('data-testid="wallet-connected-pill"');
     expect(defaultHtml).toContain(formatPartyId("canton::alice-8f3a91c4e2b0"));
-    expect(defaultHtml).toContain(">Swap</button>");
+    expect(defaultHtml).toContain(">Confirm Swap</button>");
+    expect(defaultHtml).not.toContain('data-testid="cta-wallet-icon"');
     expect(defaultHtml).not.toContain("Swap CC to USDCx");
 
     const customHtml = renderToStaticMarkup(
@@ -544,6 +558,7 @@ describe("@edel-finance/swap-widget", () => {
       window: globalThis.window,
       document: globalThis.document,
       HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
       Node: globalThis.Node,
       Event: globalThis.Event,
       IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
@@ -553,6 +568,7 @@ describe("@edel-finance/swap-widget", () => {
       window: win,
       document: win.document,
       HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
       Node: win.Node,
       Event: win.Event,
       IS_REACT_ACT_ENVIRONMENT: true,
@@ -647,6 +663,7 @@ describe("@edel-finance/swap-widget", () => {
       window: globalThis.window,
       document: globalThis.document,
       HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
       Node: globalThis.Node,
       Event: globalThis.Event,
       IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
@@ -656,6 +673,7 @@ describe("@edel-finance/swap-widget", () => {
       window: win,
       document: win.document,
       HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
       Node: win.Node,
       Event: win.Event,
       IS_REACT_ACT_ENVIRONMENT: true,
@@ -717,22 +735,55 @@ describe("@edel-finance/swap-widget", () => {
       const getCta = () =>
         container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
 
-      // Disconnected: CTA says Connect Supa Wallet, quote is still visible
-      expect(getCta()?.textContent).toBe("Connect Supa Wallet");
+      // Disconnected: CTA renders wallet icon + Connect Wallet, quote is still visible
+      expect(getCta()?.textContent).toBe("Connect Wallet");
+      expect(container.querySelector('[data-testid="cta-wallet-icon"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="wallet-connected-pill"]')).toBeNull();
+      expect(container.querySelector('[data-testid="wallet-connect-sheet"]')).toBeNull();
       expect(container.querySelector('[data-testid="quote-details-toggle"]')).not.toBeNull();
 
-      // Connect Supa Wallet
+      // Click Connect Wallet -> opens inline wallet picker sheet showing Supa Wallet
       await act(async () => {
         getCta()?.click();
       });
 
+      const sheet = container.querySelector('[data-testid="wallet-connect-sheet"]');
+      expect(sheet).not.toBeNull();
+      expect(sheet?.textContent).toContain("Supa Wallet");
+      expect(sheet?.textContent).toContain("Canton & Multi-Chain");
+      expect(sheet?.textContent).toContain("Loop");
+      expect(sheet?.textContent).toContain("Five North Canton Wallet");
+
+      // Close sheet with the X button, then reopen
+      const closeSheetBtn = container.querySelector(
+        '[data-testid="wallet-sheet-close"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        closeSheetBtn?.click();
+      });
+      expect(container.querySelector('[data-testid="wallet-connect-sheet"]')).toBeNull();
+
+      await act(async () => {
+        getCta()?.click();
+      });
+      const supaOption = container.querySelector(
+        '[data-wallet-name="Supa Wallet"]',
+      ) as HTMLButtonElement | null;
+      expect(supaOption).not.toBeNull();
+
+      // Select Supa Wallet -> connects, closes sheet automatically, and switches CTA to Confirm Swap
+      await act(async () => {
+        supaOption?.click();
+      });
+
+      expect(container.querySelector('[data-testid="wallet-connect-sheet"]')).toBeNull();
       expect(
         container.querySelector('[data-testid="wallet-connected-pill"]')?.textContent,
       ).toContain("canton::...c4e2b0");
-      expect(getCta()?.textContent).toBe("Swap");
+      expect(getCta()?.textContent).toBe("Confirm Swap");
+      expect(container.querySelector('[data-testid="cta-wallet-icon"]')).toBeNull();
 
-      // Click Swap -> creates awaiting_lock order -> CTA becomes Sign in Supa Wallet
+      // Click Confirm Swap -> creates awaiting_lock order -> CTA becomes Sign in Supa Wallet
       await act(async () => {
         getCta()?.click();
       });
@@ -754,14 +805,14 @@ describe("@edel-finance/swap-widget", () => {
         "Settled 100 CC to 41.80 USDCx",
       );
 
-      // Click Swap again -> clears settled order back to Swap
+      // Click Swap again -> clears settled order back to Confirm Swap
       await act(async () => {
         getCta()?.click();
       });
-      expect(getCta()?.textContent).toBe("Swap");
+      expect(getCta()?.textContent).toBe("Confirm Swap");
       expect(container.querySelector('[data-testid="swap-status-caption"]')).toBeNull();
 
-      // Disconnect wallet -> CTA returns to Connect Supa Wallet
+      // Disconnect wallet -> CTA returns to Connect Wallet with wallet icon
       const disconnectBtn = container.querySelector(
         '[data-testid="wallet-disconnect-btn"]',
       ) as HTMLButtonElement | null;
@@ -771,7 +822,203 @@ describe("@edel-finance/swap-widget", () => {
 
       expect(disconnectedCount).toBe(1);
       expect(container.querySelector('[data-testid="wallet-connected-pill"]')).toBeNull();
-      expect(getCta()?.textContent).toBe("Connect Supa Wallet");
+      expect(getCta()?.textContent).toBe("Connect Wallet");
+      expect(container.querySelector('[data-testid="cta-wallet-icon"]')).not.toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("lists multiple custom walletAdapters in the Connect Wallet sheet and connects with the chosen adapter", async () => {
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const adapters: SwapWidgetWalletAdapter[] = [
+      {
+        name: "Supa Wallet",
+        subtitle: "Canton & Multi-Chain",
+        async connect() {
+          return { partyId: "canton::supa-11111111" };
+        },
+      },
+      {
+        name: "Loop Wallet",
+        subtitle: "Canton Native",
+        async connect() {
+          return { partyId: "canton::loop-99999999" };
+        },
+      },
+    ];
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => SAMPLE_QUOTE,
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapters={adapters}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      const sheet = container.querySelector('[data-testid="wallet-connect-sheet"]');
+      expect(sheet?.textContent).toContain("Supa Wallet");
+      expect(sheet?.textContent).toContain("Canton & Multi-Chain");
+      expect(sheet?.textContent).toContain("Loop Wallet");
+      expect(sheet?.textContent).toContain("Canton Native");
+
+      const loopOption = container.querySelector(
+        '[data-wallet-name="Loop Wallet"]',
+      ) as HTMLButtonElement | null;
+      expect(loopOption).not.toBeNull();
+
+      await act(async () => {
+        loopOption?.click();
+      });
+
+      expect(container.querySelector('[data-testid="wallet-connect-sheet"]')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="wallet-connected-pill"]')?.textContent,
+      ).toContain(formatPartyId("canton::loop-99999999"));
+      expect(getCta()?.textContent).toBe("Confirm Swap");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("debounces amount input (~300ms) before requesting a fresh RFQ quote", async () => {
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const requestedAmounts: string[] = [];
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async (params: { fromAmount: string }) => {
+        requestedAmounts.push(params.fromAmount);
+        return {
+          ...SAMPLE_QUOTE,
+          fromAmount: params.fromAmount,
+          toAmount: String(Number(params.fromAmount) * 0.418),
+        };
+      },
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            connectedPartyId="canton::alice-8f3a91c4e2b0"
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      // Initial mount fetches quote for default "100"
+      expect(requestedAmounts).toEqual(["100"]);
+
+      const input = container.querySelector('input[aria-label="From amount"]') as HTMLInputElement;
+      expect(input).not.toBeNull();
+
+      // Simulate rapid typing "25" then "250"
+      const fireInputChange = (nextVal: string) => {
+        const reactPropsKey = Object.keys(input).find((k) => k.startsWith("__reactProps$"));
+        expect(reactPropsKey).toBeDefined();
+        const props = (
+          input as unknown as Record<
+            string,
+            { onChange?: (e: { target: { value: string } }) => void }
+          >
+        )[reactPropsKey as string];
+        props?.onChange?.({ target: { value: nextVal } });
+      };
+
+      await act(async () => {
+        fireInputChange("25");
+      });
+      await act(async () => {
+        fireInputChange("250");
+      });
+
+      // Immediately after typing, debounce has not fired yet
+      expect(requestedAmounts).toEqual(["100"]);
+
+      // Wait for ~300ms debounce to fire once for the final value "250"
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 360));
+      });
+
+      expect(requestedAmounts).toEqual(["100", "250"]);
     } finally {
       await act(async () => {
         root.unmount();
@@ -822,6 +1069,7 @@ describe("@edel-finance/swap-widget", () => {
       window: globalThis.window,
       document: globalThis.document,
       HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
       Node: globalThis.Node,
       Event: globalThis.Event,
       IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
@@ -831,6 +1079,7 @@ describe("@edel-finance/swap-widget", () => {
       window: win,
       document: win.document,
       HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
       Node: win.Node,
       Event: win.Event,
       IS_REACT_ACT_ENVIRONMENT: true,
@@ -940,7 +1189,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(container.querySelector('[data-testid="swap-status-caption"]')?.textContent).toContain(
         "Quote expired \u2014 click Swap to refresh",
       );
-      expect(getCta()?.textContent).toBe("Swap");
+      expect(getCta()?.textContent).toBe("Confirm Swap");
       expect(getCta()?.disabled).toBe(false);
     } finally {
       await act(async () => {

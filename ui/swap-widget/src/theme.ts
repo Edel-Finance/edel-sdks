@@ -111,9 +111,11 @@ export const ALPINE_FOREST_THEMES: Record<SwapWidgetTheme, AlpineThemeTokens> = 
 export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   const t = ALPINE_FOREST_THEMES[theme];
   const ease = "cubic-bezier(0.2, 0.9, 0.3, 1)";
+  const backdropBg = theme === "dark" ? "rgba(2, 12, 10, 0.72)" : "rgba(10, 36, 28, 0.28)";
   return `
 .edel-sw-root {
   all: initial;
+  position: relative;
   display: grid;
   gap: 12px;
   box-sizing: border-box;
@@ -889,6 +891,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 
 /* Primary Mint CTA Button (verbatim from bridge-cta & alpine-forest-2) */
 .edel-sw-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
   min-height: 46px;
   padding: 0 16px;
@@ -902,6 +908,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   outline: 0;
   transition: background-color 140ms ${ease}, color 140ms ${ease}, box-shadow 140ms ${ease};
 }
+.edel-sw-cta-icon {
+  display: block;
+  flex-shrink: 0;
+}
 .edel-sw-cta:hover:not(:disabled) {
   background: ${t.buttonPrimaryHover};
 }
@@ -912,6 +922,156 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   background: ${t.buttonDisabledBg};
   color: ${t.buttonDisabledText};
   cursor: not-allowed;
+}
+
+/* Inline Connect Wallet Sheet (Across / Squid Router style) */
+@keyframes edel-sw-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+.edel-sw-wallet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  border-radius: 18px;
+  background: ${backdropBg};
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.edel-sw-wallet-scrim {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  cursor: default;
+}
+.edel-sw-wallet-sheet {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 16px;
+  background: ${t.panel2};
+  box-shadow: ${t.shadowPop}, inset 0 0 0 1px ${t.borderStrong};
+  animation: edel-sw-sheet-in 180ms ${ease} both;
+}
+.edel-sw-wallet-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.edel-sw-wallet-sheet-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: ${t.textStrong};
+}
+.edel-sw-wallet-sheet-close {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(${t.tintRgb}, 0.06);
+  color: ${t.text2};
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-wallet-sheet-close:hover,
+.edel-sw-wallet-sheet-close:focus-visible {
+  background: ${t.surface4};
+  color: ${t.textStrong};
+}
+.edel-sw-wallet-sheet-desc {
+  color: ${t.textMuted};
+  font-size: 12px;
+  line-height: 16px;
+}
+.edel-sw-wallet-list {
+  display: grid;
+  gap: 6px;
+}
+.edel-sw-wallet-option {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: ${t.surfaceBg};
+  box-shadow: inset 0 0 0 1px ${t.border};
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 140ms ${ease}, box-shadow 140ms ${ease};
+}
+.edel-sw-wallet-option:hover:not(:disabled),
+.edel-sw-wallet-option:focus-visible:not(:disabled) {
+  background: ${t.surfaceHover};
+  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.42);
+}
+.edel-sw-wallet-option:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.edel-sw-wallet-option-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(${t.accentRgb}, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.24);
+  color: ${t.accent};
+  flex-shrink: 0;
+}
+.edel-sw-wallet-option-text {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.edel-sw-wallet-option-text strong {
+  color: ${t.textStrong};
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.edel-sw-wallet-option-text span {
+  overflow: hidden;
+  color: ${t.textMuted};
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edel-sw-wallet-option-aside {
+  display: inline-flex;
+  align-items: center;
+  color: ${t.textMuted};
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 /* Error Notice (verbatim from bridge-notice[data-tone="error"]) */

@@ -1,8 +1,10 @@
 /**
- * Wallet adapter interface and built-in Supa Wallet connector for @edel-finance/swap-widget.
+ * Wallet adapter interface and built-in Canton wallet connectors (Supa Wallet and Loop)
+ * for @edel-finance/swap-widget.
  */
 
 export const SUPA_WALLET_INSTALL_URL = "https://supanova.app";
+export const LOOP_WALLET_INSTALL_URL = "https://fivenorth.io";
 
 export interface SwapWidgetWalletAccount {
   /** Canton Network party identifier (e.g. "canton::alice-8f3a91c4"). */
@@ -27,8 +29,10 @@ export interface SwapWidgetSignedAllocation {
 }
 
 export interface SwapWidgetWalletAdapter {
-  /** Display name shown on the connect/sign CTA (e.g. "Supa Wallet"). */
+  /** Display name shown in the wallet picker and sign CTA (e.g. "Supa Wallet"). */
   readonly name: string;
+  /** Optional subtitle shown in the Connect Wallet sheet (e.g. "Canton & Multi-Chain"). */
+  readonly subtitle?: string;
   /** Connect to the wallet and return the active Canton party ID. */
   connect(): Promise<SwapWidgetWalletAccount>;
   /** Optional disconnect hook. */
@@ -48,6 +52,17 @@ export class SupaWalletNotFoundError extends Error {
   }
 }
 
+export class LoopWalletNotFoundError extends Error {
+  readonly installUrl = LOOP_WALLET_INSTALL_URL;
+
+  constructor() {
+    super(
+      "Loop wallet not detected. Install Loop by Five North at https://fivenorth.io to sign swaps.",
+    );
+    this.name = "LoopWalletNotFoundError";
+  }
+}
+
 interface InjectedCantonProvider {
   connect?: () => Promise<unknown>;
   disconnect?: () => Promise<void>;
@@ -59,6 +74,8 @@ interface InjectedCantonProvider {
 
 interface WindowWithCantonProvider {
   supa?: InjectedCantonProvider;
+  loop?: InjectedCantonProvider;
+  fivenorth?: InjectedCantonProvider;
   canton?: InjectedCantonProvider;
 }
 
@@ -67,6 +84,13 @@ function getInjectedSupaProvider(): InjectedCantonProvider | null {
   const win = (globalThis as { window?: WindowWithCantonProvider }).window;
   if (!win) return null;
   return win.supa ?? win.canton ?? null;
+}
+
+function getInjectedLoopProvider(): InjectedCantonProvider | null {
+  if (typeof globalThis === "undefined") return null;
+  const win = (globalThis as { window?: WindowWithCantonProvider }).window;
+  if (!win) return null;
+  return win.loop ?? win.fivenorth ?? win.canton ?? null;
 }
 
 function parseConnectedAccount(raw: unknown): SwapWidgetWalletAccount {
@@ -102,6 +126,7 @@ function parseConnectedAccount(raw: unknown): SwapWidgetWalletAccount {
 export function createSupaWalletAdapter(): SwapWidgetWalletAdapter {
   return {
     name: "Supa Wallet",
+    subtitle: "Canton & Multi-Chain",
     async connect(): Promise<SwapWidgetWalletAccount> {
       const provider = getInjectedSupaProvider();
       if (!provider) {
@@ -129,6 +154,70 @@ export function createSupaWalletAdapter(): SwapWidgetWalletAdapter {
       const provider = getInjectedSupaProvider();
       if (!provider) {
         throw new SupaWalletNotFoundError();
+      }
+      if (typeof provider.signAllocation === "function") {
+        return provider.signAllocation(instructions);
+      }
+      if (typeof provider.request === "function") {
+        const res = await provider.request({
+          method: "canton_signAllocation",
+          params: [instructions],
+        });
+        if (res && typeof res === "object") {
+          const record = res as Partial<SwapWidgetSignedAllocation>;
+          if (Array.isArray(record.contractIds) && typeof record.expiresAtEpochMs === "number") {
+            return {
+              contractIds: record.contractIds.map(String),
+              expiresAtEpochMs: record.expiresAtEpochMs,
+            };
+          }
+        }
+      }
+      return {
+        contractIds: [],
+        expiresAtEpochMs: Date.now() + 60_000,
+      };
+    },
+  };
+}
+
+/**
+ * Built-in Loop (Five North Canton Wallet) connector that detects `window.loop`,
+ * `window.fivenorth`, or `window.canton`.
+ * Throws `LoopWalletNotFoundError` (with `installUrl: "https://fivenorth.io"`)
+ * when no injected provider is present.
+ */
+export function createLoopWalletAdapter(): SwapWidgetWalletAdapter {
+  return {
+    name: "Loop",
+    subtitle: "Five North Canton Wallet",
+    async connect(): Promise<SwapWidgetWalletAccount> {
+      const provider = getInjectedLoopProvider();
+      if (!provider) {
+        throw new LoopWalletNotFoundError();
+      }
+      if (typeof provider.connect === "function") {
+        const res = await provider.connect();
+        return parseConnectedAccount(res);
+      }
+      if (typeof provider.request === "function") {
+        const res = await provider.request({ method: "canton_connect" });
+        return parseConnectedAccount(res);
+      }
+      throw new LoopWalletNotFoundError();
+    },
+    async disconnect(): Promise<void> {
+      const provider = getInjectedLoopProvider();
+      if (provider && typeof provider.disconnect === "function") {
+        await provider.disconnect();
+      }
+    },
+    async signAllocation(
+      instructions: SwapWidgetAllocationInstructions,
+    ): Promise<SwapWidgetSignedAllocation> {
+      const provider = getInjectedLoopProvider();
+      if (!provider) {
+        throw new LoopWalletNotFoundError();
       }
       if (typeof provider.signAllocation === "function") {
         return provider.signAllocation(instructions);
