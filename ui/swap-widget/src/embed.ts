@@ -17,6 +17,8 @@ export interface SwapWidgetEmbedOptions {
   defaultTo?: string;
   /** Color theme for the embedded widget. Defaults to "dark". */
   theme?: SwapWidgetTheme;
+  /** Custom label for the primary swap CTA button. Defaults to "Swap". */
+  ctaLabel?: string;
   /** Optional custom widget host origin (defaults to Edel hosted swap embed). */
   embedOrigin?: string;
 }
@@ -137,6 +139,7 @@ export function buildSwapWidgetUrl(options: SwapWidgetEmbedOptions = {}): string
   if (options.defaultFrom) url.searchParams.set("from", options.defaultFrom);
   if (options.defaultTo) url.searchParams.set("to", options.defaultTo);
   if (options.theme) url.searchParams.set("theme", options.theme);
+  if (options.ctaLabel) url.searchParams.set("ctaLabel", options.ctaLabel);
   return url.toString();
 }
 
@@ -315,6 +318,8 @@ function readElementAttributeProps(el: HTMLElement): Partial<EdelSwapWidgetProps
   if (integratorFeeBps !== undefined) props.integratorFeeBps = integratorFeeBps;
   const recipientAddress = el.getAttribute("recipient-address");
   if (recipientAddress) props.recipientAddress = recipientAddress;
+  const ctaLabel = el.getAttribute("cta-label");
+  if (ctaLabel) props.ctaLabel = ctaLabel;
   return props;
 }
 
@@ -350,6 +355,7 @@ export function registerEdelSwapWidgetElement(
         "max-slippage-bps",
         "integrator-fee-bps",
         "recipient-address",
+        "cta-label",
       ];
     }
 

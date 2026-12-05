@@ -78,6 +78,7 @@ export interface EdelSwapWidgetSolidIntrinsicAttributes {
   "max-slippage-bps"?: number | string;
   "integrator-fee-bps"?: number | string;
   "recipient-address"?: string;
+  "cta-label"?: string;
   "on:edel-swap-quote"?: (event: EdelSwapWidgetEventMap["edel-swap-quote"]) => void;
   "on:edel-swap-complete"?: (event: EdelSwapWidgetEventMap["edel-swap-complete"]) => void;
   "on:edel-swap-error"?: (event: EdelSwapWidgetEventMap["edel-swap-error"]) => void;

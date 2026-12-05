@@ -485,4 +485,22 @@ describe("@edel-finance/swap-widget", () => {
       expect(symbol.length).toBeGreaterThan(0);
     }
   });
+
+  test("defaults CTA button label to Swap and supports custom ctaLabel", () => {
+    const defaultHtml = renderToStaticMarkup(
+      <EdelSwapWidget defaultFrom="CC" defaultTo="USDCx" initialQuote={SAMPLE_QUOTE} />,
+    );
+    expect(defaultHtml).toContain('class="edel-sw-cta">Swap</button>');
+    expect(defaultHtml).not.toContain("Swap CC to USDCx");
+
+    const customHtml = renderToStaticMarkup(
+      <EdelSwapWidget
+        defaultFrom="CC"
+        defaultTo="USDCx"
+        initialQuote={SAMPLE_QUOTE}
+        ctaLabel="Convert Now"
+      />,
+    );
+    expect(customHtml).toContain('class="edel-sw-cta">Convert Now</button>');
+  });
 });

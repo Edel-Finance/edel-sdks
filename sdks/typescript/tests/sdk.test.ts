@@ -189,6 +189,39 @@ describe("EdelClient core & typed REST methods", () => {
     expect(attempts).toBe(1);
   });
 
+  test("invokes browser fetch without binding this to EdelClient (avoids Illegal invocation)", async () => {
+    const originalFetch = globalThis.fetch;
+
+    function strictBrowserFetch(
+      this: unknown,
+      _input: string | URL | Request,
+      _init?: RequestInit,
+    ): Promise<Response> {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      return Promise.resolve(mockJsonResponse([{ symbol: "CC/USDCx" }]));
+    }
+
+    try {
+      // Case 1: default globalThis.fetch when fetchImpl is omitted
+      globalThis.fetch = strictBrowserFetch as typeof fetch;
+      const defaultClient = new EdelClient({ maxRetries: 0 });
+      const defaultMarkets = await defaultClient.getMarkets();
+      expect(defaultMarkets[0].symbol).toBe("CC/USDCx");
+
+      // Case 2: explicit window.fetch passed via fetchImpl
+      const explicitClient = new EdelClient({
+        maxRetries: 0,
+        fetchImpl: strictBrowserFetch as typeof fetch,
+      });
+      const explicitMarkets = await explicitClient.getMarkets();
+      expect(explicitMarkets[0].symbol).toBe("CC/USDCx");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("typed market and swap methods hit expected v2 paths", async () => {
     const visited: string[] = [];
     const fakeFetch: typeof fetch = (async (input) => {
