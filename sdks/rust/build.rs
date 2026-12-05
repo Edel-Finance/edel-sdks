@@ -251,7 +251,12 @@ fn generate_asyncapi_channels(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
-    let contracts_dir = manifest_dir.join("../../contracts");
+    let bundled_contracts = manifest_dir.join("contracts");
+    let contracts_dir = if bundled_contracts.is_dir() {
+        bundled_contracts
+    } else {
+        manifest_dir.join("../../contracts")
+    };
     let proto_src = contracts_dir.join("realtime-streams.proto");
     println!("cargo:rerun-if-changed={}", proto_src.display());
 
