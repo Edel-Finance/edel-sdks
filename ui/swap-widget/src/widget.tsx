@@ -217,6 +217,65 @@ export function extractMarketLogoUrls(markets: readonly MarketSummary[]): Record
 }
 
 /**
+ * Check whether an active swap pair exists between assets `a` and `b` in either direction.
+ */
+export function hasActivePair(pairs: readonly SwapPair[], a: string, b: string): boolean {
+  const aNorm = a.trim().toUpperCase();
+  const bNorm = b.trim().toUpperCase();
+  if (!aNorm || !bNorm || aNorm === bNorm) return false;
+  return pairs.some((pair) => {
+    if (!pair.active) return false;
+    const from = pair.fromAsset.symbol.trim().toUpperCase();
+    const to = pair.toAsset.symbol.trim().toUpperCase();
+    return (from === aNorm && to === bNorm) || (from === bNorm && to === aNorm);
+  });
+}
+
+/**
+ * Find the first valid paired counterpart asset for `asset` among active pairs,
+ * preferring symbols listed in `preferred` order.
+ */
+export function findValidCounterpartAsset(
+  pairs: readonly SwapPair[],
+  asset: string,
+  preferred: readonly string[] = ["USDCx", "CC"],
+): string | null {
+  const assetNorm = asset.trim().toUpperCase();
+  if (!assetNorm) return null;
+
+  const counterparts: string[] = [];
+  const seen = new Set<string>();
+  for (const pair of pairs) {
+    if (!pair.active) continue;
+    const from = pair.fromAsset.symbol;
+    const to = pair.toAsset.symbol;
+    const fromNorm = from.trim().toUpperCase();
+    const toNorm = to.trim().toUpperCase();
+    let candidate: string | null = null;
+    if (fromNorm === assetNorm && toNorm !== assetNorm) {
+      candidate = to;
+    } else if (toNorm === assetNorm && fromNorm !== assetNorm) {
+      candidate = from;
+    }
+    if (candidate) {
+      const candNorm = candidate.trim().toUpperCase();
+      if (!seen.has(candNorm)) {
+        seen.add(candNorm);
+        counterparts.push(candidate);
+      }
+    }
+  }
+
+  if (counterparts.length === 0) return null;
+  for (const pref of preferred) {
+    const prefNorm = pref.trim().toUpperCase();
+    const match = counterparts.find((c) => c.trim().toUpperCase() === prefNorm);
+    if (match) return match;
+  }
+  return counterparts[0] ?? null;
+}
+
+/**
  * Filter token options by symbol or display name (case-insensitive).
  */
 export function filterTokenOptions(
@@ -738,7 +797,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [loadingQuote, setLoadingQuote] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submittingSigned, setSubmittingSigned] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [walletError, setWalletError] = useState<{
+    message: string;
+    installUrl: string | null;
+    installLabel: string;
+  } | null>(null);
   const [remainingSec, setRemainingSec] = useState<number>(
     initialQuote?.ttlSeconds ?? DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   );
@@ -750,8 +814,6 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [connectingAdapterName, setConnectingAdapterName] = useState<string | null>(null);
   const [walletSheetOpen, setWalletSheetOpen] = useState<boolean>(false);
   const [selectedAdapter, setSelectedAdapter] = useState<SwapWidgetWalletAdapter | null>(null);
-  const [walletInstallUrl, setWalletInstallUrl] = useState<string | null>(null);
-  const [walletInstallLabel, setWalletInstallLabel] = useState<string>("Install Supa Wallet");
 
   const defaultSupaAdapter = useMemo(() => createSupaWalletAdapter(), []);
   const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
@@ -800,6 +862,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !connectingWallet) {
         setWalletSheetOpen(false);
+        setWalletError(null);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
@@ -910,7 +973,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
     let cancelled = false;
     setLoadingQuote(true);
-    setErrorMessage(null);
+    setQuoteError(null);
 
     client
       .getSwapQuote({
@@ -933,7 +996,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       .catch((err: unknown) => {
         if (cancelled) return;
         const e = err instanceof Error ? err : new Error(String(err));
-        setErrorMessage(e.message);
+        setQuoteError(e.message);
         onError?.(e);
       })
       .finally(() => {
@@ -1071,20 +1134,36 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setToAsset(prevFrom);
     setFlipCount((c) => c + 1);
     setOpenPicker(null);
+    setQuoteError(null);
+    setWalletError(null);
   };
 
-  const handleSelectFromAsset = (next: string) => {
-    if (next === toAsset) {
+  const handleSelectFromAsset = (nextFrom: string) => {
+    setQuoteError(null);
+    setWalletError(null);
+    if (nextFrom === toAsset) {
       setToAsset(fromAsset);
+    } else if (pairs.length > 0 && !hasActivePair(pairs, nextFrom, toAsset)) {
+      const snappedTo = findValidCounterpartAsset(pairs, nextFrom, ["USDCx"]);
+      if (snappedTo) {
+        setToAsset(snappedTo);
+      }
     }
-    setFromAsset(next);
+    setFromAsset(nextFrom);
   };
 
-  const handleSelectToAsset = (next: string) => {
-    if (next === fromAsset) {
+  const handleSelectToAsset = (nextTo: string) => {
+    setQuoteError(null);
+    setWalletError(null);
+    if (nextTo === fromAsset) {
       setFromAsset(toAsset);
+    } else if (pairs.length > 0 && !hasActivePair(pairs, fromAsset, nextTo)) {
+      const snappedFrom = findValidCounterpartAsset(pairs, nextTo, ["USDCx", "CC"]);
+      if (snappedFrom) {
+        setFromAsset(snappedFrom);
+      }
     }
-    setToAsset(next);
+    setToAsset(nextTo);
   };
 
   const handleSelectPreset = (bps: number) => {
@@ -1106,22 +1185,21 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
   const handleOpenWalletSheet = () => {
     setOpenPicker(null);
-    setErrorMessage(null);
-    setWalletInstallUrl(null);
+    setWalletError(null);
     setWalletSheetOpen(true);
   };
 
   const handleCloseWalletSheet = () => {
     if (connectingWallet) return;
     setWalletSheetOpen(false);
+    setWalletError(null);
   };
 
   const handleSelectWalletAdapter = async (adapter: SwapWidgetWalletAdapter) => {
     if (connectingWallet) return;
     setConnectingWallet(true);
     setConnectingAdapterName(adapter.name);
-    setErrorMessage(null);
-    setWalletInstallUrl(null);
+    setWalletError(null);
     try {
       const account = await adapter.connect();
       setSelectedAdapter(adapter);
@@ -1130,13 +1208,24 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       onWalletConnect?.(account);
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
-      setErrorMessage(e.message);
       if (err instanceof SupaWalletNotFoundError) {
-        setWalletInstallUrl(err.installUrl);
-        setWalletInstallLabel("Install Supa Wallet");
+        setWalletError({
+          message: e.message,
+          installUrl: err.installUrl,
+          installLabel: "Install Supa Wallet",
+        });
       } else if (err instanceof LoopWalletNotFoundError) {
-        setWalletInstallUrl(err.installUrl);
-        setWalletInstallLabel("Install Loop");
+        setWalletError({
+          message: e.message,
+          installUrl: err.installUrl,
+          installLabel: "Install Loop",
+        });
+      } else {
+        setWalletError({
+          message: e.message,
+          installUrl: null,
+          installLabel: "",
+        });
       }
       onError?.(e);
     } finally {
@@ -1146,8 +1235,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   };
 
   const handleDisconnectWallet = async () => {
-    setErrorMessage(null);
-    setWalletInstallUrl(null);
+    setWalletError(null);
     try {
       await effectiveAdapter.disconnect?.();
     } catch {
@@ -1162,8 +1250,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const handleSwap = async () => {
     if (!quote || submitting) return;
     setSubmitting(true);
-    setErrorMessage(null);
-    setWalletInstallUrl(null);
+    setQuoteError(null);
+    setWalletError(null);
     try {
       let firmQuote = quote;
       const needsFreshQuote =
@@ -1198,7 +1286,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       }
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
-      setErrorMessage(e.message);
+      setQuoteError(e.message);
       onError?.(e);
     } finally {
       setSubmitting(false);
@@ -1208,8 +1296,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const handleSubmitOrder = async () => {
     if (!order || submittingSigned) return;
     setSubmittingSigned(true);
-    setErrorMessage(null);
-    setWalletInstallUrl(null);
+    setQuoteError(null);
+    setWalletError(null);
     try {
       const targetSwapId = order.swapId ?? order.orderId;
       if (typeof effectiveAdapter.signAllocation === "function") {
@@ -1234,13 +1322,20 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       }
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
-      setErrorMessage(e.message);
       if (err instanceof SupaWalletNotFoundError) {
-        setWalletInstallUrl(err.installUrl);
-        setWalletInstallLabel("Install Supa Wallet");
+        setWalletError({
+          message: e.message,
+          installUrl: err.installUrl,
+          installLabel: "Install Supa Wallet",
+        });
       } else if (err instanceof LoopWalletNotFoundError) {
-        setWalletInstallUrl(err.installUrl);
-        setWalletInstallLabel("Install Loop");
+        setWalletError({
+          message: e.message,
+          installUrl: err.installUrl,
+          installLabel: "Install Loop",
+        });
+      } else {
+        setQuoteError(e.message);
       }
       onError?.(e);
     } finally {
@@ -1250,8 +1345,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
   const handleResetSwap = () => {
     setOrder(null);
-    setErrorMessage(null);
-    setWalletInstallUrl(null);
+    setQuoteError(null);
+    setWalletError(null);
   };
 
   const effectiveTtlSeconds = quote?.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
@@ -1454,7 +1549,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 className="edel-sw-input"
                 inputMode="decimal"
                 value={fromAmount}
-                onChange={(e) => setFromAmount(e.target.value)}
+                onChange={(e) => {
+                  setFromAmount(e.target.value);
+                  setWalletError(null);
+                }}
                 placeholder="0"
               />
               <TokenPickerButton
@@ -1748,18 +1846,27 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         </div>
       )}
 
-      {errorMessage && !walletSheetOpen && (
-        <div className="edel-sw-error" role="alert">
-          <span>{errorMessage}</span>
-          {walletInstallUrl && (
-            <a
-              href={walletInstallUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="edel-sw-error-link"
-            >
-              {walletInstallLabel}
-            </a>
+      {quoteError && !walletSheetOpen && (
+        <div className="edel-sw-error" role="alert" data-testid="quote-error">
+          <span>{quoteError}</span>
+        </div>
+      )}
+
+      {walletError && !walletSheetOpen && (
+        <div className="edel-sw-error" role="alert" data-testid="wallet-error">
+          <span>{walletError.message}</span>
+          {walletError.installUrl && (
+            <>
+              {" "}
+              <a
+                href={walletError.installUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="edel-sw-error-link"
+              >
+                {walletError.installLabel}
+              </a>
+            </>
           )}
         </div>
       )}
@@ -1853,18 +1960,21 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 );
               })}
             </div>
-            {errorMessage && (
-              <div className="edel-sw-error" role="alert">
-                <span>{errorMessage}</span>
-                {walletInstallUrl && (
-                  <a
-                    href={walletInstallUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="edel-sw-error-link"
-                  >
-                    {walletInstallLabel}
-                  </a>
+            {walletError && (
+              <div className="edel-sw-error" role="alert" data-testid="wallet-error">
+                <span>{walletError.message}</span>
+                {walletError.installUrl && (
+                  <>
+                    {" "}
+                    <a
+                      href={walletError.installUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="edel-sw-error-link"
+                    >
+                      {walletError.installLabel}
+                    </a>
+                  </>
                 )}
               </div>
             )}
