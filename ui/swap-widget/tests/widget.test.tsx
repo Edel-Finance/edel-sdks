@@ -4,16 +4,19 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { createSupaSdkWalletAdapter as createSupaSdkWalletAdapterSubpath } from "../src/adapters/supa.js";
 import {
   ALPINE_FOREST_THEMES,
   buildSwapWidgetEmbedSnippet,
   buildSwapWidgetUrl,
   CantonChainBadge,
+  createSupaSdkWalletAdapter,
   createSupaWalletAdapter,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
   EdelSwapWidget,
+  extractLivePriceFromFrame,
   extractMarketLogoUrls,
   filterTokenOptions,
   formatBps,
@@ -27,7 +30,9 @@ import {
   KNOWN_TOKEN_LOGO_SYMBOLS,
   MAINNET_SPOT_LOGO_URLS,
   parseCustomSlippagePercent,
+  recalculateQuoteWithLiveRate,
   resolveInitialSlippageBps,
+  resolveSpotMarketForPair,
   SLIPPAGE_PRESETS_BPS,
   SUPA_WALLET_INSTALL_URL,
   SupaWalletNotFoundError,
@@ -581,7 +586,9 @@ describe("@edel-finance/swap-widget", () => {
       expect(toggle).not.toBeNull();
       expect(toggle?.getAttribute("aria-expanded")).toBe("false");
       expect(container.querySelector('[data-testid="quote-gas-icon"]')).not.toBeNull();
-      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="quote-live-badge"]')?.textContent).toBe("Live");
+      expect(container.querySelector('[data-testid="quote-ttl-countdown"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).toBeNull();
       expect(toggle?.textContent).toContain("1 CC = 0.418 USDCx");
       expect(toggle?.textContent).toContain("0.02 CC");
       expect(container.querySelector('[data-testid="quote-details-panel"]')).toBeNull();
@@ -607,7 +614,8 @@ describe("@edel-finance/swap-widget", () => {
       expect(panelText).toContain("41382000");
       expect(panelText).toContain("Estimated settlement");
       expect(panelText).toContain("~8s");
-      expect(panelText).toContain("Quote expires in");
+      expect(panelText).toContain("Price feed");
+      expect(panelText).toContain("Live");
       expect(panel?.querySelectorAll(".edel-sw-fee-line")).toHaveLength(9);
 
       // Click again to collapse
@@ -771,5 +779,242 @@ describe("@edel-finance/swap-widget", () => {
       await win.happyDOM.close();
       Object.assign(globalThis, prevGlobals);
     }
+  });
+
+  test("streams live WebSocket price ticks during browsing with Live badge (zero 0s counter, zero REST polling) and handles firm-quote expiration in Review", async () => {
+    expect(resolveSpotMarketForPair("CC", "USDCx")).toEqual({
+      marketId: "CC-USDCx",
+      inverted: false,
+    });
+    expect(resolveSpotMarketForPair("USDCx", "CC")).toEqual({
+      marketId: "CC-USDCx",
+      inverted: true,
+    });
+    expect(
+      extractLivePriceFromFrame(
+        {
+          channel: "market.ticker",
+          market_id: "CC-USDCx",
+          payload: { bid: "0.452", ask: "0.454" },
+        },
+        "CC",
+        "USDCx",
+        "CC-USDCx",
+        false,
+      ),
+    ).toBe(0.452);
+    expect(
+      extractLivePriceFromFrame(
+        { channel: "spot.orderbook", market_id: "CC-USDCx", payload: { asks: [["0.50", "100"]] } },
+        "USDCx",
+        "CC",
+        "CC-USDCx",
+        true,
+      ),
+    ).toBe(2);
+
+    const recalculated = recalculateQuoteWithLiveRate(SAMPLE_QUOTE, 0.455, 100);
+    expect(recalculated.rate).toBe("0.455");
+    expect(recalculated.toAmount).toBe("45.5");
+
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const subscribedChannels: Array<{ channel: string; marketId?: string }> = [];
+    const messageListeners = new Set<(frame: unknown) => void>();
+    let quoteRestCalls = 0;
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => {
+        quoteRestCalls += 1;
+        return {
+          ...SAMPLE_QUOTE,
+          quoteId: `q_live_${quoteRestCalls}`,
+          expiresAtEpochMs: Date.now() + 20_000,
+        };
+      },
+      createSwapOrder: async () => ({
+        ...SAMPLE_ORDER,
+        status: "awaiting_lock" as const,
+        expiresAtEpochMs: Date.now() - 1_000,
+      }),
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe(sub: { channel: string; marketId?: string }) {
+          subscribedChannels.push(sub);
+          return () => {};
+        },
+        onMessage(listener: (frame: unknown) => void) {
+          messageListeners.add(listener);
+          return () => {
+            messageListeners.delete(listener);
+          };
+        },
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            connectedPartyId="canton::alice-8f3a91c4e2b0"
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      // Only one initial REST bootstrap quote call, zero REST polling
+      expect(quoteRestCalls).toBe(1);
+      expect(subscribedChannels.map((s) => `${s.channel}:${s.marketId}`)).toEqual([
+        "market.ticker:CC-USDCx",
+        "spot.orderbook:CC-USDCx",
+        "swap.quote:CC-USDCx",
+      ]);
+
+      // Live emerald badge is shown; no dead 0s countdown or progress bar during browsing
+      expect(container.querySelector('[data-testid="quote-live-badge"]')?.textContent).toBe("Live");
+      expect(container.querySelector('[data-testid="quote-ttl-countdown"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).toBeNull();
+
+      const getToInput = () =>
+        container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
+      expect(getToInput()?.value).toBe("41.80");
+
+      // Emit a live WebSocket ticker tick over edel-realtime
+      await act(async () => {
+        for (const listener of messageListeners) {
+          listener({
+            channel: "market.ticker",
+            market_id: "CC-USDCx",
+            payload: { bid: "0.465", ask: "0.467" },
+          });
+        }
+      });
+
+      // Displayed rate and You receive recalculate live with zero additional REST calls
+      expect(quoteRestCalls).toBe(1);
+      expect(getToInput()?.value).toBe("46.5");
+      expect(
+        container.querySelector('[data-testid="quote-details-toggle"]')?.textContent,
+      ).toContain("1 CC = 0.465 USDCx");
+
+      // Click Swap -> enters firm Review step with expired firm quote -> cleanly prompts refresh
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(container.querySelector('[data-testid="quote-live-badge"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="quote-ttl-countdown"]')?.textContent).toBe(
+        "Expired",
+      );
+      expect(container.querySelector('[data-testid="swap-status-caption"]')?.textContent).toContain(
+        "Quote expired \u2014 click Swap to refresh",
+      );
+      expect(getCta()?.textContent).toBe("Swap");
+      expect(getCta()?.disabled).toBe(false);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("createSupaSdkWalletAdapter connects via @supanovaapp/sdk bridge, surfaces cantonUser.partyId, signs raw hash, and disconnects cleanly", async () => {
+    expect(createSupaSdkWalletAdapter).toBe(createSupaSdkWalletAdapterSubpath);
+
+    let authenticated = false;
+    let partyId: string | null = null;
+    let loginCalls = 0;
+    let logoutCalls = 0;
+    const signedHashes: string[] = [];
+
+    const adapter = createSupaSdkWalletAdapter({
+      auth: () => ({
+        ready: true,
+        authenticated,
+        async login() {
+          loginCalls += 1;
+          authenticated = true;
+          partyId = "canton::supa-sdk-party-9a1b2c";
+        },
+        async logout() {
+          logoutCalls += 1;
+          authenticated = false;
+          partyId = null;
+        },
+      }),
+      canton: () => ({
+        cantonUser: partyId ? { partyId, publicKey: "0xpub_supa_123" } : null,
+      }),
+      async signRawHash(input) {
+        signedHashes.push(input.hash);
+        return { signature: "sig_canton_alloc_1" };
+      },
+    });
+
+    expect(adapter.name).toBe("Supa Wallet");
+
+    const account = await adapter.connect();
+    expect(loginCalls).toBe(1);
+    expect(account).toEqual({
+      partyId: "canton::supa-sdk-party-9a1b2c",
+      address: "0xpub_supa_123",
+    });
+
+    const signed = await adapter.signAllocation?.({
+      swapId: "ord_supa_1",
+      quoteId: "q_supa_1",
+      fromAsset: "CC",
+      fromAmount: "100",
+      toAsset: "USDCx",
+      minReceived: "41.38",
+      recipientAddress: account.partyId,
+    });
+    expect(signedHashes).toHaveLength(1);
+    expect(signedHashes[0]).toContain("ord_supa_1");
+    expect(signed?.contractIds).toEqual(["sig_canton_alloc_1"]);
+
+    await adapter.disconnect?.();
+    expect(logoutCalls).toBe(1);
+    expect(authenticated).toBe(false);
+
+    // Rejects cleanly when SDK is not yet ready
+    const unreadyAdapter = createSupaSdkWalletAdapter({
+      auth: { ready: false, authenticated: false, login() {} },
+      canton: { cantonUser: null },
+    });
+    await expect(unreadyAdapter.connect()).rejects.toThrow("still initializing");
   });
 });

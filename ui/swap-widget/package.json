@@ -25,6 +25,10 @@
     "./solid": {
       "types": "./dist/adapters/solid.d.ts",
       "import": "./dist/adapters/solid.js"
+    },
+    "./supa": {
+      "types": "./dist/adapters/supa.d.ts",
+      "import": "./dist/adapters/supa.js"
     }
   },
   "files": [
