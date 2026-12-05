@@ -420,8 +420,35 @@ const meta: Meta<EdelSwapWidgetProps> = {
   title: "Edel Markets/EdelSwapWidget",
   component: EdelSwapWidget,
   parameters: {
-    layout: "centered",
+    layout: "fullscreen",
   },
+  decorators: [
+    (StoryFn) => (
+      <div
+        style={{
+          minHeight: "100vh",
+          width: "100%",
+          boxSizing: "border-box",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "flex-start",
+          padding: "40px 24px 64px",
+        }}
+      >
+        <div
+          style={{
+            width: "min(452px, 100%)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+          }}
+        >
+          <StoryFn />
+        </div>
+      </div>
+    ),
+  ],
   argTypes: {
     theme: {
       control: "inline-radio",
@@ -536,8 +563,8 @@ function Vue3AdapterDemo() {
   }, []);
 
   return (
-    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
-      <div ref={hostRef} />
+    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
+      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
       <FrameworkSnippetCard
         framework="Vue 3 Adapter"
         subpath="@edel-finance/swap-widget/vue"
@@ -588,8 +615,8 @@ function Svelte5AdapterDemo() {
   }, []);
 
   return (
-    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
-      <div ref={hostRef} />
+    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
+      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
       <FrameworkSnippetCard
         framework="Svelte 5 Adapter"
         subpath="@edel-finance/swap-widget/svelte"
@@ -653,8 +680,8 @@ function AngularAdapterDemo() {
   }, []);
 
   return (
-    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
-      <div ref={hostRef} />
+    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
+      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
       <FrameworkSnippetCard
         framework="Angular Adapter"
         subpath="@edel-finance/swap-widget/angular"
@@ -708,8 +735,8 @@ function SolidJSAdapterDemo() {
   }, []);
 
   return (
-    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
-      <div ref={hostRef} />
+    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
+      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
       <FrameworkSnippetCard
         framework="SolidJS Adapter"
         subpath="@edel-finance/swap-widget/solid"
@@ -776,8 +803,8 @@ function WebComponentDemo() {
   }, []);
 
   return (
-    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
-      <div ref={hostRef} />
+    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
+      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
       <div
         style={{
           background: "#0e1312",
