@@ -1,5 +1,8 @@
-import type { EdelNetwork } from "@edel-finance/sdk";
-import type { SwapWidgetTheme } from "./theme.js";
+import type { EdelNetwork, SwapOrder, SwapQuote } from "@edel-finance/sdk";
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
+import { EdelSwapWidget, type EdelSwapWidgetProps } from "./widget.js";
 
 export interface SwapWidgetEmbedOptions {
   /** Target Edel network (MainNet or TestNet). Defaults to "mainnet". */
@@ -22,6 +25,59 @@ export const SWAP_WIDGET_ORIGINS: Record<EdelNetwork, string> = {
   mainnet: "https://app.edel.finance/embed/swap",
   testnet: "https://testnet.edel.finance/embed/swap",
 };
+
+export const EDEL_SWAP_WIDGET_TAG = "edel-swap-widget" as const;
+
+export const EDEL_SWAP_WIDGET_EVENTS = {
+  quote: "edel-swap-quote",
+  complete: "edel-swap-complete",
+  error: "edel-swap-error",
+  slippageChange: "edel-swap-slippage-change",
+} as const;
+
+export interface EdelSwapWidgetErrorDetail {
+  message: string;
+  error: Error;
+}
+
+export interface EdelSwapWidgetSlippageDetail {
+  maxSlippageBps: number;
+}
+
+export interface EdelSwapWidgetEventMap {
+  "edel-swap-quote": CustomEvent<SwapQuote>;
+  "edel-swap-complete": CustomEvent<SwapOrder>;
+  "edel-swap-error": CustomEvent<EdelSwapWidgetErrorDetail>;
+  "edel-swap-slippage-change": CustomEvent<EdelSwapWidgetSlippageDetail>;
+}
+
+export interface MountedEdelSwapWidget {
+  /** Update widget props without remounting the underlying React root. */
+  update(nextProps: Partial<EdelSwapWidgetProps>): void;
+  /** Unmount the widget and release DOM/React resources. */
+  unmount(): void;
+  /** Return the currently applied props snapshot. */
+  getProps(): EdelSwapWidgetProps;
+}
+
+export interface WidgetRootLike {
+  render(element: ReturnType<typeof createElement>): void;
+  unmount(): void;
+}
+
+export interface MountEdelSwapWidgetOptions {
+  /** Attach and render inside an open Shadow DOM root for full CSS isolation. Defaults to true. */
+  shadowDom?: boolean;
+  /** Dispatch standard CustomEvents on the target element for widget lifecycle events. */
+  dispatchEvents?: boolean;
+  /** Optional custom React root factory (primarily for headless unit tests). */
+  createRootImpl?: (container: Element) => WidgetRootLike;
+}
+
+export interface EdelSwapWidgetElement extends HTMLElement {
+  widgetProps: Partial<EdelSwapWidgetProps>;
+  setProps(nextProps: Partial<EdelSwapWidgetProps>): void;
+}
 
 /**
  * Builds the canonical iframe URL for embedding the Edel Swap Widget in
@@ -55,59 +111,253 @@ export function buildSwapWidgetEmbedSnippet(
   ].join("\n");
 }
 
+function buildShadowStyles(theme: SwapWidgetTheme): string {
+  return `:host{display:block;max-width:440px;width:100%;}\n${getIsolatedWidgetCss(theme)}`;
+}
+
+function dispatchWidgetEvent<K extends keyof EdelSwapWidgetEventMap>(
+  target: EventTarget,
+  type: K,
+  detail: EdelSwapWidgetEventMap[K]["detail"],
+): void {
+  if (typeof CustomEvent === "undefined" || typeof target.dispatchEvent !== "function") {
+    return;
+  }
+  target.dispatchEvent(
+    new CustomEvent(type, {
+      detail,
+      bubbles: true,
+      composed: true,
+    }),
+  );
+}
+
+function decoratePropsWithEvents(
+  target: EventTarget,
+  props: EdelSwapWidgetProps,
+  dispatchEvents: boolean,
+): EdelSwapWidgetProps {
+  if (!dispatchEvents) {
+    return props;
+  }
+  return {
+    ...props,
+    onQuote: (quote) => {
+      props.onQuote?.(quote);
+      dispatchWidgetEvent(target, EDEL_SWAP_WIDGET_EVENTS.quote, quote);
+    },
+    onSwapComplete: (order) => {
+      props.onSwapComplete?.(order);
+      dispatchWidgetEvent(target, EDEL_SWAP_WIDGET_EVENTS.complete, order);
+    },
+    onError: (error) => {
+      props.onError?.(error);
+      dispatchWidgetEvent(target, EDEL_SWAP_WIDGET_EVENTS.error, {
+        message: error.message,
+        error,
+      });
+    },
+    onSlippageChange: (maxSlippageBps) => {
+      props.onSlippageChange?.(maxSlippageBps);
+      dispatchWidgetEvent(target, EDEL_SWAP_WIDGET_EVENTS.slippageChange, {
+        maxSlippageBps,
+      });
+    },
+  };
+}
+
+/**
+ * Imperatively mounts the interactive `<EdelSwapWidget />` into any DOM element,
+ * with Shadow DOM CSS isolation enabled by default so host styles in Vue, Svelte,
+ * Angular, SolidJS, or plain HTML never collide with the widget.
+ */
+export function mountEdelSwapWidget(
+  target: HTMLElement,
+  props: EdelSwapWidgetProps = {},
+  options: MountEdelSwapWidgetOptions = {},
+): MountedEdelSwapWidget {
+  const useShadowDom = options.shadowDom !== false;
+  const dispatchEvents = options.dispatchEvents === true;
+  const createRootFn: (container: Element) => WidgetRootLike =
+    options.createRootImpl ?? ((container: Element): Root => createRoot(container));
+
+  let currentProps: EdelSwapWidgetProps = { ...props };
+  let unmounted = false;
+
+  const ownerDoc = target.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
+  if (!ownerDoc) {
+    throw new Error("mountEdelSwapWidget requires a browser DOM environment.");
+  }
+
+  let styleEl: HTMLStyleElement | null = null;
+  let hostRoot: ShadowRoot | HTMLElement = target;
+
+  if (useShadowDom && (target.shadowRoot || typeof target.attachShadow === "function")) {
+    const shadow = target.shadowRoot ?? target.attachShadow({ mode: "open" });
+    hostRoot = shadow;
+    const existingStyle =
+      typeof shadow.querySelector === "function"
+        ? shadow.querySelector<HTMLStyleElement>('style[data-edel-swap-widget-styles="true"]')
+        : null;
+    if (existingStyle) {
+      styleEl = existingStyle;
+    } else {
+      styleEl = ownerDoc.createElement("style");
+      styleEl.setAttribute("data-edel-swap-widget-styles", "true");
+      shadow.appendChild(styleEl);
+    }
+    styleEl.textContent = buildShadowStyles(currentProps.theme ?? "dark");
+  }
+
+  const mountNode = ownerDoc.createElement("div");
+  mountNode.setAttribute("data-edel-swap-widget-mount", "true");
+  hostRoot.appendChild(mountNode);
+
+  const root = createRootFn(mountNode);
+
+  const renderCurrent = () => {
+    if (unmounted) return;
+    if (styleEl) {
+      styleEl.textContent = buildShadowStyles(currentProps.theme ?? "dark");
+    }
+    const effectiveProps = decoratePropsWithEvents(target, currentProps, dispatchEvents);
+    root.render(createElement(EdelSwapWidget, effectiveProps));
+  };
+
+  renderCurrent();
+
+  return {
+    update(nextProps: Partial<EdelSwapWidgetProps>) {
+      if (unmounted) return;
+      currentProps = { ...currentProps, ...nextProps };
+      renderCurrent();
+    },
+    unmount() {
+      if (unmounted) return;
+      unmounted = true;
+      root.unmount();
+      if (mountNode.parentNode) {
+        mountNode.parentNode.removeChild(mountNode);
+      }
+    },
+    getProps() {
+      return { ...currentProps };
+    },
+  };
+}
+
+function parseOptionalInt(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.round(n) : undefined;
+}
+
+function readElementAttributeProps(el: HTMLElement): Partial<EdelSwapWidgetProps> {
+  const networkAttr = el.getAttribute("network");
+  const themeAttr = el.getAttribute("theme");
+  const props: Partial<EdelSwapWidgetProps> = {
+    network: networkAttr === "testnet" ? "testnet" : "mainnet",
+    theme: themeAttr === "light" ? "light" : "dark",
+  };
+  const integratorId = el.getAttribute("integrator-id") ?? el.getAttribute("partner-id");
+  if (integratorId) props.integratorId = integratorId;
+  const defaultFrom = el.getAttribute("from");
+  if (defaultFrom) props.defaultFrom = defaultFrom;
+  const defaultTo = el.getAttribute("to");
+  if (defaultTo) props.defaultTo = defaultTo;
+  const maxSlippageBps = parseOptionalInt(el.getAttribute("max-slippage-bps"));
+  if (maxSlippageBps !== undefined) props.defaultMaxSlippageBps = maxSlippageBps;
+  const integratorFeeBps = parseOptionalInt(el.getAttribute("integrator-fee-bps"));
+  if (integratorFeeBps !== undefined) props.integratorFeeBps = integratorFeeBps;
+  const recipientAddress = el.getAttribute("recipient-address");
+  if (recipientAddress) props.recipientAddress = recipientAddress;
+  return props;
+}
+
 /**
  * Registers the `<edel-swap-widget>` Custom Element (Web Component) with Shadow DOM
- * CSS isolation so non-React partners (SuperNova, Loop, plain HTML) can embed the
- * widget without style collisions.
+ * CSS isolation. Mounts the full interactive React `<EdelSwapWidget />` inside an open
+ * Shadow Root and dispatches standard `CustomEvent`s (`edel-swap-quote`,
+ * `edel-swap-complete`, `edel-swap-error`, `edel-swap-slippage-change`).
  */
-export function registerEdelSwapWidgetElement(tagName = "edel-swap-widget"): void {
-  if (typeof window === "undefined" || typeof customElements === "undefined") {
+export function registerEdelSwapWidgetElement(
+  tagName: string = EDEL_SWAP_WIDGET_TAG,
+  options: Pick<MountEdelSwapWidgetOptions, "createRootImpl"> = {},
+): void {
+  if (typeof customElements === "undefined" || typeof HTMLElement === "undefined") {
     return;
   }
   if (customElements.get(tagName)) {
     return;
   }
 
-  class EdelSwapWidgetElement extends HTMLElement {
-    private shadow: ShadowRoot;
-
-    constructor() {
-      super();
-      this.shadow = this.attachShadow({ mode: "open" });
-    }
+  class EdelSwapWidgetCustomElement extends HTMLElement implements EdelSwapWidgetElement {
+    private mounted: MountedEdelSwapWidget | null = null;
+    private customProps: Partial<EdelSwapWidgetProps> = {};
 
     static get observedAttributes(): string[] {
-      return ["network", "integrator-id", "partner-id", "from", "to", "theme", "height"];
+      return [
+        "network",
+        "integrator-id",
+        "partner-id",
+        "from",
+        "to",
+        "theme",
+        "max-slippage-bps",
+        "integrator-fee-bps",
+        "recipient-address",
+      ];
+    }
+
+    get widgetProps(): Partial<EdelSwapWidgetProps> {
+      return { ...this.customProps };
+    }
+
+    set widgetProps(nextProps: Partial<EdelSwapWidgetProps>) {
+      this.customProps = { ...nextProps };
+      this.syncMount();
+    }
+
+    setProps(nextProps: Partial<EdelSwapWidgetProps>): void {
+      this.customProps = { ...this.customProps, ...nextProps };
+      this.syncMount();
     }
 
     connectedCallback(): void {
-      this.render();
+      this.syncMount();
     }
 
     attributeChangedCallback(): void {
-      this.render();
+      if (this.mounted) {
+        this.syncMount();
+      }
     }
 
-    private render(): void {
-      const networkAttr = this.getAttribute("network");
-      const network: EdelNetwork = networkAttr === "testnet" ? "testnet" : "mainnet";
-      const themeAttr = this.getAttribute("theme");
-      const theme: SwapWidgetTheme = themeAttr === "light" ? "light" : "dark";
-      const src = buildSwapWidgetUrl({
-        network,
-        integratorId:
-          this.getAttribute("integrator-id") ?? this.getAttribute("partner-id") ?? undefined,
-        defaultFrom: this.getAttribute("from") ?? "CC",
-        defaultTo: this.getAttribute("to") ?? "USDCx",
-        theme,
-      });
-      const height = this.getAttribute("height") ?? "560";
-      this.shadow.innerHTML = `
-        <style>:host{display:block;max-width:440px;width:100%;}iframe{display:block;border:0;border-radius:18px;overflow:hidden;width:100%;}</style>
-        <iframe src="${src}" title="Edel Swap Widget" height="${height}" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-popups allow-forms"></iframe>
-      `.trim();
+    disconnectedCallback(): void {
+      this.mounted?.unmount();
+      this.mounted = null;
+    }
+
+    private resolveMergedProps(): EdelSwapWidgetProps {
+      return {
+        ...readElementAttributeProps(this),
+        ...this.customProps,
+      };
+    }
+
+    private syncMount(): void {
+      const merged = this.resolveMergedProps();
+      if (!this.mounted) {
+        this.mounted = mountEdelSwapWidget(this, merged, {
+          shadowDom: true,
+          dispatchEvents: true,
+          createRootImpl: options.createRootImpl,
+        });
+      } else {
+        this.mounted.update(merged);
+      }
     }
   }
 
-  customElements.define(tagName, EdelSwapWidgetElement);
+  customElements.define(tagName, EdelSwapWidgetCustomElement);
 }

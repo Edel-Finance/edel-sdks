@@ -1,7 +1,7 @@
 {
   "name": "@edel-finance/swap-widget",
   "version": "0.1.0",
-  "description": "Embeddable React component, Web Component, and iframe Swap Widget for Edel Markets.",
+  "description": "Embeddable React, Vue 3, Svelte 5, Angular, SolidJS, Shadow DOM Web Component, and iframe Swap Widget for Edel Markets.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -9,6 +9,22 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./vue": {
+      "types": "./dist/adapters/vue.d.ts",
+      "import": "./dist/adapters/vue.js"
+    },
+    "./svelte": {
+      "types": "./dist/adapters/svelte.d.ts",
+      "import": "./dist/adapters/svelte.js"
+    },
+    "./angular": {
+      "types": "./dist/adapters/angular.d.ts",
+      "import": "./dist/adapters/angular.js"
+    },
+    "./solid": {
+      "types": "./dist/adapters/solid.d.ts",
+      "import": "./dist/adapters/solid.js"
     }
   },
   "files": [
@@ -17,6 +33,8 @@
   ],
   "scripts": {
     "build": "tsgo -p tsconfig.json",
+    "build-storybook": "storybook build -o storybook-static",
+    "storybook": "storybook dev -p 6006",
     "test": "bun test",
     "typecheck": "tsgo --noEmit -p tsconfig.json"
   },
@@ -24,14 +42,19 @@
     "@edel-finance/sdk": "workspace:*"
   },
   "peerDependencies": {
-    "react": ">=18.2.0"
+    "react": ">=18.2.0",
+    "react-dom": ">=18.2.0"
   },
   "devDependencies": {
+    "@storybook/react-vite": "^11.0.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@typescript/native-preview": "^7.0.0-dev",
+    "@vitejs/plugin-react": "^6.3.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "storybook": "^11.0.2",
+    "vite": "^8.4.1"
   },
   "license": "MIT"
 }

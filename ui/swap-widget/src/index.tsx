@@ -1,9 +1,19 @@
 export {
   buildSwapWidgetEmbedSnippet,
   buildSwapWidgetUrl,
+  EDEL_SWAP_WIDGET_EVENTS,
+  EDEL_SWAP_WIDGET_TAG,
+  type EdelSwapWidgetElement,
+  type EdelSwapWidgetErrorDetail,
+  type EdelSwapWidgetEventMap,
+  type EdelSwapWidgetSlippageDetail,
+  type MountEdelSwapWidgetOptions,
+  type MountedEdelSwapWidget,
+  mountEdelSwapWidget,
   registerEdelSwapWidgetElement,
   SWAP_WIDGET_ORIGINS,
   type SwapWidgetEmbedOptions,
+  type WidgetRootLike,
 } from "./embed.js";
 export {
   ALPINE_FOREST_THEMES,

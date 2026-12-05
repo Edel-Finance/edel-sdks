@@ -88,6 +88,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Embeddable Swap Widget (`@edel-finance/swap-widget`)
 
+Supports React, Vue >= 3 (`@edel-finance/swap-widget/vue`), Svelte >= 5 (`@edel-finance/swap-widget/svelte`), Angular >= 17 (`@edel-finance/swap-widget/angular`), SolidJS (`@edel-finance/swap-widget/solid`), Shadow DOM `<edel-swap-widget>` Web Component, and standalone iframe embedding. See [`ui/swap-widget/README.md`](./ui/swap-widget/README.md) for all framework examples and interactive Storybook commands.
+
 #### React Component
 
 ```tsx
