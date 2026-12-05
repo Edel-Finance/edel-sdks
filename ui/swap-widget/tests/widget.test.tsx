@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EdelClient, type SwapOrder, type SwapQuote } from "@edel-finance/sdk";
+import { EdelClient, type SwapOrder, type SwapPair, type SwapQuote } from "@edel-finance/sdk";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -19,6 +19,7 @@ import {
   extractLivePriceFromFrame,
   extractMarketLogoUrls,
   filterTokenOptions,
+  findValidCounterpartAsset,
   formatBps,
   formatPartyId,
   getIsolatedWidgetCss,
@@ -26,8 +27,10 @@ import {
   getSwapRailProgress,
   getTokenDisplayName,
   getTokenMonogram,
+  hasActivePair,
   isValidHttpsLogoUrl,
   KNOWN_TOKEN_LOGO_SYMBOLS,
+  LoopWalletNotFoundError,
   MAINNET_SPOT_LOGO_URLS,
   parseCustomSlippagePercent,
   recalculateQuoteWithLiveRate,
@@ -1265,5 +1268,277 @@ describe("@edel-finance/swap-widget", () => {
       canton: { cantonUser: null },
     });
     await expect(unreadyAdapter.connect()).rejects.toThrow("still initializing");
+  });
+
+  test("automatically snaps counterpart asset to a valid active pair when selecting an unpaired token", async () => {
+    const activePairs: SwapPair[] = [
+      {
+        pairId: "NVDAe-USDCx",
+        fromAsset: { symbol: "NVDAe", name: "NVIDIA Token", decimals: 6 },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+        minFromAmount: "1",
+        maxFromAmount: "100000",
+        active: true,
+      },
+      {
+        pairId: "CC-USDCx",
+        fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 6 },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+        minFromAmount: "1",
+        maxFromAmount: "100000",
+        active: true,
+      },
+      {
+        pairId: "NVDAe-CC",
+        fromAsset: { symbol: "NVDAe", name: "NVIDIA Token", decimals: 6 },
+        toAsset: { symbol: "CC", name: "Canton Coin", decimals: 6 },
+        minFromAmount: "1",
+        maxFromAmount: "100000",
+        active: false,
+      },
+    ];
+
+    expect(hasActivePair(activePairs, "NVDAe", "USDCx")).toBe(true);
+    expect(hasActivePair(activePairs, "USDCx", "NVDAe")).toBe(true);
+    expect(hasActivePair(activePairs, "CC", "USDCx")).toBe(true);
+    expect(hasActivePair(activePairs, "NVDAe", "CC")).toBe(false);
+    expect(findValidCounterpartAsset(activePairs, "NVDAe", ["USDCx"])).toBe("USDCx");
+    expect(findValidCounterpartAsset(activePairs, "CC", ["USDCx"])).toBe("USDCx");
+
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const quotedPairs: Array<{ fromAsset: string; toAsset: string }> = [];
+    const mockClient = {
+      getSwapPairs: async () => activePairs,
+      getMarkets: async () => [],
+      getSwapQuote: async (params: { fromAsset: string; toAsset: string }) => {
+        quotedPairs.push({ fromAsset: params.fromAsset, toAsset: params.toAsset });
+        if (!hasActivePair(activePairs, params.fromAsset, params.toAsset)) {
+          throw new Error("Swap pair not found.");
+        }
+        return {
+          ...SAMPLE_QUOTE,
+          fromAsset: params.fromAsset,
+          toAsset: params.toAsset,
+        };
+      },
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(<EdelSwapWidget client={mockClient} defaultFrom="USDCx" defaultTo="CC" />);
+      });
+
+      // Open From asset picker and select NVDAe while toAsset is CC
+      const fromTrigger = container.querySelector(
+        '[data-testid="from-asset-selector"] button',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        fromTrigger?.click();
+      });
+
+      const nvdaOption = container.querySelector(
+        '[data-testid="from-asset-dropdown"] [data-token-option="NVDAe"]',
+      ) as HTMLButtonElement | null;
+      expect(nvdaOption).not.toBeNull();
+
+      await act(async () => {
+        nvdaOption?.click();
+      });
+
+      // toAsset automatically snapped from CC to USDCx so NVDAe/USDCx is quoted cleanly
+      const selectedFrom = container
+        .querySelector('[data-testid="from-asset-selector"] button')
+        ?.getAttribute("data-selected-asset");
+      const selectedTo = container
+        .querySelector('[data-testid="to-asset-selector"] button')
+        ?.getAttribute("data-selected-asset");
+      expect(selectedFrom).toBe("NVDAe");
+      expect(selectedTo).toBe("USDCx");
+      expect(quotedPairs).not.toContainEqual({ fromAsset: "NVDAe", toAsset: "CC" });
+      expect(quotedPairs).toContainEqual({ fromAsset: "NVDAe", toAsset: "USDCx" });
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+
+      // Reverse: switch fromAsset back to CC (which pairs with USDCx), then pick toAsset = NVDAe
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="from-asset-selector"] button',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="from-asset-dropdown"] [data-token-option="CC"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="to-asset-selector"] button',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="to-asset-dropdown"] [data-token-option="NVDAe"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+
+      // fromAsset automatically snapped from CC to USDCx so USDCx/NVDAe is quoted cleanly
+      expect(
+        container
+          .querySelector('[data-testid="from-asset-selector"] button')
+          ?.getAttribute("data-selected-asset"),
+      ).toBe("USDCx");
+      expect(
+        container
+          .querySelector('[data-testid="to-asset-selector"] button')
+          ?.getAttribute("data-selected-asset"),
+      ).toBe("NVDAe");
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("keeps walletError strictly separate from quoteError and never renders wallet install links on quote errors", async () => {
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const missingLoopAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        throw new LoopWalletNotFoundError();
+      },
+    };
+    const missingSupaAdapter: SwapWidgetWalletAdapter = {
+      name: "Supa Wallet",
+      async connect() {
+        throw new SupaWalletNotFoundError();
+      },
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => {
+        throw new Error("Swap pair not found.");
+      },
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapters={[missingSupaAdapter, missingLoopAdapter]}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+          />,
+        );
+      });
+
+      // Quote error renders cleanly without any wallet install link
+      const quoteErrEl = container.querySelector('[data-testid="quote-error"]');
+      expect(quoteErrEl?.textContent).toBe("Swap pair not found.");
+      expect(quoteErrEl?.textContent).not.toContain("Install Loop");
+      expect(quoteErrEl?.textContent).not.toContain("Install Supa Wallet");
+
+      // Open Connect Wallet sheet and trigger LoopWalletNotFoundError
+      const cta = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        cta?.click();
+      });
+
+      const loopBtn = container.querySelector(
+        '[data-wallet-name="Loop"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        loopBtn?.click();
+      });
+
+      // Wallet error renders inside sheet with proper space before "Install Loop"
+      const walletErrEl = container.querySelector('[data-testid="wallet-error"]');
+      expect(walletErrEl).not.toBeNull();
+      expect(walletErrEl?.textContent).toContain(" Install Loop");
+      expect(walletErrEl?.textContent).not.toContain(".Install Loop");
+
+      // Close wallet sheet -> walletError is cleared, quoteError never shows "Install Loop" or "Install Supa Wallet"
+      const closeBtn = container.querySelector(
+        '[data-testid="wallet-sheet-close"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        closeBtn?.click();
+      });
+
+      expect(container.querySelector('[data-testid="wallet-error"]')).toBeNull();
+      const afterCloseQuoteErr = container.querySelector('[data-testid="quote-error"]');
+      expect(afterCloseQuoteErr?.textContent).toBe("Swap pair not found.");
+      expect(afterCloseQuoteErr?.textContent).not.toContain("Install Loop");
+      expect(afterCloseQuoteErr?.textContent).not.toContain("Install Supa Wallet");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
   });
 });
