@@ -242,6 +242,49 @@ describe("@edel-finance/swap-widget", () => {
     expect(snippet.split("\n")).toHaveLength(3);
     expect(snippet).toContain("https://app.edel.finance/embed/swap");
     expect(snippet).toContain("integratorId=supernova");
+    expect(snippet).toContain("&amp;integratorId=supernova");
+  });
+
+  test("buildSwapWidgetUrl and buildSwapWidgetEmbedSnippet reject unsafe embedOrigin and height injection", () => {
+    // Reject dangerous schemes and credentials in embedOrigin
+    expect(() => buildSwapWidgetUrl({ embedOrigin: "javascript:alert(1)//" })).toThrow(RangeError);
+    expect(() =>
+      buildSwapWidgetUrl({ embedOrigin: "data:text/html,<script>alert(1)</script>" }),
+    ).toThrow(RangeError);
+    expect(() => buildSwapWidgetUrl({ embedOrigin: "http://evil.example/embed" })).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      buildSwapWidgetUrl({ embedOrigin: "https://user:pass@app.edel.finance/embed/swap" }),
+    ).toThrow(RangeError);
+
+    // Allow https and localhost/127.0.0.1 http
+    expect(buildSwapWidgetUrl({ embedOrigin: "http://localhost:3000/embed/swap" })).toContain(
+      "http://localhost:3000/embed/swap?network=mainnet",
+    );
+    expect(buildSwapWidgetUrl({ embedOrigin: "http://127.0.0.1:8080/embed/swap" })).toContain(
+      "http://127.0.0.1:8080/embed/swap?network=mainnet",
+    );
+
+    // Reject HTML attribute injection and out-of-range height values
+    expect(() => buildSwapWidgetEmbedSnippet({ height: '560" onload="alert(1)' })).toThrow(
+      RangeError,
+    );
+    expect(() => buildSwapWidgetEmbedSnippet({ height: 50 })).toThrow(RangeError);
+    expect(() => buildSwapWidgetEmbedSnippet({ height: 2401 })).toThrow(RangeError);
+    expect(() => buildSwapWidgetEmbedSnippet({ height: Number.NaN })).toThrow(RangeError);
+    expect(() => buildSwapWidgetEmbedSnippet({ height: "0px" })).toThrow(RangeError);
+
+    // Accept valid numeric and CSS dimension heights and escape HTML attribute characters
+    const snippetPx = buildSwapWidgetEmbedSnippet({
+      height: "640px",
+      integratorId: "a&b\"'<>",
+    });
+    expect(snippetPx).toContain('height="640px"');
+    expect(snippetPx).not.toContain('onload="');
+    expect(snippetPx).toContain("&amp;");
+    expect(buildSwapWidgetEmbedSnippet({ height: "100%" })).toContain('height="100%"');
+    expect(buildSwapWidgetEmbedSnippet({ height: 600 })).toContain('height="600"');
   });
 
   test("renders inline Edel brand mark, bespoke token SVG logos, Alpine Forest II fallback, and custom pill selectors", () => {

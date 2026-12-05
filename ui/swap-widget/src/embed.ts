@@ -79,6 +79,35 @@ export interface EdelSwapWidgetElement extends HTMLElement {
   setProps(nextProps: Partial<EdelSwapWidgetProps>): void;
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function normalizeEmbedHeight(height: number | string | undefined): string {
+  if (height === undefined) {
+    return "560";
+  }
+  if (typeof height === "number") {
+    if (!Number.isInteger(height) || height < 100 || height > 2400) {
+      throw new RangeError(
+        `Invalid embed height "${String(height)}". Expected an integer between 100 and 2400.`,
+      );
+    }
+    return String(height);
+  }
+  if (typeof height === "string" && /^[1-9]\d*(?:px|%)?$/u.test(height)) {
+    return height;
+  }
+  throw new RangeError(
+    `Invalid embed height "${String(height)}". Expected an integer (100..2400) or CSS dimension matching /^\\d+(?:px|%)?$/.`,
+  );
+}
+
 /**
  * Builds the canonical iframe URL for embedding the Edel Swap Widget in
  * partner dApps (SuperNova, Loop, institutional portals) or standalone pages.
@@ -86,7 +115,22 @@ export interface EdelSwapWidgetElement extends HTMLElement {
 export function buildSwapWidgetUrl(options: SwapWidgetEmbedOptions = {}): string {
   const network: EdelNetwork = options.network ?? "mainnet";
   const base = options.embedOrigin ?? SWAP_WIDGET_ORIGINS[network];
-  const url = new URL(base);
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    throw new RangeError(`Invalid embedOrigin URL: "${base}".`);
+  }
+  const isLocalHttp =
+    url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+  if (url.protocol !== "https:" && !isLocalHttp) {
+    throw new RangeError(
+      `Invalid embedOrigin protocol "${url.protocol}". Only https: (or http: for localhost/127.0.0.1) is allowed.`,
+    );
+  }
+  if (url.username || url.password) {
+    throw new RangeError("embedOrigin must not contain credentials or userinfo.");
+  }
   url.searchParams.set("network", network);
   const integrator = options.integratorId ?? options.partnerId;
   if (integrator) url.searchParams.set("integratorId", integrator);
@@ -102,8 +146,8 @@ export function buildSwapWidgetUrl(options: SwapWidgetEmbedOptions = {}): string
 export function buildSwapWidgetEmbedSnippet(
   options: SwapWidgetEmbedOptions & { height?: number | string } = {},
 ): string {
-  const src = buildSwapWidgetUrl(options);
-  const height = options.height ?? 560;
+  const src = escapeHtmlAttr(buildSwapWidgetUrl(options));
+  const height = escapeHtmlAttr(normalizeEmbedHeight(options.height));
   return [
     `<iframe src="${src}" title="Edel Swap Widget"`,
     `  width="100%" height="${height}" allow="clipboard-write"`,

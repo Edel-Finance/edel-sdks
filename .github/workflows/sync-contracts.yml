@@ -25,16 +25,22 @@ jobs:
 
       - name: Resolve target release tag
         id: target
+        shell: bash
         env:
           DISPATCH_TAG: ${{ github.event.client_payload.release_tag }}
           INPUT_TAG: ${{ github.event.inputs.release_tag }}
         run: |
+          set -euo pipefail
           TAG="${INPUT_TAG:-$DISPATCH_TAG}"
-          if [ -z "$TAG" ]; then
+          if [[ -z "$TAG" ]]; then
             echo "No release_tag provided." >&2
             exit 1
           fi
-          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == *$'\n'* || "$TAG" == *$'\r'* || ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release_tag format: must match v<major>.<minor>.<patch>[-prerelease]" >&2
+            exit 1
+          fi
+          printf 'release_tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Checkout backend contracts at production release tag
         uses: actions/checkout@v4

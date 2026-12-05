@@ -45,14 +45,19 @@ jobs:
       - name: Resolve release versions
         id: compute
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           BASE_VERSION=$(node -p "require('./sdks/typescript/package.json').version")
+          if [[ ! "$BASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "BASE_VERSION must match <major>.<minor>.<patch> (got: $BASE_VERSION)" >&2
+            exit 1
+          fi
           MAJOR_MINOR=$(echo "$BASE_VERSION" | awk -F. '{print $1 "." $2}')
-          EVENT="${{ github.event_name }}"
-          REF_NAME="${{ github.ref_name }}"
-          IS_PRERELEASE="${{ github.event.release.prerelease }}"
-          RUN_NUMBER="${{ github.run_number }}"
 
           if [[ "$EVENT" == "release" && "$IS_PRERELEASE" != "true" ]]; then
             # Stable GitHub Release: dashless vX.Y.Z tag
@@ -150,14 +155,15 @@ jobs:
         shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TAG: ${{ needs.plan.outputs.npm_tag }}
         run: |
           set -euo pipefail
           if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
             echo "NPM_TOKEN secret is not configured. Packages built and packed cleanly; skipping npm publish." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          pnpm --filter @edel-finance/sdk publish --tag "${{ needs.plan.outputs.npm_tag }}" --no-git-checks --access public
-          pnpm --filter @edel-finance/swap-widget publish --tag "${{ needs.plan.outputs.npm_tag }}" --no-git-checks --access public
+          pnpm --filter @edel-finance/sdk publish --tag "$NPM_TAG" --no-git-checks --access public
+          pnpm --filter @edel-finance/swap-widget publish --tag "$NPM_TAG" --no-git-checks --access public
 
   publish-pypi:
     name: Publish Python SDK (PyPI)
