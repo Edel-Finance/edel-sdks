@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 
 export const KNOWN_TOKEN_LOGO_SYMBOLS = [
   "USDCx",
@@ -84,14 +84,59 @@ export interface TokenLogoProps {
   symbol: string;
   size?: number;
   className?: string;
+  /** Optional HTTPS token logo URL from Edel Markets API; falls back to inline SVG on error. */
+  logoUrl?: string | null;
 }
 
 /**
- * Self-contained circular inline SVG token logo for Edel Markets assets.
- * Renders offline and inside Shadow DOM with zero external image requests.
+ * Validate that a remote token logo URL uses the HTTPS protocol.
  */
-export function TokenLogo({ symbol, size = 22, className }: TokenLogoProps) {
+export function isValidHttpsLogoUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    return new URL(trimmed).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Circular token logo for Edel Markets assets.
+ * Renders the official remote HTTPS logo when provided and falls back to the
+ * self-contained inline SVG on load error or when no logoUrl is available.
+ */
+export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoProps) {
   const clipId = useId();
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const safeLogoUrl = isValidHttpsLogoUrl(logoUrl) ? logoUrl.trim() : null;
+
+  if (safeLogoUrl && failedUrl !== safeLogoUrl) {
+    return (
+      <img
+        src={safeLogoUrl}
+        alt={symbol}
+        width={size}
+        height={size}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        className={className}
+        data-token-logo={symbol}
+        data-token-logo-src="remote"
+        style={{
+          width: size,
+          height: size,
+          borderRadius: "9999px",
+          objectFit: "cover",
+          display: "block",
+          flexShrink: 0,
+        }}
+        onError={() => setFailedUrl(safeLogoUrl)}
+      />
+    );
+  }
+
   const normalized = symbol.trim().toUpperCase();
 
   if (normalized === "USDCX" || normalized === "USDC" || normalized === "USD.E") {

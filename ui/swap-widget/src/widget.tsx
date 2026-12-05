@@ -4,6 +4,7 @@ import {
   EdelClient,
   type EdelNetwork,
   MAX_SLIPPAGE_BPS,
+  type MarketSummary,
   MIN_SLIPPAGE_BPS,
   type SwapOrder,
   type SwapOrderStatus,
@@ -12,7 +13,7 @@ import {
 } from "@edel-finance/sdk";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EdelBrandMark, TokenLogo } from "./logos.js";
+import { EdelBrandMark, isValidHttpsLogoUrl, TokenLogo } from "./logos.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 
 export const SWAP_STATUS_STEPS: ReadonlyArray<{ status: SwapOrderStatus; label: string }> = [
@@ -99,6 +100,8 @@ export interface EdelSwapWidgetProps {
   initialQuote?: SwapQuote | null;
   /** Optional initial active order (useful for SSR preview or testing). */
   initialOrder?: SwapOrder | null;
+  /** Optional initial baseAsset -> HTTPS logoUrl map (useful for SSR preview or testing). */
+  initialLogoUrls?: Readonly<Record<string, string>>;
   /** Callback fired whenever a live quote is fetched. */
   onQuote?: (quote: SwapQuote) => void;
   /** Callback fired when the user updates max slippage (in basis points). */
@@ -134,15 +137,51 @@ export function formatPresetPercent(bps: number): string {
   return `${(bps / 100).toFixed(1)}%`;
 }
 
+/**
+ * Extract a baseAsset -> HTTPS logoUrl map from Edel Markets API summaries.
+ * Ignores markets with logoUnavailable === true or non-HTTPS URLs.
+ */
+export function extractMarketLogoUrls(markets: readonly MarketSummary[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const market of markets) {
+    const info =
+      market && typeof market.info === "object" && market.info !== null
+        ? (market.info as Record<string, unknown>)
+        : null;
+    if (!info || info.logoUnavailable === true) continue;
+    if (!isValidHttpsLogoUrl(info.logoUrl)) continue;
+    const logoUrl = info.logoUrl.trim();
+
+    const baseAsset = typeof info.baseAsset === "string" ? info.baseAsset.trim() : "";
+    const marketBase = typeof market.base === "string" ? market.base.trim() : "";
+
+    if (baseAsset && !(baseAsset in map)) {
+      map[baseAsset] = logoUrl;
+    }
+    if (marketBase && !(marketBase in map)) {
+      map[marketBase] = logoUrl;
+    }
+  }
+  return map;
+}
+
 interface TokenSelectorProps {
   ariaLabel: string;
   value: string;
   options: readonly string[];
+  logoUrls?: Readonly<Record<string, string>>;
   onChange: (next: string) => void;
   testId: string;
 }
 
-function TokenSelector({ ariaLabel, value, options, onChange, testId }: TokenSelectorProps) {
+function TokenSelector({
+  ariaLabel,
+  value,
+  options,
+  logoUrls,
+  onChange,
+  testId,
+}: TokenSelectorProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -180,7 +219,12 @@ function TokenSelector({ ariaLabel, value, options, onChange, testId }: TokenSel
         data-selected-asset={value}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <TokenLogo symbol={value} size={22} className="edel-sw-token-icon" />
+        <TokenLogo
+          symbol={value}
+          size={22}
+          className="edel-sw-token-icon"
+          logoUrl={logoUrls?.[value]}
+        />
         <span className="edel-sw-token-symbol">{value}</span>
         <svg
           width="12"
@@ -220,7 +264,12 @@ function TokenSelector({ ariaLabel, value, options, onChange, testId }: TokenSel
                 }}
               >
                 <span className="edel-sw-token-option-main">
-                  <TokenLogo symbol={sym} size={20} className="edel-sw-token-icon" />
+                  <TokenLogo
+                    symbol={sym}
+                    size={20}
+                    className="edel-sw-token-icon"
+                    logoUrl={logoUrls?.[sym]}
+                  />
                   <span>{sym}</span>
                 </span>
                 {selected && (
@@ -253,6 +302,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     client: providedClient,
     initialQuote = null,
     initialOrder = null,
+    initialLogoUrls,
     onQuote,
     onSlippageChange,
     onSwapComplete,
@@ -271,6 +321,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const isInitialPreset = (SLIPPAGE_PRESETS_BPS as readonly number[]).includes(initialSlippage);
 
   const [pairs, setPairs] = useState<SwapPair[]>([]);
+  const [logoUrls, setLogoUrls] = useState<Record<string, string>>(() => ({
+    ...initialLogoUrls,
+  }));
   const [fromAsset, setFromAsset] = useState<string>(defaultFrom ?? defaultFromAsset ?? "CC");
   const [toAsset, setToAsset] = useState<string>(defaultTo ?? defaultToAsset ?? "USDCx");
   const [fromAmount, setFromAmount] = useState<string>("100");
@@ -304,7 +357,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     return set.size > 0 ? Array.from(set) : [...DEFAULT_SWAP_ASSETS];
   }, [pairs]);
 
-  // Hydrate tradable swap pairs from @edel-finance/sdk
+  // Hydrate tradable swap pairs and official token logos from @edel-finance/sdk
   useEffect(() => {
     let active = true;
     client
@@ -317,6 +370,20 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       .catch(() => {
         // Fallback to DEFAULT_SWAP_ASSETS if endpoint is unreachable during offline preview
       });
+
+    if (typeof client.getMarkets === "function") {
+      client
+        .getMarkets()
+        .catch(() => [])
+        .then((markets) => {
+          if (!active || !Array.isArray(markets)) return;
+          const next = extractMarketLogoUrls(markets);
+          if (Object.keys(next).length > 0) {
+            setLogoUrls((prev) => ({ ...prev, ...next }));
+          }
+        });
+    }
+
     return () => {
       active = false;
     };
@@ -542,6 +609,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             testId="from-asset-selector"
             value={fromAsset}
             options={assetSymbols}
+            logoUrls={logoUrls}
             onChange={setFromAsset}
           />
         </div>
@@ -572,6 +640,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             testId="to-asset-selector"
             value={toAsset}
             options={assetSymbols}
+            logoUrls={logoUrls}
             onChange={setToAsset}
           />
         </div>
