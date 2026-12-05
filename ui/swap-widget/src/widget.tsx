@@ -122,6 +122,8 @@ export interface EdelSwapWidgetProps {
   recipientAddress?: string;
   /** Optional integrator fee markup in basis points. */
   integratorFeeBps?: number;
+  /** Custom label for the primary swap CTA button. Defaults to "Swap". */
+  ctaLabel?: string;
   /** Optional pre-configured EdelClient instance (useful for custom auth or testing). */
   client?: EdelClient;
   /** Optional initial quote (useful for SSR preview or testing). */
@@ -410,6 +412,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     defaultMaxSlippageBps,
     recipientAddress = "",
     integratorFeeBps,
+    ctaLabel,
     client: providedClient,
     initialQuote = null,
     initialOrder = null,
@@ -744,6 +747,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const canSubmitOrder =
     order !== null && (order.status === "quoted" || order.status === "awaiting_lock");
   const rail = getSwapRailProgress(quote, order);
+  const primaryCtaLabel = ctaLabel?.trim() || "Swap";
 
   return (
     <div
@@ -1072,7 +1076,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             ? "Executing swap..."
             : loadingQuote
               ? "Fetching live quote..."
-              : `Swap ${fromAsset} to ${toAsset}`}
+              : primaryCtaLabel}
       </button>
     </div>
   );

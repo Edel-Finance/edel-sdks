@@ -437,6 +437,9 @@ const meta: Meta<EdelSwapWidgetProps> = {
     integratorFeeBps: {
       control: { type: "number", min: 0, max: 200, step: 5 },
     },
+    ctaLabel: {
+      control: "text",
+    },
   },
 };
 
@@ -457,6 +460,7 @@ export const ReactDark: Story = {
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
     integratorFeeBps: 10,
+    ctaLabel: "Swap",
   },
   render: (args) => <MockedStoryWrapper {...args} />,
 };
@@ -473,6 +477,7 @@ export const ReactLight: Story = {
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
     integratorFeeBps: 10,
+    ctaLabel: "Swap",
   },
   render: (args) => <MockedStoryWrapper {...args} />,
 };
@@ -485,6 +490,7 @@ export const LiveMainNetQuotes: Story = {
     defaultFrom: "CC",
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
+    ctaLabel: "Swap",
   },
   render: (args) => <EdelSwapWidget initialLogoUrls={MAINNET_SPOT_LOGO_URLS} {...args} />,
 };

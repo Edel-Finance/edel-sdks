@@ -142,7 +142,7 @@ export class EdelClient {
     this.token = options.bearerToken ?? options.apiKey;
     this.maxRetries = options.maxRetries ?? 3;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 250;
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.webSocketImpl = options.webSocketImpl;
     this.operations = new EdelOperationsClient(this);
   }
@@ -182,7 +182,8 @@ export class EdelClient {
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       try {
-        const response = await this.fetchImpl(url, {
+        const fetchFn = this.fetchImpl;
+        const response = await fetchFn(url, {
           method,
           headers,
           body: serializedBody,

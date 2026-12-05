@@ -291,6 +291,7 @@ describe("mountEdelSwapWidget and Shadow DOM <edel-swap-widget>", () => {
       el.setAttribute("to", "USDCx");
       el.setAttribute("max-slippage-bps", "200");
       el.setAttribute("integrator-fee-bps", "20");
+      el.setAttribute("cta-label", "Convert Now");
 
       el.connectedCallback();
       expect(recorder.renders).toHaveLength(1);
@@ -301,6 +302,7 @@ describe("mountEdelSwapWidget and Shadow DOM <edel-swap-widget>", () => {
       expect(recorder.renders[0].props.defaultTo).toBe("USDCx");
       expect(recorder.renders[0].props.defaultMaxSlippageBps).toBe(200);
       expect(recorder.renders[0].props.integratorFeeBps).toBe(20);
+      expect(recorder.renders[0].props.ctaLabel).toBe("Convert Now");
 
       el.setProps({ defaultFrom: "BTC" });
       expect(recorder.renders).toHaveLength(2);
@@ -326,6 +328,7 @@ describe("Framework adapters (Vue 3, Svelte 5, Angular, SolidJS)", () => {
     const recorder = createMockRootRecorder();
 
     expect(EdelSwapWidgetVue.name).toBe("EdelSwapWidget");
+    expect(EdelSwapWidgetVue.props).toContain("ctaLabel");
     expect(EdelSwapWidgetVue.emits).toContain("swapComplete");
 
     const renderedVNodes: unknown[] = [];

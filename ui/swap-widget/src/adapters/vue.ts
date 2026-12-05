@@ -52,6 +52,7 @@ const VUE_PROP_NAMES: readonly (keyof EdelSwapWidgetProps)[] = [
   "defaultMaxSlippageBps",
   "recipientAddress",
   "integratorFeeBps",
+  "ctaLabel",
   "client",
   "initialQuote",
   "initialOrder",
