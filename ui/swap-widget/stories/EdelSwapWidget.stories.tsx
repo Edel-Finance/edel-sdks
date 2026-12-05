@@ -20,6 +20,7 @@ import {
   type EdelSwapWidgetProps,
   MAINNET_SPOT_LOGO_URLS,
   registerEdelSwapWidgetElement,
+  type SwapWidgetWalletAdapter,
 } from "../src/index.js";
 
 const MOCK_RATES: Record<string, number> = {
@@ -221,7 +222,7 @@ function createInteractiveMockClient(): EdelClient {
         orderId,
         swapId: orderId,
         quoteId: body.quoteId,
-        status: "quoted",
+        status: "awaiting_lock",
         fromAsset: q?.fromAsset ?? "CC",
         toAsset: q?.toAsset ?? "USDCx",
         fromAmount: q?.fromAmount ?? "100",
@@ -272,7 +273,7 @@ function createInteractiveMockClient(): EdelClient {
 
   const client = new EdelClient({ network: "mainnet", fetchImpl: fakeFetch });
 
-  // Simulate the 5-step WebSocket settlement lifecycle locally in Storybook
+  // Simulate WebSocket settlement transitions once an order has been signed and locked
   client.realtime = (() => {
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     return {
@@ -291,18 +292,29 @@ function createInteractiveMockClient(): EdelClient {
           updatedAtEpochMs: number;
         }) => void,
       ) {
+        const current = orders.get(orderId);
+        if (!current || (current.status !== "locked" && current.status !== "filled")) {
+          return () => {};
+        }
         const steps: Array<{ status: SwapOrderStatus; delayMs: number }> = [
-          { status: "awaiting_lock", delayMs: 900 },
-          { status: "locked", delayMs: 2100 },
-          { status: "filled", delayMs: 3300 },
-          { status: "settled", delayMs: 4500 },
+          { status: "filled", delayMs: 1200 },
+          { status: "settled", delayMs: 2400 },
         ];
         for (const step of steps) {
           const timer = setTimeout(() => {
+            const existing = orders.get(orderId);
+            if (existing) {
+              orders.set(orderId, {
+                ...existing,
+                status: step.status,
+                settlementTxHash:
+                  step.status === "settled" ? `0xsettle_${orderId}` : existing.settlementTxHash,
+                updatedAtEpochMs: Date.now(),
+              });
+            }
             handler({
               orderId,
               status: step.status,
-              txHash: step.status === "locked" ? `0xlock_${orderId}` : undefined,
               settlementTxHash: step.status === "settled" ? `0xsettle_${orderId}` : undefined,
               updatedAtEpochMs: Date.now(),
             });
@@ -318,6 +330,26 @@ function createInteractiveMockClient(): EdelClient {
   }) as unknown as EdelClient["realtime"];
 
   return client;
+}
+
+function createMockSupaWalletAdapter(): SwapWidgetWalletAdapter {
+  return {
+    name: "Supa Wallet",
+    async connect() {
+      await new Promise((resolve) => setTimeout(resolve, 160));
+      return {
+        partyId: "canton::supa-demo-8f3a91c4e2b0",
+      };
+    },
+    async disconnect() {},
+    async signAllocation(instructions) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return {
+        contractIds: [`cid_supa_${instructions.swapId}`],
+        expiresAtEpochMs: Date.now() + 60_000,
+      };
+    },
+  };
 }
 
 function FrameworkSnippetCard({
@@ -475,7 +507,15 @@ type Story = StoryObj<EdelSwapWidgetProps>;
 
 function MockedStoryWrapper(props: EdelSwapWidgetProps) {
   const client = useMemo(() => createInteractiveMockClient(), []);
-  return <EdelSwapWidget initialLogoUrls={MAINNET_SPOT_LOGO_URLS} {...props} client={client} />;
+  const walletAdapter = useMemo(() => createMockSupaWalletAdapter(), []);
+  return (
+    <EdelSwapWidget
+      initialLogoUrls={MAINNET_SPOT_LOGO_URLS}
+      walletAdapter={walletAdapter}
+      {...props}
+      client={client}
+    />
+  );
 }
 
 export const ReactDark: Story = {
@@ -554,6 +594,7 @@ function Vue3AdapterDemo() {
         defaultTo: "USDCx",
         defaultMaxSlippageBps: 100,
         initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+        walletAdapter: createMockSupaWalletAdapter(),
         client: createInteractiveMockClient(),
       },
     });
@@ -607,6 +648,7 @@ function Svelte5AdapterDemo() {
       defaultTo: "USDCx",
       defaultMaxSlippageBps: 100,
       initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      walletAdapter: createMockSupaWalletAdapter(),
       client: createInteractiveMockClient(),
     });
     return () => {
@@ -672,6 +714,7 @@ function AngularAdapterDemo() {
       defaultTo: "USDCx",
       defaultMaxSlippageBps: 100,
       initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      walletAdapter: createMockSupaWalletAdapter(),
       client: createInteractiveMockClient(),
     });
     return () => {
@@ -726,6 +769,7 @@ function SolidJSAdapterDemo() {
       defaultTo: "USDCx",
       defaultMaxSlippageBps: 100,
       initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      walletAdapter: createMockSupaWalletAdapter(),
       client: createInteractiveMockClient(),
     });
     handle.ref(el);
@@ -768,6 +812,7 @@ function WebComponentDemo() {
     el.setAttribute("max-slippage-bps", "100");
     el.setProps({
       initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      walletAdapter: createMockSupaWalletAdapter(),
       client: createInteractiveMockClient(),
     });
 

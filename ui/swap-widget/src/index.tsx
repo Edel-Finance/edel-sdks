@@ -38,6 +38,16 @@ export {
   type SwapWidgetTheme,
 } from "./theme.js";
 export {
+  createSupaWalletAdapter,
+  formatPartyId,
+  SUPA_WALLET_INSTALL_URL,
+  SupaWalletNotFoundError,
+  type SwapWidgetAllocationInstructions,
+  type SwapWidgetSignedAllocation,
+  type SwapWidgetWalletAccount,
+  type SwapWidgetWalletAdapter,
+} from "./wallet.js";
+export {
   DEFAULT_SWAP_ASSETS,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,

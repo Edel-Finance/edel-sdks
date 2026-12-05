@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { EdelClient, type SwapOrder, type SwapQuote } from "@edel-finance/sdk";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   ALPINE_FOREST_THEMES,
   buildSwapWidgetEmbedSnippet,
   buildSwapWidgetUrl,
   CantonChainBadge,
+  createSupaWalletAdapter,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
@@ -13,6 +17,7 @@ import {
   extractMarketLogoUrls,
   filterTokenOptions,
   formatBps,
+  formatPartyId,
   getIsolatedWidgetCss,
   getStepState,
   getSwapRailProgress,
@@ -24,8 +29,11 @@ import {
   parseCustomSlippagePercent,
   resolveInitialSlippageBps,
   SLIPPAGE_PRESETS_BPS,
+  SUPA_WALLET_INSTALL_URL,
+  SupaWalletNotFoundError,
   SWAP_RAIL_STEPS,
   SWAP_STATUS_STEPS,
+  type SwapWidgetWalletAdapter,
   TokenLogo,
   TokenOnChainLogo,
 } from "../src/index.js";
@@ -100,23 +108,22 @@ describe("@edel-finance/swap-widget", () => {
     expect(htmlDark).toContain("3.0%");
     expect(htmlDark).toContain('placeholder="Custom"');
     expect(htmlDark).toContain("Edel Swap");
-    expect(htmlDark).toContain("Edel RFQ fee (0.25%)");
-    expect(htmlDark).toContain("Network fee");
-    expect(htmlDark).toContain("Integrator markup (0.10%)");
-    expect(htmlDark).toContain("Price impact");
-    expect(htmlDark).toContain("0.12%");
-    expect(htmlDark).toContain("Min received");
-    expect(htmlDark).toContain("41.38 USDCx");
+    expect(htmlDark).toContain('data-testid="quote-details-toggle"');
+    expect(htmlDark).toContain('aria-expanded="false"');
+    expect(htmlDark).toContain('data-testid="quote-gas-icon"');
+    expect(htmlDark).toContain('data-testid="quote-ttl-bar"');
+    expect(htmlDark).toContain("1 CC = 0.418 USDCx");
+    expect(htmlDark).toContain("0.02 CC");
     expect(htmlDark).toContain('data-min-amount-out-atoms="41382000"');
-    expect(htmlDark).toContain("41382000");
+    expect(htmlDark).not.toContain('data-testid="quote-details-panel"');
+    expect(htmlDark).not.toContain("Edel RFQ fee (0.25%)");
     expect(htmlDark).toContain("~8s");
     expect(htmlDark).toContain("20s");
-    expect(htmlDark).toContain("Order ord_widget_99");
-    expect(htmlDark).toContain('data-status="quoted" data-state="done"');
-    expect(htmlDark).toContain('data-status="awaiting_lock" data-state="done"');
-    expect(htmlDark).toContain('data-status="locked" data-state="active"');
-    expect(htmlDark).toContain('data-status="filled" data-state="pending"');
-    expect(htmlDark).toContain('data-status="settled" data-state="pending"');
+    expect(htmlDark).toContain('data-testid="swap-status-caption"');
+    expect(htmlDark).toContain("Order ord_widget_99 locked");
+    expect(htmlDark).toContain(">Settling...</button>");
+    expect(htmlDark).not.toContain('data-testid="swap-status-tracker"');
+    expect(htmlDark).not.toContain('data-testid="submit-swap-order-btn"');
 
     const htmlLight = renderToStaticMarkup(
       <EdelSwapWidget theme="light" network="testnet" defaultFrom="CC" defaultTo="USDCx" />,
@@ -159,17 +166,24 @@ describe("@edel-finance/swap-widget", () => {
     expect(htmlCustom).toContain('data-slippage-bps="100" data-active="false"');
   });
 
-  test("renders Submit Swap Order action for awaiting_lock orders and wires submitSwapOrder via EdelClient", async () => {
+  test("renders single Sign in Supa Wallet CTA for awaiting_lock orders and wires submitSwapOrder via EdelClient", async () => {
     const awaitingOrder: SwapOrder = {
       ...SAMPLE_ORDER,
       status: "awaiting_lock",
     };
 
     const htmlAwaiting = renderToStaticMarkup(
-      <EdelSwapWidget initialQuote={SAMPLE_QUOTE} initialOrder={awaitingOrder} />,
+      <EdelSwapWidget
+        connectedPartyId="canton::alice-1234567890"
+        initialQuote={SAMPLE_QUOTE}
+        initialOrder={awaitingOrder}
+      />,
     );
-    expect(htmlAwaiting).toContain('data-testid="submit-swap-order-btn"');
-    expect(htmlAwaiting).toContain("Submit Swap Order");
+    expect(htmlAwaiting).toContain('data-testid="swap-primary-cta"');
+    expect(htmlAwaiting).toContain(">Sign in Supa Wallet</button>");
+    expect(htmlAwaiting).toContain('data-testid="swap-status-caption"');
+    expect(htmlAwaiting).not.toContain('data-testid="submit-swap-order-btn"');
+    expect(htmlAwaiting).not.toContain('data-testid="swap-status-tracker"');
 
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     const fakeFetch: typeof fetch = (async (input, init) => {
@@ -486,21 +500,275 @@ describe("@edel-finance/swap-widget", () => {
     }
   });
 
-  test("defaults CTA button label to Swap and supports custom ctaLabel", () => {
-    const defaultHtml = renderToStaticMarkup(
+  test("shows Connect Supa Wallet when disconnected and defaults CTA label to Swap when connected", () => {
+    const disconnectedHtml = renderToStaticMarkup(
       <EdelSwapWidget defaultFrom="CC" defaultTo="USDCx" initialQuote={SAMPLE_QUOTE} />,
     );
-    expect(defaultHtml).toContain('class="edel-sw-cta">Swap</button>');
+    expect(disconnectedHtml).toContain(">Connect Supa Wallet</button>");
+    expect(disconnectedHtml).not.toContain('data-testid="wallet-connected-pill"');
+
+    const defaultHtml = renderToStaticMarkup(
+      <EdelSwapWidget
+        defaultFrom="CC"
+        defaultTo="USDCx"
+        connectedPartyId="canton::alice-8f3a91c4e2b0"
+        initialQuote={SAMPLE_QUOTE}
+      />,
+    );
+    expect(defaultHtml).toContain('data-testid="wallet-connected-pill"');
+    expect(defaultHtml).toContain(formatPartyId("canton::alice-8f3a91c4e2b0"));
+    expect(defaultHtml).toContain(">Swap</button>");
     expect(defaultHtml).not.toContain("Swap CC to USDCx");
 
     const customHtml = renderToStaticMarkup(
       <EdelSwapWidget
         defaultFrom="CC"
         defaultTo="USDCx"
+        connectedPartyId="canton::alice-8f3a91c4e2b0"
         initialQuote={SAMPLE_QUOTE}
         ctaLabel="Convert Now"
       />,
     );
-    expect(customHtml).toContain('class="edel-sw-cta">Convert Now</button>');
+    expect(customHtml).toContain(">Convert Now</button>");
+  });
+
+  test("collapses quote details by default and toggles full 9-row breakdown on click", async () => {
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => SAMPLE_QUOTE,
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      const toggle = container.querySelector(
+        '[data-testid="quote-details-toggle"]',
+      ) as HTMLElement | null;
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(container.querySelector('[data-testid="quote-gas-icon"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).not.toBeNull();
+      expect(toggle?.textContent).toContain("1 CC = 0.418 USDCx");
+      expect(toggle?.textContent).toContain("0.02 CC");
+      expect(container.querySelector('[data-testid="quote-details-panel"]')).toBeNull();
+
+      // Click to expand full 9-row breakdown table
+      await act(async () => {
+        toggle?.click();
+      });
+
+      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+      const panel = container.querySelector('[data-testid="quote-details-panel"]');
+      expect(panel).not.toBeNull();
+      const panelText = panel?.textContent ?? "";
+      expect(panelText).toContain("Rate");
+      expect(panelText).toContain("Edel RFQ fee (0.25%)");
+      expect(panelText).toContain("Network fee");
+      expect(panelText).toContain("Integrator markup (0.10%)");
+      expect(panelText).toContain("Price impact");
+      expect(panelText).toContain("0.12%");
+      expect(panelText).toContain("Min received");
+      expect(panelText).toContain("41.38 USDCx");
+      expect(panelText).toContain("Min output (atoms)");
+      expect(panelText).toContain("41382000");
+      expect(panelText).toContain("Estimated settlement");
+      expect(panelText).toContain("~8s");
+      expect(panelText).toContain("Quote expires in");
+      expect(panel?.querySelectorAll(".edel-sw-fee-line")).toHaveLength(9);
+
+      // Click again to collapse
+      await act(async () => {
+        toggle?.click();
+      });
+
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(container.querySelector('[data-testid="quote-details-panel"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("connects Supa Wallet, advances single CTA + 4-step rail through Swap -> Sign -> Settled -> Swap again, and handles missing provider", async () => {
+    const defaultAdapter = createSupaWalletAdapter();
+    expect(defaultAdapter.name).toBe("Supa Wallet");
+    await expect(defaultAdapter.connect()).rejects.toThrow(SupaWalletNotFoundError);
+    expect(SUPA_WALLET_INSTALL_URL).toBe("https://supanova.app");
+    expect(formatPartyId("canton::short")).toBe("canton::short");
+    expect(formatPartyId("canton::supa-demo-8f3a91c4e2b0")).toBe("canton::...c4e2b0");
+
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    let signedSwaps = 0;
+    let disconnectedCount = 0;
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Supa Wallet",
+      async connect() {
+        return { partyId: "canton::supa-demo-8f3a91c4e2b0" };
+      },
+      async disconnect() {
+        disconnectedCount += 1;
+      },
+      async signAllocation() {
+        signedSwaps += 1;
+        return { contractIds: ["cid_1"], expiresAtEpochMs: Date.now() + 60_000 };
+      },
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => SAMPLE_QUOTE,
+      createSwapOrder: async () => ({
+        ...SAMPLE_ORDER,
+        status: "awaiting_lock" as const,
+      }),
+      submitSwapOrder: async () => ({
+        ...SAMPLE_ORDER,
+        status: "settled" as const,
+        settlementTxHash: "0xsettle_1",
+      }),
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      // Disconnected: CTA says Connect Supa Wallet, quote is still visible
+      expect(getCta()?.textContent).toBe("Connect Supa Wallet");
+      expect(container.querySelector('[data-testid="wallet-connected-pill"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-details-toggle"]')).not.toBeNull();
+
+      // Connect Supa Wallet
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(
+        container.querySelector('[data-testid="wallet-connected-pill"]')?.textContent,
+      ).toContain("canton::...c4e2b0");
+      expect(getCta()?.textContent).toBe("Swap");
+
+      // Click Swap -> creates awaiting_lock order -> CTA becomes Sign in Supa Wallet
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(getCta()?.textContent).toBe("Sign in Supa Wallet");
+      expect(container.querySelector('[data-testid="swap-status-caption"]')?.textContent).toContain(
+        "Order ord_widget_99 ready to sign in Supa Wallet",
+      );
+      expect(container.querySelector('[data-testid="swap-status-tracker"]')).toBeNull();
+
+      // Click Sign in Supa Wallet -> signs allocation and settles -> CTA becomes Swap again
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(signedSwaps).toBe(1);
+      expect(getCta()?.textContent).toBe("Swap again");
+      expect(container.querySelector('[data-testid="swap-status-caption"]')?.textContent).toContain(
+        "Settled 100 CC to 41.80 USDCx",
+      );
+
+      // Click Swap again -> clears settled order back to Swap
+      await act(async () => {
+        getCta()?.click();
+      });
+      expect(getCta()?.textContent).toBe("Swap");
+      expect(container.querySelector('[data-testid="swap-status-caption"]')).toBeNull();
+
+      // Disconnect wallet -> CTA returns to Connect Supa Wallet
+      const disconnectBtn = container.querySelector(
+        '[data-testid="wallet-disconnect-btn"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        disconnectBtn?.click();
+      });
+
+      expect(disconnectedCount).toBe(1);
+      expect(container.querySelector('[data-testid="wallet-connected-pill"]')).toBeNull();
+      expect(getCta()?.textContent).toBe("Connect Supa Wallet");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
   });
 });
