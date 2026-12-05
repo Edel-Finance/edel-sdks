@@ -37,9 +37,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let protoc = protoc_bin_vendored::protoc_bin_path()?;
     env::set_var("PROTOC", protoc);
 
-    let mut config = prost_build::Config::new();
-    config.type_attribute(".", "#[derive(serde::Serialize, serde::Deserialize)]");
-    config.compile_protos(&[&staged_proto], &[&out_dir])?;
+    buffa_build::Config::new()
+        .files(&[&staged_proto])
+        .includes(&[&out_dir])
+        .generate_views(true)
+        .generate_json(true)
+        .compile()?;
 
     Ok(())
 }
