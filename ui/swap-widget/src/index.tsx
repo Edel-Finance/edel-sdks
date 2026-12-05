@@ -16,14 +16,20 @@ export {
   type WidgetRootLike,
 } from "./embed.js";
 export {
+  CantonChainBadge,
   EdelBrandMark,
   type EdelBrandMarkProps,
+  getTokenDisplayName,
   getTokenMonogram,
   isValidHttpsLogoUrl,
+  KNOWN_ASSET_NAMES,
   KNOWN_TOKEN_LOGO_SYMBOLS,
   type KnownTokenLogoSymbol,
+  MAINNET_SPOT_LOGO_URLS,
   TokenLogo,
   type TokenLogoProps,
+  TokenOnChainLogo,
+  type TokenOnChainLogoProps,
 } from "./logos.js";
 export {
   ALPINE_FOREST_THEMES,
@@ -38,11 +44,15 @@ export {
   EdelSwapWidget,
   type EdelSwapWidgetProps,
   extractMarketLogoUrls,
+  filterTokenOptions,
   formatBps,
   formatPresetPercent,
   getStepState,
+  getSwapRailProgress,
   parseCustomSlippagePercent,
   resolveInitialSlippageBps,
   SLIPPAGE_PRESETS_BPS,
+  SWAP_RAIL_STEPS,
   SWAP_STATUS_STEPS,
+  type SwapRailProgress,
 } from "./widget.js";

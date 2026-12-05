@@ -13,7 +13,12 @@ import {
 } from "@edel-finance/sdk";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EdelBrandMark, isValidHttpsLogoUrl, TokenLogo } from "./logos.js";
+import {
+  EdelBrandMark,
+  getTokenDisplayName,
+  isValidHttpsLogoUrl,
+  TokenOnChainLogo,
+} from "./logos.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 
 export const SWAP_STATUS_STEPS: ReadonlyArray<{ status: SwapOrderStatus; label: string }> = [
@@ -23,6 +28,8 @@ export const SWAP_STATUS_STEPS: ReadonlyArray<{ status: SwapOrderStatus; label: 
   { status: "filled", label: "Filled" },
   { status: "settled", label: "Settled" },
 ];
+
+export const SWAP_RAIL_STEPS = ["Quote", "Review", "Sign", "Settled"] as const;
 
 export const DEFAULT_SWAP_ASSETS = [
   "CC",
@@ -69,6 +76,27 @@ export function parseCustomSlippagePercent(raw: string): number | null {
   const bps = Math.round(pct * 100);
   if (bps < MIN_SLIPPAGE_BPS || bps > MAX_SLIPPAGE_BPS) return null;
   return bps;
+}
+
+export interface SwapRailProgress {
+  index: 0 | 1 | 2 | 3;
+  complete: boolean;
+}
+
+/**
+ * Map current swap quote / order state to the 4-step top progress rail.
+ */
+export function getSwapRailProgress(
+  quote: SwapQuote | null,
+  order: SwapOrder | null,
+): SwapRailProgress {
+  if (order) {
+    if (order.status === "settled") return { index: 3, complete: true };
+    if (order.status === "filled") return { index: 3, complete: false };
+    return { index: 2, complete: false };
+  }
+  if (quote) return { index: 1, complete: false };
+  return { index: 0, complete: false };
 }
 
 export interface EdelSwapWidgetProps {
@@ -165,51 +193,41 @@ export function extractMarketLogoUrls(markets: readonly MarketSummary[]): Record
   return map;
 }
 
-interface TokenSelectorProps {
+/**
+ * Filter token options by symbol or display name (case-insensitive).
+ */
+export function filterTokenOptions(
+  options: readonly string[],
+  query: string,
+  assetNames?: Readonly<Record<string, string>>,
+): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...options];
+  return options.filter((sym) => {
+    const name = getTokenDisplayName(sym, assetNames?.[sym]).toLowerCase();
+    return sym.toLowerCase().includes(q) || name.includes(q);
+  });
+}
+
+interface TokenPickerButtonProps {
   ariaLabel: string;
   value: string;
-  options: readonly string[];
+  open: boolean;
   logoUrls?: Readonly<Record<string, string>>;
-  onChange: (next: string) => void;
+  onToggle: () => void;
   testId: string;
 }
 
-function TokenSelector({
+function TokenPickerButton({
   ariaLabel,
   value,
-  options,
+  open,
   logoUrls,
-  onChange,
+  onToggle,
   testId,
-}: TokenSelectorProps) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      const container = containerRef.current;
-      if (!container) return;
-      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-      if (path.length > 0 ? !path.includes(container) : !container.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [open]);
-
+}: TokenPickerButtonProps) {
   return (
-    <div className="edel-sw-token-picker" ref={containerRef} data-testid={testId}>
+    <div className="edel-sw-token-picker" data-testid={testId}>
       <button
         type="button"
         className="edel-sw-token-trigger"
@@ -217,19 +235,19 @@ function TokenSelector({
         aria-haspopup="listbox"
         aria-expanded={open}
         data-selected-asset={value}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={onToggle}
       >
-        <TokenLogo
+        <TokenOnChainLogo
           symbol={value}
-          size={22}
+          size={24}
           className="edel-sw-token-icon"
           logoUrl={logoUrls?.[value]}
         />
         <span className="edel-sw-token-symbol">{value}</span>
         <svg
-          width="12"
-          height="12"
-          viewBox="0 0 12 12"
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           className="edel-sw-token-chevron"
@@ -237,7 +255,7 @@ function TokenSelector({
           focusable="false"
         >
           <path
-            d="M3 4.5L6 7.5L9 4.5"
+            d="M4 6L8 10L12 6"
             stroke="currentColor"
             strokeWidth="1.6"
             strokeLinecap="round"
@@ -245,11 +263,86 @@ function TokenSelector({
           />
         </svg>
       </button>
+    </div>
+  );
+}
 
-      {open && (
-        <div className="edel-sw-token-menu" role="listbox" aria-label={ariaLabel}>
-          {options.map((sym) => {
+interface TokenDropdownProps {
+  ariaLabel: string;
+  value: string;
+  options: readonly string[];
+  assetNames?: Readonly<Record<string, string>>;
+  logoUrls?: Readonly<Record<string, string>>;
+  onSelect: (next: string) => void;
+  onClose: () => void;
+  testId: string;
+}
+
+function TokenDropdown({
+  ariaLabel,
+  value,
+  options,
+  assetNames,
+  logoUrls,
+  onSelect,
+  onClose,
+  testId,
+}: TokenDropdownProps) {
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const filtered = useMemo(
+    () => filterTokenOptions(options, query, assetNames),
+    [options, query, assetNames],
+  );
+
+  return (
+    <div className="edel-sw-token-menu" role="listbox" aria-label={ariaLabel} data-testid={testId}>
+      <div className="edel-sw-token-search">
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
+          <path
+            d="M20 20L16.65 16.65"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+        <input
+          ref={inputRef}
+          type="search"
+          placeholder="Search token..."
+          aria-label="Search token"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              onClose();
+            }
+          }}
+        />
+      </div>
+
+      <div className="edel-sw-token-list">
+        {filtered.length === 0 ? (
+          <div className="edel-sw-token-empty">No tokens matching &ldquo;{query.trim()}&rdquo;</div>
+        ) : (
+          filtered.map((sym) => {
             const selected = sym === value;
+            const displayName = getTokenDisplayName(sym, assetNames?.[sym]);
             return (
               <button
                 key={sym}
@@ -259,29 +352,47 @@ function TokenSelector({
                 className="edel-sw-token-option"
                 data-token-option={sym}
                 onClick={() => {
-                  onChange(sym);
-                  setOpen(false);
+                  onSelect(sym);
+                  onClose();
                 }}
               >
-                <span className="edel-sw-token-option-main">
-                  <TokenLogo
-                    symbol={sym}
-                    size={20}
-                    className="edel-sw-token-icon"
-                    logoUrl={logoUrls?.[sym]}
-                  />
-                  <span>{sym}</span>
+                <TokenOnChainLogo
+                  symbol={sym}
+                  size={28}
+                  className="edel-sw-token-icon"
+                  logoUrl={logoUrls?.[sym]}
+                />
+                <span className="edel-sw-token-option-text">
+                  <strong>{sym}</strong>
+                  <span>{displayName}</span>
                 </span>
-                {selected && (
-                  <span className="edel-sw-token-check" aria-hidden="true">
-                    ✓
-                  </span>
-                )}
+                <span className="edel-sw-token-option-aside">Canton</span>
+                <span className="edel-sw-token-check" aria-hidden="true">
+                  {selected ? (
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path
+                        d="M5 13L9.5 17.5L19 7.5"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  ) : null}
+                </span>
               </button>
             );
-          })}
-        </div>
-      )}
+          })
+        )}
+      </div>
     </div>
   );
 }
@@ -342,19 +453,57 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [remainingSec, setRemainingSec] = useState<number>(
     initialQuote?.ttlSeconds ?? DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   );
+  const [openPicker, setOpenPicker] = useState<"from" | "to" | null>(null);
+  const [flipCount, setFlipCount] = useState<number>(0);
 
   const completedRef = useRef<string | null>(null);
+  const pairRef = useRef<HTMLDivElement | null>(null);
 
-  const assetSymbols = useMemo(() => {
-    if (pairs.length === 0) return [...DEFAULT_SWAP_ASSETS];
+  // Close open token dropdown on outside click or Escape
+  useEffect(() => {
+    if (!openPicker) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const container = pairRef.current;
+      if (!container) return;
+      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+      if (path.length > 0 ? !path.includes(container) : !container.contains(event.target as Node)) {
+        setOpenPicker(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenPicker(null);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openPicker]);
+
+  const { assetSymbols, assetNames } = useMemo(() => {
+    if (pairs.length === 0) {
+      return {
+        assetSymbols: [...DEFAULT_SWAP_ASSETS] as string[],
+        assetNames: {} as Record<string, string>,
+      };
+    }
     const set = new Set<string>();
+    const names: Record<string, string> = {};
     for (const pair of pairs) {
       if (pair.active) {
         set.add(pair.fromAsset.symbol);
         set.add(pair.toAsset.symbol);
+        if (pair.fromAsset.name) names[pair.fromAsset.symbol] = pair.fromAsset.name;
+        if (pair.toAsset.name) names[pair.toAsset.symbol] = pair.toAsset.name;
       }
     }
-    return set.size > 0 ? Array.from(set) : [...DEFAULT_SWAP_ASSETS];
+    return {
+      assetSymbols: set.size > 0 ? Array.from(set) : ([...DEFAULT_SWAP_ASSETS] as string[]),
+      assetNames: names,
+    };
   }, [pairs]);
 
   // Hydrate tradable swap pairs and official token logos from @edel-finance/sdk
@@ -496,8 +645,26 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   }, [client, activeOrderId, activeOrderStatus, onSwapComplete]);
 
   const handleFlip = () => {
-    setFromAsset(toAsset);
-    setToAsset(fromAsset);
+    const prevFrom = fromAsset;
+    const prevTo = toAsset;
+    setFromAsset(prevTo);
+    setToAsset(prevFrom);
+    setFlipCount((c) => c + 1);
+    setOpenPicker(null);
+  };
+
+  const handleSelectFromAsset = (next: string) => {
+    if (next === toAsset) {
+      setToAsset(fromAsset);
+    }
+    setFromAsset(next);
+  };
+
+  const handleSelectToAsset = (next: string) => {
+    if (next === fromAsset) {
+      setFromAsset(toAsset);
+    }
+    setToAsset(next);
   };
 
   const handleSelectPreset = (bps: number) => {
@@ -572,8 +739,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       ? Math.max(0, Math.min(100, (remainingSec / effectiveTtlSeconds) * 100))
       : 0;
 
+  const parsedFromAmount = Number(fromAmount);
+  const hasPositiveAmount = Number.isFinite(parsedFromAmount) && parsedFromAmount > 0;
   const canSubmitOrder =
     order !== null && (order.status === "quoted" || order.status === "awaiting_lock");
+  const rail = getSwapRailProgress(quote, order);
 
   return (
     <div
@@ -587,62 +757,169 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
       <div className="edel-sw-header">
         <span className="edel-sw-brand">
-          <EdelBrandMark size={22} className="edel-sw-brand-mark" />
+          <EdelBrandMark size={20} className="edel-sw-brand-mark" />
           <span className="edel-sw-title">Edel Swap</span>
         </span>
         <span className="edel-sw-badge">{network === "mainnet" ? "MainNet" : "TestNet"}</span>
       </div>
 
-      <div className="edel-sw-box">
-        <div className="edel-sw-label">You pay</div>
-        <div className="edel-sw-row">
-          <input
-            aria-label="From amount"
-            className="edel-sw-input"
-            inputMode="decimal"
-            value={fromAmount}
-            onChange={(e) => setFromAmount(e.target.value)}
-            placeholder="0.00"
-          />
-          <TokenSelector
-            ariaLabel="From asset"
-            testId="from-asset-selector"
-            value={fromAsset}
-            options={assetSymbols}
-            logoUrls={logoUrls}
-            onChange={setFromAsset}
-          />
-        </div>
-      </div>
+      <ol className="edel-sw-rail" aria-label="Swap steps" data-testid="swap-step-rail">
+        {SWAP_RAIL_STEPS.map((label, idx) => {
+          const state =
+            rail.complete || idx < rail.index ? "done" : idx === rail.index ? "current" : "next";
+          return (
+            <li
+              key={label}
+              className="edel-sw-rail-step"
+              data-state={state}
+              aria-current={state === "current" ? "step" : undefined}
+            >
+              <span className="edel-sw-rail-inner">
+                <span className="edel-sw-rail-marker" aria-hidden="true">
+                  {state === "done" ? (
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path
+                        d="M5 13L9.5 17.5L19 7.5"
+                        stroke="currentColor"
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  ) : (
+                    idx + 1
+                  )}
+                </span>
+                <span className="edel-sw-rail-label">{label}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
 
-      <div className="edel-sw-flip-wrap">
+      <div className="edel-sw-pair" ref={pairRef}>
+        <div className="edel-sw-box-wrap">
+          <div className="edel-sw-box" data-pay="true">
+            <div className="edel-sw-label">
+              <span>You send</span>
+              <span className="edel-sw-label-meta">Canton Network</span>
+            </div>
+            <div className="edel-sw-row">
+              <input
+                aria-label="From amount"
+                className="edel-sw-input"
+                inputMode="decimal"
+                value={fromAmount}
+                onChange={(e) => setFromAmount(e.target.value)}
+                placeholder="0"
+              />
+              <TokenPickerButton
+                ariaLabel="From asset"
+                testId="from-asset-selector"
+                value={fromAsset}
+                open={openPicker === "from"}
+                logoUrls={logoUrls}
+                onToggle={() => setOpenPicker((prev) => (prev === "from" ? null : "from"))}
+              />
+            </div>
+            <div className="edel-sw-box-sub">
+              <span>{getTokenDisplayName(fromAsset, assetNames[fromAsset])}</span>
+            </div>
+          </div>
+
+          {openPicker === "from" && (
+            <TokenDropdown
+              ariaLabel="Select token to send"
+              testId="from-asset-dropdown"
+              value={fromAsset}
+              options={assetSymbols}
+              assetNames={assetNames}
+              logoUrls={logoUrls}
+              onSelect={handleSelectFromAsset}
+              onClose={() => setOpenPicker(null)}
+            />
+          )}
+        </div>
+
         <button
           type="button"
           className="edel-sw-flip"
           aria-label="Flip swap pair"
+          data-testid="flip-pair-btn"
+          data-flip-count={flipCount}
           onClick={handleFlip}
         >
-          ↕
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="edel-sw-flip-icon"
+            style={{ transform: `rotate(${flipCount * 180}deg)` }}
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M7 4V20M7 4L3.5 7.5M7 4L10.5 7.5M17 20V4M17 20L13.5 16.5M17 20L20.5 16.5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
-      </div>
 
-      <div className="edel-sw-box">
-        <div className="edel-sw-label">You receive</div>
-        <div className="edel-sw-row">
-          <input
-            aria-label="To amount"
-            className="edel-sw-input"
-            readOnly
-            value={loadingQuote ? "..." : (quote?.toAmount ?? "0.00")}
-          />
-          <TokenSelector
-            ariaLabel="To asset"
-            testId="to-asset-selector"
-            value={toAsset}
-            options={assetSymbols}
-            logoUrls={logoUrls}
-            onChange={setToAsset}
-          />
+        <div className="edel-sw-box-wrap">
+          <div className="edel-sw-box">
+            <div className="edel-sw-label">
+              <span>You receive</span>
+              {quote?.estimatedSeconds !== undefined && (
+                <span className="edel-sw-label-meta">~{quote.estimatedSeconds}s</span>
+              )}
+            </div>
+            <div className="edel-sw-row">
+              <input
+                aria-label="To amount"
+                className="edel-sw-input"
+                data-empty={!quote && !loadingQuote ? "true" : undefined}
+                readOnly
+                value={loadingQuote ? "..." : (quote?.toAmount ?? "0")}
+              />
+              <TokenPickerButton
+                ariaLabel="To asset"
+                testId="to-asset-selector"
+                value={toAsset}
+                open={openPicker === "to"}
+                logoUrls={logoUrls}
+                onToggle={() => setOpenPicker((prev) => (prev === "to" ? null : "to"))}
+              />
+            </div>
+            <div className="edel-sw-box-sub">
+              <span>{getTokenDisplayName(toAsset, assetNames[toAsset])}</span>
+            </div>
+          </div>
+
+          {openPicker === "to" && (
+            <TokenDropdown
+              ariaLabel="Select token to receive"
+              testId="to-asset-dropdown"
+              value={toAsset}
+              options={assetSymbols}
+              assetNames={assetNames}
+              logoUrls={logoUrls}
+              onSelect={handleSelectToAsset}
+              onClose={() => setOpenPicker(null)}
+            />
+          )}
         </div>
       </div>
 
@@ -786,14 +1063,16 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       <button
         type="button"
         className="edel-sw-cta"
-        disabled={!quote || submitting || remainingSec === 0}
+        disabled={!hasPositiveAmount || !quote || submitting || remainingSec === 0}
         onClick={handleSwap}
       >
-        {submitting
-          ? "Executing swap..."
-          : loadingQuote
-            ? "Fetching live quote..."
-            : `Swap ${fromAsset} to ${toAsset}`}
+        {!hasPositiveAmount
+          ? "Enter an amount"
+          : submitting
+            ? "Executing swap..."
+            : loadingQuote
+              ? "Fetching live quote..."
+              : `Swap ${fromAsset} to ${toAsset}`}
       </button>
     </div>
   );

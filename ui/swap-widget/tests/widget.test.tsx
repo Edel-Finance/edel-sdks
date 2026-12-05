@@ -5,22 +5,29 @@ import {
   ALPINE_FOREST_THEMES,
   buildSwapWidgetEmbedSnippet,
   buildSwapWidgetUrl,
+  CantonChainBadge,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
   EdelSwapWidget,
   extractMarketLogoUrls,
+  filterTokenOptions,
   formatBps,
   getIsolatedWidgetCss,
   getStepState,
+  getSwapRailProgress,
+  getTokenDisplayName,
   getTokenMonogram,
   isValidHttpsLogoUrl,
   KNOWN_TOKEN_LOGO_SYMBOLS,
+  MAINNET_SPOT_LOGO_URLS,
   parseCustomSlippagePercent,
   resolveInitialSlippageBps,
   SLIPPAGE_PRESETS_BPS,
+  SWAP_RAIL_STEPS,
   SWAP_STATUS_STEPS,
   TokenLogo,
+  TokenOnChainLogo,
 } from "../src/index.js";
 
 const SAMPLE_QUOTE: SwapQuote = {
@@ -272,7 +279,10 @@ describe("@edel-finance/swap-widget", () => {
     const css = getIsolatedWidgetCss("dark");
     expect(css).toContain(".edel-sw-token-trigger");
     expect(css).toContain(".edel-sw-token-menu");
-    expect(css).toContain("#52E0A8");
+    expect(css).toContain(".edel-sw-token-search");
+    expect(css).toContain(".edel-sw-rail");
+    expect(css).toContain("#8bfbd5");
+    expect(css).toContain("#0e1312");
   });
 
   test("dynamically resolves HTTPS logoUrl from client.getMarkets() and falls back to inline SVG when missing or unavailable", async () => {
@@ -367,5 +377,69 @@ describe("@edel-finance/swap-widget", () => {
     expect(insecureFallbackHtml).toContain("<svg");
     expect(insecureFallbackHtml).not.toContain("<img");
     expect(insecureFallbackHtml).toContain('data-token-logo="QQQe"');
+  });
+
+  test("renders 4-step Deposit Bridge rail, USDCx Canton mini-badge, center flip button, and searchable token filtering", () => {
+    expect(SWAP_RAIL_STEPS).toEqual(["Quote", "Review", "Sign", "Settled"]);
+    expect(getSwapRailProgress(null, null)).toEqual({ index: 0, complete: false });
+    expect(getSwapRailProgress(SAMPLE_QUOTE, null)).toEqual({ index: 1, complete: false });
+    expect(getSwapRailProgress(SAMPLE_QUOTE, SAMPLE_ORDER)).toEqual({ index: 2, complete: false });
+    expect(getSwapRailProgress(SAMPLE_QUOTE, { ...SAMPLE_ORDER, status: "filled" })).toEqual({
+      index: 3,
+      complete: false,
+    });
+    expect(getSwapRailProgress(SAMPLE_QUOTE, { ...SAMPLE_ORDER, status: "settled" })).toEqual({
+      index: 3,
+      complete: true,
+    });
+
+    const html = renderToStaticMarkup(
+      <EdelSwapWidget
+        theme="dark"
+        defaultFrom="NVDAe"
+        defaultTo="USDCx"
+        initialLogoUrls={MAINNET_SPOT_LOGO_URLS}
+        initialQuote={SAMPLE_QUOTE}
+      />,
+    );
+
+    expect(html).toContain('data-testid="swap-step-rail"');
+    expect(html).toContain("You send");
+    expect(html).toContain("You receive");
+    expect(html).toContain('data-testid="flip-pair-btn"');
+    expect(html).toContain('aria-label="Flip swap pair"');
+    expect(html).toContain('data-flip-count="0"');
+    expect(html).toContain('data-chain-badge="canton"');
+    expect(html).toContain("NVIDIA Token");
+    expect(html).toContain("USD Coin (Canton)");
+
+    // TokenOnChainLogo attaches Canton mini-badge on USDCx and Spot assets, not double-badging CC
+    const usdcxBadgeHtml = renderToStaticMarkup(<TokenOnChainLogo symbol="USDCx" size={24} />);
+    expect(usdcxBadgeHtml).toContain('data-token-logo="USDCx"');
+    expect(usdcxBadgeHtml).toContain('data-chain-badge="canton"');
+
+    const ccBadgeHtml = renderToStaticMarkup(<TokenOnChainLogo symbol="CC" size={24} />);
+    expect(ccBadgeHtml).toContain('data-token-logo="CC"');
+    expect(ccBadgeHtml).not.toContain('data-chain-badge="canton"');
+
+    const cantonSvgHtml = renderToStaticMarkup(<CantonChainBadge size={12} />);
+    expect(cantonSvgHtml).toContain('data-chain-badge="canton"');
+    expect(cantonSvgHtml).toContain("#f3ff97");
+
+    // Searchable token dropdown filtering by symbol or display name
+    const options = ["CC", "USDCx", "EDELx", "NVDAe", "SPYe", "QQQe", "SPCXe", "ANTe", "TTWOe"];
+    expect(filterTokenOptions(options, "")).toEqual(options);
+    expect(filterTokenOptions(options, "nvda")).toEqual(["NVDAe"]);
+    expect(filterTokenOptions(options, "nvidia")).toEqual(["NVDAe"]);
+    expect(filterTokenOptions(options, "usd coin")).toEqual(["USDCx"]);
+    expect(filterTokenOptions(options, "spacex")).toEqual(["SPCXe"]);
+    expect(filterTokenOptions(options, "nonexistent")).toEqual([]);
+    expect(getTokenDisplayName("USDCx")).toBe("USD Coin (Canton)");
+
+    // All canonical MainNet spot logo URLs must be valid HTTPS URLs
+    for (const [symbol, url] of Object.entries(MAINNET_SPOT_LOGO_URLS)) {
+      expect(isValidHttpsLogoUrl(url)).toBe(true);
+      expect(symbol.length).toBeGreaterThan(0);
+    }
   });
 });

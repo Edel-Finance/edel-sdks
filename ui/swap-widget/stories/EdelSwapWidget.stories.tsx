@@ -1,5 +1,6 @@
 import {
   EdelClient,
+  type MarketSummary,
   type SwapOrder,
   type SwapOrderStatus,
   type SwapPair,
@@ -7,12 +8,17 @@ import {
 } from "@edel-finance/sdk";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EdelSwapWidgetAngularController } from "../src/adapters/angular.js";
+import { createSolidSwapWidget } from "../src/adapters/solid.js";
+import { edelSwapWidget as svelteSwapWidgetAction } from "../src/adapters/svelte.js";
+import { vEdelSwapWidget } from "../src/adapters/vue.js";
 import {
   EDEL_SWAP_WIDGET_EVENTS,
   EDEL_SWAP_WIDGET_TAG,
   EdelSwapWidget,
   type EdelSwapWidgetElement,
   type EdelSwapWidgetProps,
+  MAINNET_SPOT_LOGO_URLS,
   registerEdelSwapWidgetElement,
 } from "../src/index.js";
 
@@ -33,10 +39,6 @@ const MOCK_RATES: Record<string, number> = {
   "USDCx:ANTe": 0.01082,
   "TTWOe:USDCx": 184.75,
   "USDCx:TTWOe": 0.005413,
-  "ETH:USDCx": 3420.5,
-  "USDCx:ETH": 0.000292,
-  "BTC:USDCx": 96500.0,
-  "USDCx:BTC": 0.00001036,
 };
 
 const MOCK_PAIRS: SwapPair[] = [
@@ -106,6 +108,21 @@ const MOCK_PAIRS: SwapPair[] = [
   },
 ];
 
+const MOCK_MARKETS: MarketSummary[] = Object.entries(MAINNET_SPOT_LOGO_URLS).map(
+  ([base, logoUrl]) => ({
+    id: `${base}-USDCx`,
+    symbol: `${base}/USDCx`,
+    base,
+    quote: "USDCx",
+    active: true,
+    info: {
+      baseAsset: base,
+      logoUrl,
+      logoUnavailable: false,
+    },
+  }),
+);
+
 function createInteractiveMockClient(): EdelClient {
   let quoteCounter = 1;
   let orderCounter = 1;
@@ -115,6 +132,13 @@ function createInteractiveMockClient(): EdelClient {
   const fakeFetch: typeof fetch = (async (input, init) => {
     const url = new URL(String(input));
     const method = (init?.method ?? "GET").toUpperCase();
+
+    if (method === "GET" && url.pathname.endsWith("/v2/markets")) {
+      return new Response(JSON.stringify(MOCK_MARKETS), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
 
     if (
       method === "GET" &&
@@ -137,7 +161,11 @@ function createInteractiveMockClient(): EdelClient {
         maxSlippageBps?: number;
         integratorFeeBps?: number;
       };
-      const rate = MOCK_RATES[`${body.fromAsset}:${body.toAsset}`] ?? 1.0;
+      const directRate = MOCK_RATES[`${body.fromAsset}:${body.toAsset}`];
+      const fromToUsdc =
+        body.fromAsset === "USDCx" ? 1 : (MOCK_RATES[`${body.fromAsset}:USDCx`] ?? 1);
+      const toToUsdc = body.toAsset === "USDCx" ? 1 : (MOCK_RATES[`${body.toAsset}:USDCx`] ?? 1);
+      const rate = directRate ?? fromToUsdc / toToUsdc;
       const fromNum = Number(body.fromAmount) || 0;
       const maxSlippageBps = body.maxSlippageBps ?? 100;
       const integratorFeeBps = body.integratorFeeBps ?? 10;
@@ -292,6 +320,102 @@ function createInteractiveMockClient(): EdelClient {
   return client;
 }
 
+function FrameworkSnippetCard({
+  framework,
+  subpath,
+  code,
+}: {
+  framework: string;
+  subpath: string;
+  code: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      navigator.clipboard
+        .writeText(code)
+        .then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1600);
+        })
+        .catch(() => {});
+    }
+  };
+
+  return (
+    <div
+      style={{
+        width: "min(452px, 100%)",
+        background: "#0e1312",
+        border: "1px solid rgba(172, 231, 204, 0.08)",
+        borderRadius: 14,
+        padding: 14,
+        color: "#eff3f1",
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif',
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          marginBottom: 10,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ color: "#8bfbd5", fontSize: 12.5, fontWeight: 600 }}>{framework}</span>
+          <code
+            style={{
+              fontSize: 11,
+              color: "#9ba8a2",
+              background: "rgba(172, 231, 204, 0.06)",
+              padding: "2px 7px",
+              borderRadius: 999,
+            }}
+          >
+            {subpath}
+          </code>
+        </div>
+        <button
+          type="button"
+          onClick={handleCopy}
+          style={{
+            border: 0,
+            borderRadius: 999,
+            height: 26,
+            padding: "0 10px",
+            background: copied ? "rgba(139, 251, 213, 0.16)" : "rgba(172, 231, 204, 0.08)",
+            color: copied ? "#8bfbd5" : "#eff3f1",
+            fontSize: 11.5,
+            fontWeight: 500,
+            cursor: "pointer",
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre
+        style={{
+          margin: 0,
+          padding: 12,
+          borderRadius: 10,
+          background: "#020c0a",
+          color: "#d4e7df",
+          fontFamily:
+            'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace',
+          fontSize: 11.5,
+          lineHeight: 1.55,
+          overflowX: "auto",
+        }}
+      >
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 const meta: Meta<EdelSwapWidgetProps> = {
   title: "Edel Markets/EdelSwapWidget",
   component: EdelSwapWidget,
@@ -321,10 +445,10 @@ type Story = StoryObj<EdelSwapWidgetProps>;
 
 function MockedStoryWrapper(props: EdelSwapWidgetProps) {
   const client = useMemo(() => createInteractiveMockClient(), []);
-  return <EdelSwapWidget {...props} client={client} />;
+  return <EdelSwapWidget initialLogoUrls={MAINNET_SPOT_LOGO_URLS} {...props} client={client} />;
 }
 
-export const AlpineForestDark: Story = {
+export const ReactDark: Story = {
   args: {
     theme: "dark",
     network: "mainnet",
@@ -337,7 +461,7 @@ export const AlpineForestDark: Story = {
   render: (args) => <MockedStoryWrapper {...args} />,
 };
 
-export const AlpineForestLight: Story = {
+export const ReactLight: Story = {
   globals: {
     backgrounds: { value: "alpineLight" },
   },
@@ -362,20 +486,235 @@ export const LiveMainNetQuotes: Story = {
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
   },
-  render: (args) => <EdelSwapWidget {...args} />,
+  render: (args) => <EdelSwapWidget initialLogoUrls={MAINNET_SPOT_LOGO_URLS} {...args} />,
 };
 
-export const HighSlippagePresets: Story = {
-  args: {
-    theme: "dark",
-    network: "mainnet",
-    integratorId: "institutional-desk",
-    defaultFrom: "ETH",
+const VUE_SNIPPET = `<script setup lang="ts">
+import { vEdelSwapWidget } from "@edel-finance/swap-widget/vue";
+
+const swapProps = {
+  network: "mainnet" as const,
+  theme: "dark" as const,
+  integratorId: "supernova",
+  defaultFrom: "NVDAe",
+  defaultTo: "USDCx",
+  defaultMaxSlippageBps: 100,
+};
+</script>
+
+<template>
+  <div v-edel-swap-widget="swapProps" />
+</template>`;
+
+function Vue3AdapterDemo() {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    vEdelSwapWidget.mounted(el, {
+      value: {
+        theme: "dark",
+        network: "mainnet",
+        integratorId: "vue-partner",
+        defaultFrom: "NVDAe",
+        defaultTo: "USDCx",
+        defaultMaxSlippageBps: 100,
+        initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+        client: createInteractiveMockClient(),
+      },
+    });
+    return () => {
+      vEdelSwapWidget.unmounted(el);
+    };
+  }, []);
+
+  return (
+    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
+      <div ref={hostRef} />
+      <FrameworkSnippetCard
+        framework="Vue 3 Adapter"
+        subpath="@edel-finance/swap-widget/vue"
+        code={VUE_SNIPPET}
+      />
+    </div>
+  );
+}
+
+export const Vue3Adapter: Story = {
+  render: () => <Vue3AdapterDemo />,
+};
+
+const SVELTE_SNIPPET = `<script lang="ts">
+  import { edelSwapWidget } from "@edel-finance/swap-widget/svelte";
+
+  let swapProps = $state({
+    network: "mainnet" as const,
+    theme: "dark" as const,
+    integratorId: "loop",
+    defaultFrom: "SPYe",
     defaultTo: "USDCx",
-    defaultMaxSlippageBps: 200,
-    integratorFeeBps: 20,
-  },
-  render: (args) => <MockedStoryWrapper {...args} />,
+    defaultMaxSlippageBps: 100,
+  });
+</script>
+
+<div use:edelSwapWidget={swapProps}></div>`;
+
+function Svelte5AdapterDemo() {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const action = svelteSwapWidgetAction(el, {
+      theme: "dark",
+      network: "mainnet",
+      integratorId: "svelte-partner",
+      defaultFrom: "SPYe",
+      defaultTo: "USDCx",
+      defaultMaxSlippageBps: 100,
+      initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      client: createInteractiveMockClient(),
+    });
+    return () => {
+      action.destroy?.();
+    };
+  }, []);
+
+  return (
+    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
+      <div ref={hostRef} />
+      <FrameworkSnippetCard
+        framework="Svelte 5 Adapter"
+        subpath="@edel-finance/swap-widget/svelte"
+        code={SVELTE_SNIPPET}
+      />
+    </div>
+  );
+}
+
+export const Svelte5Adapter: Story = {
+  render: () => <Svelte5AdapterDemo />,
+};
+
+const ANGULAR_SNIPPET = `import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild } from "@angular/core";
+import { EdelSwapWidgetAngularController } from "@edel-finance/swap-widget/angular";
+
+@Component({
+  selector: "app-edel-swap",
+  standalone: true,
+  template: \`<div #swapHost></div>\`,
+})
+export class EdelSwapComponent implements AfterViewInit, OnDestroy {
+  @ViewChild("swapHost", { static: true }) host!: ElementRef<HTMLElement>;
+  private readonly widget = new EdelSwapWidgetAngularController();
+
+  ngAfterViewInit(): void {
+    this.widget.attach(this.host.nativeElement, {
+      network: "mainnet",
+      theme: "dark",
+      integratorId: "angular-partner",
+      defaultFrom: "EDELx",
+      defaultTo: "USDCx",
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.widget.destroy();
+  }
+}`;
+
+function AngularAdapterDemo() {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const controller = new EdelSwapWidgetAngularController();
+    controller.attach(el, {
+      theme: "dark",
+      network: "mainnet",
+      integratorId: "angular-partner",
+      defaultFrom: "EDELx",
+      defaultTo: "USDCx",
+      defaultMaxSlippageBps: 100,
+      initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      client: createInteractiveMockClient(),
+    });
+    return () => {
+      controller.destroy();
+    };
+  }, []);
+
+  return (
+    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
+      <div ref={hostRef} />
+      <FrameworkSnippetCard
+        framework="Angular Adapter"
+        subpath="@edel-finance/swap-widget/angular"
+        code={ANGULAR_SNIPPET}
+      />
+    </div>
+  );
+}
+
+export const AngularAdapter: Story = {
+  render: () => <AngularAdapterDemo />,
+};
+
+const SOLID_SNIPPET = `import { onCleanup } from "solid-js";
+import { createSolidSwapWidget } from "@edel-finance/swap-widget/solid";
+
+export function EdelSwapPanel() {
+  const widget = createSolidSwapWidget({
+    network: "mainnet",
+    theme: "dark",
+    integratorId: "solid-partner",
+    defaultFrom: "QQQe",
+    defaultTo: "USDCx",
+    defaultMaxSlippageBps: 100,
+  });
+
+  onCleanup(() => widget.cleanup());
+  return <div ref={widget.ref} />;
+}`;
+
+function SolidJSAdapterDemo() {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const handle = createSolidSwapWidget({
+      theme: "dark",
+      network: "mainnet",
+      integratorId: "solid-partner",
+      defaultFrom: "QQQe",
+      defaultTo: "USDCx",
+      defaultMaxSlippageBps: 100,
+      initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      client: createInteractiveMockClient(),
+    });
+    handle.ref(el);
+    return () => {
+      handle.cleanup();
+    };
+  }, []);
+
+  return (
+    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
+      <div ref={hostRef} />
+      <FrameworkSnippetCard
+        framework="SolidJS Adapter"
+        subpath="@edel-finance/swap-widget/solid"
+        code={SOLID_SNIPPET}
+      />
+    </div>
+  );
+}
+
+export const SolidJSAdapter: Story = {
+  render: () => <SolidJSAdapterDemo />,
 };
 
 function WebComponentDemo() {
@@ -394,7 +733,10 @@ function WebComponentDemo() {
     el.setAttribute("from", "CC");
     el.setAttribute("to", "USDCx");
     el.setAttribute("max-slippage-bps", "100");
-    el.setProps({ client: createInteractiveMockClient() });
+    el.setProps({
+      initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
+      client: createInteractiveMockClient(),
+    });
 
     const logEvent = (name: string) => (event: Event) => {
       const custom = event as CustomEvent;
@@ -428,20 +770,20 @@ function WebComponentDemo() {
   }, []);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14, width: 440 }}>
+    <div style={{ display: "grid", gap: 14, width: "min(452px, 100%)" }}>
       <div ref={hostRef} />
       <div
         style={{
-          background: "#0c1b15",
-          border: "1px solid #1d3a2e",
-          borderRadius: 12,
+          background: "#0e1312",
+          border: "1px solid rgba(172, 231, 204, 0.08)",
+          borderRadius: 14,
           padding: 12,
-          color: "#8aa89b",
+          color: "#9ba8a2",
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
           fontSize: 11,
         }}
       >
-        <div style={{ color: "#22c58b", fontWeight: 700, marginBottom: 6 }}>
+        <div style={{ color: "#8bfbd5", fontWeight: 600, marginBottom: 6 }}>
           Shadow DOM CustomEvents (&lt;edel-swap-widget&gt;)
         </div>
         {events.length === 0 ? (
