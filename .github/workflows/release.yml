@@ -182,14 +182,15 @@ jobs:
           PYPI_VERSION: ${{ needs.plan.outputs.pypi_version }}
         run: |
           set -euo pipefail
-          python -c '
+          python - <<'EOF'
           import os, re
           from pathlib import Path
           p = Path("pyproject.toml")
           text = p.read_text(encoding="utf-8")
-          updated = re.sub(r"^version\s*=\s*\"[^\"]+\"", f"version = \"{os.environ[\x27PYPI_VERSION\x27]}\"", text, count=1, flags=re.M)
+          ver = os.environ["PYPI_VERSION"]
+          updated = re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{ver}"', text, count=1, flags=re.M)
           p.write_text(updated, encoding="utf-8")
-          '
+          EOF
 
       - name: Build Python sdist and wheel with uv
         working-directory: sdks/python
@@ -228,14 +229,15 @@ jobs:
           RELEASE_VERSION: ${{ needs.plan.outputs.semver }}
         run: |
           set -euo pipefail
-          python3 -c '
+          python3 - <<'EOF'
           import os, re
           from pathlib import Path
           p = Path("Cargo.toml")
           text = p.read_text(encoding="utf-8")
-          updated = re.sub(r"^version\s*=\s*\"[^\"]+\"", f"version = \"{os.environ[\x27RELEASE_VERSION\x27]}\"", text, count=1, flags=re.M)
+          ver = os.environ["RELEASE_VERSION"]
+          updated = re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{ver}"', text, count=1, flags=re.M)
           p.write_text(updated, encoding="utf-8")
-          '
+          EOF
 
       - name: Verify crate packaging
         working-directory: sdks/rust
