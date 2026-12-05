@@ -51,6 +51,44 @@ pub struct OperationCallParams {
     pub idempotency_key: Option<String>,
 }
 
+/// Percent-encodes a URL path segment or query component according to RFC 3986
+/// unreserved characters (`ALPHA / DIGIT / "-" / "." / "_" / "~"`).
+pub fn percent_encode_component(input: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+fn encode_path_segment(name: &str, value: &str) -> Result<String, EdelError> {
+    if value.is_empty() || value == "." || value == ".." {
+        return Err(EdelError::InvalidParameter(format!(
+            "invalid path parameter {name}: must not be empty or dot-segment"
+        )));
+    }
+    Ok(percent_encode_component(value))
+}
+
+fn build_realtime_url(url: &str, ticket: Option<&str>) -> String {
+    match ticket {
+        Some(t) => {
+            let sep = if url.contains('?') { '&' } else { '?' };
+            format!("{url}{sep}ticket={}", percent_encode_component(t))
+        }
+        None => url.to_string(),
+    }
+}
+
 pub fn resolve_operation_path(
     template: &str,
     path_params: &std::collections::BTreeMap<String, String>,
@@ -69,16 +107,7 @@ pub fn resolve_operation_path(
         let val = path_params.get(key).ok_or_else(|| {
             EdelError::InvalidParameter(format!("missing required path parameter: {key}"))
         })?;
-        for &b in val.as_bytes() {
-            match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                    out.push(b as char);
-                }
-                _ => {
-                    out.push_str(&format!("%{b:02X}"));
-                }
-            }
-        }
+        out.push_str(&encode_path_segment(key, val)?);
         rest = &after[end + 1..];
     }
     out.push_str(rest);
@@ -380,7 +409,7 @@ impl EdelClient {
     }
 
     pub async fn get_order_book(&self, symbol: &str) -> Result<Value, EdelError> {
-        let encoded = symbol.replace('/', "%2F");
+        let encoded = encode_path_segment("symbol", symbol)?;
         self.request::<(), Value>(
             Method::GET,
             &format!("/v2/markets/{encoded}/book"),
@@ -430,9 +459,10 @@ impl EdelClient {
     }
 
     pub async fn get_swap_order(&self, order_id: &str) -> Result<Value, EdelError> {
+        let encoded = encode_path_segment("order_id", order_id)?;
         self.request::<(), Value>(
             Method::GET,
-            &format!("/v2/swap/orders/{order_id}"),
+            &format!("/v2/swap/orders/{encoded}"),
             None,
             None,
         )
@@ -445,9 +475,10 @@ impl EdelClient {
         req: &SubmitSwapOrderRequest,
         idempotency_key: Option<String>,
     ) -> Result<Value, EdelError> {
+        let encoded = encode_path_segment("swap_id", swap_id)?;
         self.request(
             Method::POST,
-            &format!("/v2/swaps/orders/{swap_id}/submit"),
+            &format!("/v2/swaps/orders/{encoded}/submit"),
             Some(req),
             idempotency_key,
         )
@@ -462,7 +493,7 @@ impl EdelClient {
         if let Some(q) = query {
             let mut params: Vec<String> = Vec::new();
             if let Some(ref id) = q.integrator_id {
-                params.push(format!("integratorId={id}"));
+                params.push(format!("integratorId={}", percent_encode_component(id)));
             }
             if let Some(from) = q.from_epoch_ms {
                 params.push(format!("fromEpochMs={from}"));
@@ -471,7 +502,7 @@ impl EdelClient {
                 params.push(format!("toEpochMs={to}"));
             }
             if let Some(ref asset) = q.asset {
-                params.push(format!("asset={asset}"));
+                params.push(format!("asset={}", percent_encode_component(asset)));
             }
             if !params.is_empty() {
                 path.push('?');
@@ -499,7 +530,13 @@ impl EdelClient {
             let query_str = params
                 .query
                 .iter()
-                .map(|(k, v)| format!("{k}={v}"))
+                .map(|(k, v)| {
+                    format!(
+                        "{}={}",
+                        percent_encode_component(k),
+                        percent_encode_component(v)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("&");
             path.push('?');
@@ -549,10 +586,7 @@ pub struct EdelRealtimeClient {
 
 impl EdelRealtimeClient {
     pub async fn connect(url: &str, ticket: Option<&str>) -> Result<Self, EdelError> {
-        let target = match ticket {
-            Some(t) => format!("{url}?ticket={t}"),
-            None => url.to_string(),
-        };
+        let target = build_realtime_url(url, ticket);
         let (ws, _) = connect_async(&target).await?;
         Ok(Self { ws })
     }
@@ -886,5 +920,133 @@ mod tests {
 
         let seen = server.await.unwrap();
         assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
+    fn percent_encoding_and_path_segment_validation_prevent_injection() {
+        assert_eq!(
+            percent_encode_component("../admin?x=1&y=2#frag%20"),
+            "..%2Fadmin%3Fx%3D1%26y%3D2%23frag%2520"
+        );
+        assert!(encode_path_segment("order_id", ".").is_err());
+        assert!(encode_path_segment("order_id", "..").is_err());
+        assert!(encode_path_segment("order_id", "").is_err());
+        assert_eq!(
+            encode_path_segment("order_id", "../secret").unwrap(),
+            "..%2Fsecret"
+        );
+
+        let mut dot_params = std::collections::BTreeMap::new();
+        dot_params.insert("id".to_string(), "..".to_string());
+        assert!(resolve_operation_path("/v2/orders/{id}", &dot_params).is_err());
+
+        let ws_url = build_realtime_url(
+            "wss://realtime-mainnet.edel-api.xyz/streams/v1/ws",
+            Some("tok&role=admin#frag?x=1%20"),
+        );
+        assert_eq!(
+            ws_url,
+            "wss://realtime-mainnet.edel-api.xyz/streams/v1/ws?ticket=tok%26role%3Dadmin%23frag%3Fx%3D1%2520"
+        );
+    }
+
+    #[tokio::test]
+    async fn rest_endpoints_percent_encode_path_and_query_parameters() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut request_lines = Vec::new();
+            for _ in 0..5 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("").to_string();
+                request_lines.push(first_line);
+
+                let body = r#"{"ok":true}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            request_lines
+        });
+
+        let client = EdelClient::new(EdelClientConfig {
+            network: EdelNetwork::Testnet,
+            base_url: Some(format!("http://{addr}")),
+            max_retries: 0,
+            ..Default::default()
+        });
+
+        // Dot segments are rejected before sending any HTTP request
+        assert!(client.get_swap_order("..").await.is_err());
+        assert!(client.get_order_book(".").await.is_err());
+        assert!(client
+            .submit_swap_order("..", &SubmitSwapOrderRequest::default(), None)
+            .await
+            .is_err());
+
+        client
+            .get_order_book("CC/USDCx?depth=1#x")
+            .await
+            .expect("encoded order book request");
+        client
+            .get_swap_order("../admin?force=1#frag")
+            .await
+            .expect("encoded swap order request");
+        client
+            .submit_swap_order("../evil%2F1", &SubmitSwapOrderRequest::default(), None)
+            .await
+            .expect("encoded submit swap order request");
+        client
+            .get_swap_earnings(Some(&SwapEarningsQuery {
+                integrator_id: Some("a&b=c#d".to_string()),
+                asset: Some("CC/USDCx?x=1%20".to_string()),
+                ..Default::default()
+            }))
+            .await
+            .expect("encoded earnings request");
+
+        let no_path_param_op = OPENAPI_OPERATIONS
+            .iter()
+            .find(|op| !op.path.contains('{'))
+            .expect("at least one OpenAPI operation without path params");
+        client
+            .call_operation(
+                no_path_param_op.operation_id,
+                OperationCallParams {
+                    query: vec![("k&1".to_string(), "v=2#frag%20".to_string())],
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("encoded call_operation query request");
+
+        let lines = server.await.unwrap();
+        assert_eq!(
+            lines[0],
+            "GET /v2/markets/CC%2FUSDCx%3Fdepth%3D1%23x/book HTTP/1.1"
+        );
+        assert_eq!(
+            lines[1],
+            "GET /v2/swap/orders/..%2Fadmin%3Fforce%3D1%23frag HTTP/1.1"
+        );
+        assert_eq!(
+            lines[2],
+            "POST /v2/swaps/orders/..%2Fevil%252F1/submit HTTP/1.1"
+        );
+        assert_eq!(
+            lines[3],
+            "GET /v2/swaps/earnings?integratorId=a%26b%3Dc%23d&asset=CC%2FUSDCx%3Fx%3D1%2520 HTTP/1.1"
+        );
+        assert!(
+            lines[4].ends_with("?k%261=v%3D2%23frag%2520 HTTP/1.1"),
+            "unexpected call_operation request line: {}",
+            lines[4]
+        );
     }
 }
