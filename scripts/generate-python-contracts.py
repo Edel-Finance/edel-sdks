@@ -349,9 +349,278 @@ def generate_proto_models() -> tuple[int, int]:
     return len(enums), len(seen_msgs)
 
 
+def _to_snake(name: str) -> str:
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", s)
+    s = re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_").lower()
+    if keyword.iskeyword(s):
+        s = f"{s}_"
+    return s
+
+
+def generate_rest_operations() -> int:
+    spec = json.loads(
+        (CONTRACTS_DIR / "external-rest.openapi.json").read_text(encoding="utf-8")
+    )
+    ops: list[dict[str, Any]] = []
+    for path_str, path_item in spec.get("paths", {}).items():
+        if not isinstance(path_item, dict):
+            continue
+        for method in ("get", "post", "put", "patch", "delete"):
+            op = path_item.get(method)
+            if not isinstance(op, dict) or not op.get("operationId"):
+                continue
+            op_id = str(op["operationId"])
+            path_params = re.findall(r"\{([^}]+)\}", path_str)
+            ops.append(
+                {
+                    "operation_id": op_id,
+                    "method_name": _to_snake(op_id),
+                    "method": method.upper(),
+                    "path": path_str,
+                    "path_params": path_params,
+                    "has_body": bool(op.get("requestBody")),
+                }
+            )
+
+    lines: list[str] = [
+        '"""Auto-generated OpenAPI operation bindings from contracts/external-rest.openapi.json.',
+        "",
+        "Do not edit by hand. Regenerate with `python3 scripts/generate-python-contracts.py`.",
+        '"""',
+        "",
+        "from __future__ import annotations",
+        "",
+        "import re",
+        "import urllib.parse",
+        "from dataclasses import dataclass",
+        "from typing import Any",
+        "",
+        "",
+        "@dataclass(frozen=True)",
+        "class OpenApiOperationSpec:",
+        "    operation_id: str",
+        "    method_name: str",
+        "    method: str",
+        "    path: str",
+        "    path_params: tuple[str, ...]",
+        "    has_body: bool",
+        "",
+        "",
+        "OPENAPI_OPERATION_SPECS: dict[str, OpenApiOperationSpec] = {",
+    ]
+
+    for op in ops:
+        params_tuple = ", ".join(repr(p) for p in op["path_params"])
+        if len(op["path_params"]) == 1:
+            params_tuple += ","
+        lines.append(
+            f'    "{op["operation_id"]}": OpenApiOperationSpec('
+            f'operation_id="{op["operation_id"]}", '
+            f'method_name="{op["method_name"]}", '
+            f'method="{op["method"]}", '
+            f'path="{op["path"]}", '
+            f"path_params=({params_tuple}), "
+            f'has_body={op["has_body"]}),'
+        )
+
+    lines.extend(
+        [
+            "}",
+            "",
+            "",
+            "def resolve_operation_path(",
+            "    template: str, path_params: dict[str, Any] | None = None",
+            ") -> str:",
+            "    params = path_params or {}",
+            "",
+            "    def _replace(match: re.Match[str]) -> str:",
+            "        key = match.group(1)",
+            "        if key not in params or params[key] is None:",
+            '            raise ValueError(f"Missing required path parameter: {key}")',
+            '        return urllib.parse.quote(str(params[key]), safe="")',
+            "",
+            '    return re.sub(r"\\{([^}]+)\\}", _replace, template)',
+            "",
+            "",
+            "class AsyncOperationsApi:",
+            '    """Auto-generated async methods for every OpenAPI operation."""',
+            "",
+            "    def __init__(self, client: Any) -> None:",
+            "        self._client = client",
+            "",
+            "    async def call(",
+            "        self,",
+            "        operation_id: str,",
+            "        *,",
+            "        path_params: dict[str, Any] | None = None,",
+            "        params: dict[str, Any] | None = None,",
+            "        json_body: Any = None,",
+            "        headers: dict[str, str] | None = None,",
+            "        idempotency_key: str | None = None,",
+            "    ) -> Any:",
+            "        spec = OPENAPI_OPERATION_SPECS[operation_id]",
+            "        resolved = resolve_operation_path(spec.path, path_params)",
+            "        return await self._client.request(",
+            "            spec.method,",
+            "            resolved,",
+            "            json_body=json_body,",
+            "            params=params,",
+            "            headers=headers,",
+            "            idempotency_key=idempotency_key,",
+            "        )",
+            "",
+        ]
+    )
+
+    for op in ops:
+        lines.extend(
+            [
+                f"    async def {op['method_name']}(",
+                "        self,",
+                "        *,",
+                "        path_params: dict[str, Any] | None = None,",
+                "        params: dict[str, Any] | None = None,",
+                "        json_body: Any = None,",
+                "        headers: dict[str, str] | None = None,",
+                "        idempotency_key: str | None = None,",
+                "    ) -> Any:",
+                "        return await self.call(",
+                f'            "{op["operation_id"]}",',
+                "            path_params=path_params,",
+                "            params=params,",
+                "            json_body=json_body,",
+                "            headers=headers,",
+                "            idempotency_key=idempotency_key,",
+                "        )",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "class SyncOperationsApi:",
+            '    """Auto-generated synchronous methods for every OpenAPI operation."""',
+            "",
+            "    def __init__(self, client: Any) -> None:",
+            "        self._client = client",
+            "",
+            "    def call(",
+            "        self,",
+            "        operation_id: str,",
+            "        *,",
+            "        path_params: dict[str, Any] | None = None,",
+            "        params: dict[str, Any] | None = None,",
+            "        json_body: Any = None,",
+            "        headers: dict[str, str] | None = None,",
+            "        idempotency_key: str | None = None,",
+            "    ) -> Any:",
+            "        spec = OPENAPI_OPERATION_SPECS[operation_id]",
+            "        resolved = resolve_operation_path(spec.path, path_params)",
+            "        return self._client.request(",
+            "            spec.method,",
+            "            resolved,",
+            "            json_body=json_body,",
+            "            params=params,",
+            "            headers=headers,",
+            "            idempotency_key=idempotency_key,",
+            "        )",
+            "",
+        ]
+    )
+
+    for op in ops:
+        lines.extend(
+            [
+                f"    def {op['method_name']}(",
+                "        self,",
+                "        *,",
+                "        path_params: dict[str, Any] | None = None,",
+                "        params: dict[str, Any] | None = None,",
+                "        json_body: Any = None,",
+                "        headers: dict[str, str] | None = None,",
+                "        idempotency_key: str | None = None,",
+                "    ) -> Any:",
+                "        return self.call(",
+                f'            "{op["operation_id"]}",',
+                "            path_params=path_params,",
+                "            params=params,",
+                "            json_body=json_body,",
+                "            headers=headers,",
+                "            idempotency_key=idempotency_key,",
+                "        )",
+                "",
+            ]
+        )
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "rest_operations.py").write_text("\n".join(lines), encoding="utf-8")
+    return len(ops)
+
+
+def generate_asyncapi_channels() -> int:
+    spec = json.loads((CONTRACTS_DIR / "asyncapi.json").read_text(encoding="utf-8"))
+    channels = spec.get("channels", {})
+
+    lines: list[str] = [
+        '"""Auto-generated AsyncAPI channel bindings from contracts/asyncapi.json.',
+        "",
+        "Do not edit by hand. Regenerate with `python3 scripts/generate-python-contracts.py`.",
+        '"""',
+        "",
+        "from __future__ import annotations",
+        "",
+        "from typing import Any",
+        "",
+        "ASYNCAPI_CHANNELS: tuple[str, ...] = (",
+    ]
+
+    for ch in channels:
+        lines.append(f'    "{ch}",')
+    lines.append(")")
+    lines.append("")
+    lines.append("ASYNCAPI_CHANNEL_SPECS: dict[str, dict[str, Any]] = {")
+    for ch, meta in channels.items():
+        addr = meta.get("address", ch)
+        msgs = list((meta.get("messages") or {}).keys())
+        lines.append(f'    "{ch}": {{"address": "{addr}", "messages": {msgs!r}}},')
+    lines.append("}")
+    lines.append("")
+    lines.append("")
+    lines.append("class RealtimeChannelsApi:")
+    lines.append(
+        '    """Auto-generated subscribe helpers for every AsyncAPI channel."""'
+    )
+    lines.append("")
+    lines.append("    def __init__(self, realtime: Any) -> None:")
+    lines.append("        self._realtime = realtime")
+    lines.append("")
+
+    for ch in channels:
+        method_name = f"subscribe_{_to_snake(ch)}"
+        lines.extend(
+            [
+                f"    async def {method_name}(",
+                "        self,",
+                "        *,",
+                "        market_id: str | None = None,",
+                "        account_id: str | None = None,",
+                "    ) -> None:",
+                f'        await self._realtime.subscribe("{ch}", market_id=market_id, account_id=account_id)',
+                "",
+            ]
+        )
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "asyncapi_channels.py").write_text("\n".join(lines), encoding="utf-8")
+    return len(channels)
+
+
 if __name__ == "__main__":
     rest_count = generate_rest_models()
+    op_count = generate_rest_operations()
+    ch_count = generate_asyncapi_channels()
     enum_count, msg_count = generate_proto_models()
     print(
-        f"[python-codegen] Generated {rest_count} REST schemas, {enum_count} proto enums, {msg_count} proto messages."
+        f"[python-codegen] Generated {rest_count} REST schemas, {op_count} OpenAPI operations, {ch_count} AsyncAPI channels, {enum_count} proto enums, {msg_count} proto messages."
     )

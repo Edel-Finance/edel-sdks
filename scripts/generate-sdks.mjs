@@ -124,13 +124,15 @@ function main() {
   // 1. Realtime Protobuf bindings via 100% local Buf CLI
   runStep("Protobuf bindings (buf local)", "buf", ["generate"], { skipMissingTools });
 
-  // 2. TypeScript REST client via @hey-api/openapi-ts
+  // 2. TypeScript REST client via @hey-api/openapi-ts and contract operation/channel wrappers
   runStep(
     "TypeScript REST client (@hey-api/openapi-ts)",
-    "npx",
+    "pnpm",
     [
-      "--yes",
-      "@hey-api/openapi-ts",
+      "--filter",
+      "@edel-finance/sdk",
+      "exec",
+      "openapi-ts",
       "-i",
       openapiPath,
       "-o",
@@ -138,19 +140,15 @@ function main() {
     ],
     { skipMissingTools },
   );
+  runStep("TypeScript OpenAPI + AsyncAPI bindings", "node", ["scripts/generate-ts-contracts.mjs"], {
+    skipMissingTools,
+  });
 
-  // 3. Python REST client via openapi-python-client
+  // 3. Python REST + Protobuf + AsyncAPI bindings
   runStep(
-    "Python REST client (openapi-python-client)",
-    "openapi-python-client",
-    [
-      "generate",
-      "--path",
-      openapiPath,
-      "--output-path",
-      join(ROOT, "sdks/python/src/edel_finance/generated/rest"),
-      "--overwrite",
-    ],
+    "Python contract bindings (generate-python-contracts.py)",
+    "python3",
+    ["scripts/generate-python-contracts.py"],
     { skipMissingTools },
   );
 

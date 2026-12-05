@@ -24,6 +24,67 @@ pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/edel.perps.realtime.v1.mod.rs"));
 }
 
+/// Auto-generated OpenAPI 3.1 REST operation index and typed client bindings
+/// compiled from `contracts/external-rest.openapi.json`.
+#[allow(clippy::all)]
+pub mod operations_gen {
+    include!(concat!(env!("OUT_DIR"), "/openapi_operations.rs"));
+}
+
+/// Auto-generated AsyncAPI WebSocket channel index and typed subscribe helpers
+/// compiled from `contracts/asyncapi.json`.
+#[allow(clippy::all)]
+pub mod channels_gen {
+    include!(concat!(env!("OUT_DIR"), "/asyncapi_channels.rs"));
+}
+
+pub use channels_gen::{AsyncApiChannel, EdelRealtimeChannels, ASYNCAPI_CHANNELS};
+pub use operations_gen::{
+    find_openapi_operation, EdelOperationsClient, OpenApiOperation, OPENAPI_OPERATIONS,
+};
+
+#[derive(Debug, Default, Clone)]
+pub struct OperationCallParams {
+    pub path_params: std::collections::BTreeMap<String, String>,
+    pub query: Vec<(String, String)>,
+    pub body: Option<Value>,
+    pub idempotency_key: Option<String>,
+}
+
+pub fn resolve_operation_path(
+    template: &str,
+    path_params: &std::collections::BTreeMap<String, String>,
+) -> Result<String, EdelError> {
+    let mut out = String::with_capacity(template.len() + 16);
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            return Err(EdelError::InvalidParameter(format!(
+                "unclosed path template parameter in {template}"
+            )));
+        };
+        let key = &after[..end];
+        let val = path_params.get(key).ok_or_else(|| {
+            EdelError::InvalidParameter(format!("missing required path parameter: {key}"))
+        })?;
+        for &b in val.as_bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.push(b as char);
+                }
+                _ => {
+                    out.push_str(&format!("%{b:02X}"));
+                }
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdelNetwork {
     Mainnet,
@@ -420,6 +481,36 @@ impl EdelClient {
         self.request::<(), Value>(Method::GET, &path, None, None)
             .await
     }
+
+    pub fn operations(&self) -> EdelOperationsClient<'_> {
+        EdelOperationsClient::new(self)
+    }
+
+    pub async fn call_operation(
+        &self,
+        operation_id: &str,
+        params: OperationCallParams,
+    ) -> Result<Value, EdelError> {
+        let op = find_openapi_operation(operation_id).ok_or_else(|| {
+            EdelError::InvalidParameter(format!("unknown operationId: {operation_id}"))
+        })?;
+        let mut path = resolve_operation_path(op.path, &params.path_params)?;
+        if !params.query.is_empty() {
+            let query_str = params
+                .query
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&");
+            path.push('?');
+            path.push_str(&query_str);
+        }
+        let method = Method::from_bytes(op.method.as_bytes()).map_err(|e| {
+            EdelError::InvalidParameter(format!("invalid HTTP method {}: {e}", op.method))
+        })?;
+        self.request(method, &path, params.body.as_ref(), params.idempotency_key)
+            .await
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -470,6 +561,24 @@ impl EdelRealtimeClient {
         let payload = serde_json::to_string(frame)?;
         self.ws.send(Message::Text(payload.into())).await?;
         Ok(())
+    }
+
+    pub async fn subscribe_channel(
+        &mut self,
+        channel: AsyncApiChannel,
+        market_id: Option<&str>,
+        account_id: Option<&str>,
+    ) -> Result<(), EdelError> {
+        let frame = RealtimeSubscribeFrame::new(
+            channel.as_str(),
+            market_id.map(str::to_string),
+            account_id.map(str::to_string),
+        );
+        self.subscribe(&frame).await
+    }
+
+    pub fn channels(&mut self) -> EdelRealtimeChannels<'_> {
+        EdelRealtimeChannels::new(self)
     }
 
     pub async fn next_json_frame(&mut self) -> Option<Result<Value, EdelError>> {

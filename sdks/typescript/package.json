@@ -23,7 +23,7 @@
   "devDependencies": {
     "@bufbuild/buf": "^1.76.0",
     "@bufbuild/protoc-gen-es": "^2.17.0",
-    "@hey-api/openapi-ts": "^0.66.0",
+    "@hey-api/openapi-ts": "^0.99.0",
     "@typescript/native-preview": "^7.0.0-dev"
   },
   "engines": {
@@ -31,7 +31,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@bufbuild/protobuf": "^2.17.0",
-    "@hey-api/client-fetch": "^0.13.1"
+    "@bufbuild/protobuf": "^2.17.0"
   }
 }

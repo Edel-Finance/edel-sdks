@@ -5,14 +5,97 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  detect-changes:
+    name: Detect changed workspaces
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      deps: ${{ steps.filter.outputs.deps }}
+      typescript: ${{ steps.filter.outputs.typescript }}
+      swap_widget: ${{ steps.filter.outputs.swap_widget }}
+      python: ${{ steps.filter.outputs.python }}
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "core=true" >> "$GITHUB_OUTPUT"
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+            echo "typescript=true" >> "$GITHUB_OUTPUT"
+            echo "swap_widget=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event (${{ github.event_name }}): running full matrix."
+            exit 0
+          fi
+
+          git fetch origin "${{ github.base_ref }}" --depth=1 || true
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          CHANGED=$(git diff --name-only "${BASE_SHA}...HEAD" || git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          core=false
+          deps=false
+          typescript=false
+          swap_widget=false
+          python=false
+          rust=false
+
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            case "$file" in
+              contracts/*|scripts/*|buf.yaml|buf.gen.yaml|biome.json|package.json|pnpm-workspace.yaml|pnpm-lock.yaml|.github/workflows/*)
+                core=true
+                ;;
+            esac
+            case "$file" in
+              package.json|*/package.json|pnpm-workspace.yaml|pnpm-lock.yaml|*/pyproject.toml|*/uv.lock|*/Cargo.toml|*/Cargo.lock)
+                deps=true
+                ;;
+            esac
+            case "$file" in
+              sdks/typescript/*)
+                typescript=true
+                ;;
+              ui/swap-widget/*)
+                swap_widget=true
+                ;;
+              sdks/python/*)
+                python=true
+                ;;
+              sdks/rust/*)
+                rust=true
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          echo "core=$core" >> "$GITHUB_OUTPUT"
+          echo "deps=$deps" >> "$GITHUB_OUTPUT"
+          echo "typescript=$typescript" >> "$GITHUB_OUTPUT"
+          echo "swap_widget=$swap_widget" >> "$GITHUB_OUTPUT"
+          echo "python=$python" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
   verify-contracts:
     name: Verify contracts manifest and boundaries
-    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.core == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,77 +103,119 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Verify contract digests and boundary rules
         run: node scripts/generate-sdks.mjs --verify-only
 
   verify-biome:
     name: Biome lint and format check
-    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: >-
+      needs.detect-changes.outputs.core == 'true' ||
+      needs.detect-changes.outputs.typescript == 'true' ||
+      needs.detect-changes.outputs.swap_widget == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
 
       - name: Install workspace dependencies
-        run: bun install
+        run: pnpm install --frozen-lockfile
 
       - name: Run Biome check
-        run: bun run lint
+        run: pnpm run lint
 
   verify-typescript:
-    name: TypeScript SDK (build, typecheck, test)
-    runs-on: ubuntu-latest
+    name: TypeScript SDK (tsgo, build, test)
+    needs: detect-changes
+    if: >-
+      needs.detect-changes.outputs.core == 'true' ||
+      needs.detect-changes.outputs.typescript == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Bun
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Setup Bun (test runner)
         uses: oven-sh/setup-bun@v2
 
       - name: Install workspace dependencies
-        run: bun install
+        run: pnpm install --frozen-lockfile
 
-      - name: Typecheck TypeScript SDK
-        run: bun run --cwd sdks/typescript typecheck
+      - name: Typecheck TypeScript SDK (tsgo)
+        run: pnpm --filter @edel-finance/sdk typecheck
 
-      - name: Build TypeScript SDK
-        run: bun run --cwd sdks/typescript build
+      - name: Build TypeScript SDK (tsgo)
+        run: pnpm --filter @edel-finance/sdk build
 
-      - name: Test TypeScript SDK
-        run: bun run --cwd sdks/typescript test
+      - name: Test TypeScript SDK (unit + 100% contract coverage)
+        run: pnpm --filter @edel-finance/sdk test
 
   verify-swap-widget:
-    name: Embeddable Swap Widget (build, typecheck, test)
-    runs-on: ubuntu-latest
+    name: Embeddable Swap Widget (tsgo, build, test)
+    needs: detect-changes
+    if: >-
+      needs.detect-changes.outputs.core == 'true' ||
+      needs.detect-changes.outputs.typescript == 'true' ||
+      needs.detect-changes.outputs.swap_widget == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Bun
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Setup Bun (test runner)
         uses: oven-sh/setup-bun@v2
 
       - name: Install workspace dependencies
-        run: bun install
+        run: pnpm install --frozen-lockfile
 
       - name: Build TypeScript SDK dependency
-        run: bun run --cwd sdks/typescript build
+        run: pnpm --filter @edel-finance/sdk build
 
-      - name: Typecheck Swap Widget
-        run: bun run --cwd ui/swap-widget typecheck
+      - name: Typecheck Swap Widget (tsgo)
+        run: pnpm --filter @edel-finance/swap-widget typecheck
 
-      - name: Build Swap Widget
-        run: bun run --cwd ui/swap-widget build
+      - name: Build Swap Widget (tsgo)
+        run: pnpm --filter @edel-finance/swap-widget build
 
       - name: Test Swap Widget
-        run: bun run --cwd ui/swap-widget test
+        run: pnpm --filter @edel-finance/swap-widget test
 
   verify-python:
     name: Python SDK (black, pytest)
-    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: >-
+      needs.detect-changes.outputs.core == 'true' ||
+      needs.detect-changes.outputs.python == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -108,13 +233,17 @@ jobs:
         working-directory: sdks/python
         run: black --check . ../../scripts/generate-python-contracts.py
 
-      - name: Run Python SDK test suite
+      - name: Run Python SDK test suite (unit + 100% contract coverage)
         working-directory: sdks/python
         run: pytest -v
 
   verify-rust:
     name: Rust SDK (fmt, clippy, test)
-    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: >-
+      needs.detect-changes.outputs.core == 'true' ||
+      needs.detect-changes.outputs.rust == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -132,6 +261,88 @@ jobs:
         working-directory: sdks/rust
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Test Rust SDK crate
+      - name: Test Rust SDK crate (unit + proto parity + 100% contract coverage)
         working-directory: sdks/rust
         run: cargo test --all-targets
+
+  security-audit:
+    name: Security audit (pnpm, cargo, pip-audit)
+    needs: detect-changes
+    if: >-
+      needs.detect-changes.outputs.core == 'true' ||
+      needs.detect-changes.outputs.deps == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Audit JS/TS dependencies (zero moderate/high/critical)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm audit --audit-level=moderate
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit Rust dependencies (cargo audit)
+        working-directory: sdks/rust
+        run: cargo audit
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Audit Python dependencies (pip-audit)
+        working-directory: sdks/python
+        run: |
+          python -m pip install -e ".[dev]" pip-audit
+          pip-audit --skip-editable
+
+  ci-required:
+    name: CI required gate
+    if: always()
+    needs:
+      - detect-changes
+      - verify-contracts
+      - verify-biome
+      - verify-typescript
+      - verify-swap-widget
+      - verify-python
+      - verify-rust
+      - security-audit
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Evaluate required job outcomes
+        shell: bash
+        run: |
+          set -euo pipefail
+          results=(
+            "detect-changes:${{ needs.detect-changes.result }}"
+            "verify-contracts:${{ needs.verify-contracts.result }}"
+            "verify-biome:${{ needs.verify-biome.result }}"
+            "verify-typescript:${{ needs.verify-typescript.result }}"
+            "verify-swap-widget:${{ needs.verify-swap-widget.result }}"
+            "verify-python:${{ needs.verify-python.result }}"
+            "verify-rust:${{ needs.verify-rust.result }}"
+            "security-audit:${{ needs.security-audit.result }}"
+          )
+          failed=0
+          for entry in "${results[@]}"; do
+            job="${entry%%:*}"
+            status="${entry##*:}"
+            echo "  - $job: $status"
+            if [[ "$status" != "success" && "$status" != "skipped" ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"

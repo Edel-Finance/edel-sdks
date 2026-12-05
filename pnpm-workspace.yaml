@@ -1,0 +1,9 @@
+packages:
+  - "sdks/typescript"
+  - "ui/swap-widget"
+
+onlyBuiltDependencies:
+  - "@bufbuild/buf"
+
+allowBuilds:
+  "@bufbuild/buf": set this to true or false
