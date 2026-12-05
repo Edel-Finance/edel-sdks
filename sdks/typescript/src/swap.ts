@@ -9,7 +9,11 @@ export const DEFAULT_QUOTE_TTL_SECONDS = 20;
 
 export function validateMaxSlippageBps(bps?: number): number {
   const effective = bps === undefined ? DEFAULT_MAX_SLIPPAGE_BPS : bps;
-  if (!Number.isInteger(effective) || effective < MIN_SLIPPAGE_BPS || effective > MAX_SLIPPAGE_BPS) {
+  if (
+    !Number.isInteger(effective) ||
+    effective < MIN_SLIPPAGE_BPS ||
+    effective > MAX_SLIPPAGE_BPS
+  ) {
     throw new RangeError(
       `maxSlippageBps must be an integer between ${MIN_SLIPPAGE_BPS} and ${MAX_SLIPPAGE_BPS} (got ${String(effective)})`,
     );

@@ -37,7 +37,9 @@ async def test_async_client_auth_idempotency_and_retries() -> None:
         attempt += 1
         seen_headers.append(dict(request.headers))
         if attempt == 1:
-            return httpx.Response(503, json={"code": "unavailable", "message": "try again"})
+            return httpx.Response(
+                503, json={"code": "unavailable", "message": "try again"}
+            )
         return httpx.Response(200, json={"orderId": "ord_py_1", "status": "quoted"})
 
     transport = httpx.MockTransport(handler)
@@ -66,12 +68,18 @@ async def test_async_client_non_retryable_400_raises() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         nonlocal attempts
         attempts += 1
-        return httpx.Response(400, json={"code": "bad_request", "message": "Invalid pair"})
+        return httpx.Response(
+            400, json={"code": "bad_request", "message": "Invalid pair"}
+        )
 
     transport = httpx.MockTransport(handler)
-    async with EdelClient(max_retries=3, retry_base_delay=0.001, transport=transport) as client:
+    async with EdelClient(
+        max_retries=3, retry_base_delay=0.001, transport=transport
+    ) as client:
         with pytest.raises(EdelApiError) as exc_info:
-            await client.get_swap_quote({"fromAsset": "CC", "toAsset": "USDCx", "fromAmount": "0"})
+            await client.get_swap_quote(
+                {"fromAsset": "CC", "toAsset": "USDCx", "fromAmount": "0"}
+            )
 
     assert exc_info.value.status == 400
     assert exc_info.value.code == "bad_request"
@@ -210,11 +218,15 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
             assert request.headers.get("idempotency-key")
             return httpx.Response(200, json={"swapId": "swap_py_1", "status": "locked"})
         if request.url.path == "/v2/swaps/earnings":
-            return httpx.Response(200, json={"integratorId": "supernova", "swapCount": 42})
+            return httpx.Response(
+                200, json={"integratorId": "supernova", "swapCount": 42}
+            )
         return httpx.Response(200, json={})
 
     async with EdelClient(transport=httpx.MockTransport(handler)) as client:
-        quote = await client.get_swap_quote({"fromAsset": "CC", "toAsset": "USDCx", "fromAmount": "100"})
+        quote = await client.get_swap_quote(
+            {"fromAsset": "CC", "toAsset": "USDCx", "fromAmount": "100"}
+        )
         assert quote["maxSlippageBps"] == 100
         assert quote["minAmountOutAtoms"] == "41382000"
         assert quote["estimatedSeconds"] == 8
@@ -223,7 +235,9 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
         submitted = await client.submit_swap_order("swap_py_1", {"txHash": "0xpyhash"})
         assert submitted["status"] == "locked"
 
-        earnings = await client.get_swap_earnings(integrator_id="supernova", asset="USDCx")
+        earnings = await client.get_swap_earnings(
+            integrator_id="supernova", asset="USDCx"
+        )
         assert earnings["swapCount"] == 42
 
     with SyncEdelClient(transport=httpx.MockTransport(handler)) as sync_client:
@@ -235,9 +249,17 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
     assert seen[0] == (
         "POST",
         "https://mainnet.edel-api.xyz/v2/swap/quotes",
-        {"fromAsset": "CC", "toAsset": "USDCx", "fromAmount": "100", "maxSlippageBps": 100},
+        {
+            "fromAsset": "CC",
+            "toAsset": "USDCx",
+            "fromAmount": "100",
+            "maxSlippageBps": 100,
+        },
     )
     assert seen[1][0] == "POST"
     assert seen[1][1] == "https://mainnet.edel-api.xyz/v2/swaps/orders/swap_py_1/submit"
     assert seen[2][0] == "GET"
-    assert seen[2][1] == "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=supernova&asset=USDCx"
+    assert (
+        seen[2][1]
+        == "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=supernova&asset=USDCx"
+    )

@@ -8,7 +8,6 @@
  */
 
 import {
-  validateMaxSlippageBps,
   type CreateSwapOrderRequest,
   type SubmitSwapOrderRequest,
   type SwapEarningsQuery,
@@ -18,11 +17,12 @@ import {
   type SwapPair,
   type SwapQuote,
   type SwapQuoteRequest,
+  validateMaxSlippageBps,
 } from "./swap.js";
 
-export * from "./swap.js";
-export * as rest from "./generated/rest/index.js";
 export * as proto from "./generated/proto/realtime-streams_pb.js";
+export * as rest from "./generated/rest/index.js";
+export * from "./swap.js";
 
 export type EdelNetwork = "mainnet" | "testnet";
 
@@ -218,7 +218,10 @@ export class EdelClient {
     return this.request<MarketSummary[]>(path);
   }
 
-  getTickers(params?: { type?: "spot" | "perps"; symbol?: string }): Promise<Record<string, TickerSummary> | TickerSummary[]> {
+  getTickers(params?: {
+    type?: "spot" | "perps";
+    symbol?: string;
+  }): Promise<Record<string, TickerSummary> | TickerSummary[]> {
     const path =
       params?.type === "spot"
         ? "/v2/spot/tickers"
@@ -435,9 +438,7 @@ export class EdelRealtimeClient {
       this.reconnectTimer = undefined;
     }
 
-    const target = this.ticket
-      ? `${this.url}?ticket=${encodeURIComponent(this.ticket)}`
-      : this.url;
+    const target = this.ticket ? `${this.url}?ticket=${encodeURIComponent(this.ticket)}` : this.url;
 
     const ws = new this.webSocketImpl(target);
     this.ws = ws;
@@ -506,10 +507,7 @@ export class EdelRealtimeClient {
     }
   }
 
-  subscribeSwapOrder(
-    orderId: string,
-    onStatus: (event: SwapOrderStatusEvent) => void,
-  ): () => void {
+  subscribeSwapOrder(orderId: string, onStatus: (event: SwapOrderStatusEvent) => void): () => void {
     const unsubChannel = this.subscribe({
       channel: "swap.order",
       orderId,
@@ -600,9 +598,7 @@ function subscriptionKey(sub: RealtimeSubscription): string {
   return `${sub.channel}|${sub.marketId ?? ""}|${sub.accountId ?? ""}|${sub.orderId ?? ""}`;
 }
 
-function buildQueryString(
-  query?: Record<string, string | number | boolean | undefined>,
-): string {
+function buildQueryString(query?: Record<string, string | number | boolean | undefined>): string {
   if (!query) return "";
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {

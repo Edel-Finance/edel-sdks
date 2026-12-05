@@ -68,13 +68,15 @@ fn main() {
 
     // Warmup
     for _ in 0..1_000 {
-        let decoded = proto::RealtimeStreamServerMessage::decode_from_slice(black_box(&wire)).unwrap();
+        let decoded =
+            proto::RealtimeStreamServerMessage::decode_from_slice(black_box(&wire)).unwrap();
         black_box(decoded);
     }
 
     let t0 = Instant::now();
     for _ in 0..iterations {
-        let decoded = proto::RealtimeStreamServerMessage::decode_from_slice(black_box(&wire)).unwrap();
+        let decoded =
+            proto::RealtimeStreamServerMessage::decode_from_slice(black_box(&wire)).unwrap();
         black_box(decoded);
     }
     let decode_owned_elapsed = t0.elapsed();

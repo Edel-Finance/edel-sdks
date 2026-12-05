@@ -8,10 +8,10 @@ import {
   EdelRealtimeClient,
   NETWORK_ENDPOINTS,
   proto,
-  validateMaxSlippageBps,
   type SwapOrder,
   type SwapPair,
   type SwapQuote,
+  validateMaxSlippageBps,
 } from "../src/index.js";
 
 function mockJsonResponse(body: unknown, status = 200): Response {
@@ -149,7 +149,11 @@ describe("EdelClient core & typed REST methods", () => {
         return mockJsonResponse({ "CC/USDCx": { symbol: "CC/USDCx", last: "0.42" } });
       }
       if (url.includes("/book")) {
-        return mockJsonResponse({ symbol: "CC/USDCx", bids: [["0.41", "100"]], asks: [["0.43", "80"]] });
+        return mockJsonResponse({
+          symbol: "CC/USDCx",
+          bids: [["0.41", "100"]],
+          asks: [["0.43", "80"]],
+        });
       }
       if (url.endsWith("/v2/swap/pairs")) {
         const pairs: SwapPair[] = [
@@ -203,7 +207,11 @@ describe("EdelClient core & typed REST methods", () => {
     expect(book.bids[0][0]).toBe("0.41");
     const pairs = await client.getSwapPairs();
     expect(pairs[0].pairId).toBe("CC-USDCx");
-    const quote = await client.getSwapQuote({ fromAsset: "CC", toAsset: "USDCx", fromAmount: "100" });
+    const quote = await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "100",
+    });
     expect(quote.quoteId).toBe("q_42");
     const ord = await client.getSwapOrder("ord_42");
     expect(ord.status).toBe("settled");
@@ -227,12 +235,19 @@ describe("EdelClient core & typed REST methods", () => {
     expect(() => validateMaxSlippageBps(0)).toThrow(RangeError);
     expect(() => validateMaxSlippageBps(5001)).toThrow(RangeError);
 
-    const requests: Array<{ url: string; method: string; body?: Record<string, unknown>; idem?: string }> = [];
+    const requests: Array<{
+      url: string;
+      method: string;
+      body?: Record<string, unknown>;
+      idem?: string;
+    }> = [];
     const fakeFetch: typeof fetch = (async (input, init) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       const headers = (init?.headers ?? {}) as Record<string, string>;
-      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : undefined;
       requests.push({ url, method, body, idem: headers["Idempotency-Key"] });
 
       if (url.endsWith("/v2/swap/quotes")) {
