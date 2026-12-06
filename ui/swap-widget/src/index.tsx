@@ -60,6 +60,7 @@ export {
   type SwapWidgetWalletAdapter,
 } from "./wallet.js";
 export {
+  DEFAULT_QUOTE_HOLD_MS,
   DEFAULT_SWAP_ASSETS,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
