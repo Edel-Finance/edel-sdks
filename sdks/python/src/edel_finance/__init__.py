@@ -91,6 +91,16 @@ def _with_default_slippage(body: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _normalize_create_swap_order_body(body: dict[str, Any]) -> dict[str, Any]:
+    normalized = _with_default_slippage(body)
+    snake_receiver = normalized.pop("receiver_party_id", None)
+    camel_receiver = normalized.pop("receiverPartyId", None)
+    raw_receiver = camel_receiver if camel_receiver is not None else snake_receiver
+    if isinstance(raw_receiver, str) and raw_receiver.strip():
+        normalized["receiverPartyId"] = raw_receiver.strip()
+    return normalized
+
+
 class EdelApiError(Exception):
     """Structured error returned by the Edel Markets HTTP API."""
 
@@ -335,7 +345,7 @@ class EdelClient:
         return await self.request(
             "POST",
             "/v2/swaps/orders",
-            json_body=_with_default_slippage(body),
+            json_body=_normalize_create_swap_order_body(body),
             idempotency_key=idempotency_key,
         )
 
@@ -521,7 +531,7 @@ class SyncEdelClient:
         return self.request(
             "POST",
             "/v2/swaps/orders",
-            json_body=_with_default_slippage(body),
+            json_body=_normalize_create_swap_order_body(body),
             idempotency_key=idempotency_key,
         )
 

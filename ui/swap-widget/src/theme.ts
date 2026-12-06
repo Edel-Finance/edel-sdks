@@ -331,6 +331,139 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-size: 12.5px;
   font-weight: 400;
 }
+.edel-sw-label-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.edel-sw-recipient-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  max-width: 170px;
+  padding: 0 3px 0 7px;
+  border-radius: 999px;
+  background: rgba(${t.tintRgb}, 0.06);
+  box-shadow: inset 0 0 0 1px ${t.borderStrong};
+  color: ${t.text2};
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background-color 140ms ${ease}, box-shadow 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-recipient-pill[data-custom="true"] {
+  background: rgba(${t.accentRgb}, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.34);
+  color: ${theme === "dark" ? "#a2ffd9" : t.accent};
+}
+.edel-sw-recipient-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edel-sw-recipient-edit-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  outline: 0;
+  flex-shrink: 0;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-recipient-edit-btn:hover,
+.edel-sw-recipient-edit-btn:focus-visible,
+.edel-sw-recipient-edit-btn[aria-expanded="true"] {
+  background: rgba(${t.accentRgb}, 0.18);
+  color: ${theme === "dark" ? "#a2ffd9" : t.accent};
+}
+.edel-sw-recipient-editor {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: ${t.panel2};
+  border: 1px solid ${t.borderStrong};
+  transition: border-color 140ms ${ease}, box-shadow 140ms ${ease};
+}
+.edel-sw-recipient-editor:focus-within {
+  border-color: ${theme === "dark" ? "rgba(162, 255, 217, 0.45)" : `rgba(${t.accentRgb}, 0.45)`};
+  box-shadow: 0 0 0 1px ${theme === "dark" ? "rgba(162, 255, 217, 0.18)" : `rgba(${t.accentRgb}, 0.16)`};
+}
+.edel-sw-recipient-editor[data-invalid="true"] {
+  border-color: ${t.dangerLine};
+}
+.edel-sw-recipient-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: ${t.surfaceBg};
+  color: ${t.textStrong};
+  font: inherit;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  outline: 0;
+}
+.edel-sw-recipient-input::placeholder {
+  color: ${t.textMuted};
+  font-family: inherit;
+}
+.edel-sw-recipient-error {
+  color: ${t.danger};
+  font-size: 11px;
+  line-height: 1.35;
+}
+.edel-sw-recipient-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.edel-sw-recipient-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-recipient-btn-reset {
+  background: rgba(${t.tintRgb}, 0.07);
+  color: ${t.text2};
+}
+.edel-sw-recipient-btn-reset:hover,
+.edel-sw-recipient-btn-reset:focus-visible {
+  background: rgba(${t.tintRgb}, 0.13);
+  color: ${t.textStrong};
+}
+.edel-sw-recipient-btn-apply {
+  background: ${theme === "dark" ? "#a2ffd9" : t.buttonPrimaryBg};
+  color: ${t.buttonPrimaryText};
+  font-weight: 600;
+}
+.edel-sw-recipient-btn-apply:hover,
+.edel-sw-recipient-btn-apply:focus-visible {
+  background: ${t.buttonPrimaryHover};
+}
 .edel-sw-label-meta {
   color: ${t.textMuted};
   font-size: 11.5px;

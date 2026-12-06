@@ -60,7 +60,7 @@ export {
   type SwapWidgetWalletAdapter,
 } from "./wallet.js";
 export {
-  DEFAULT_QUOTE_HOLD_MS,
+  CANTON_PARTY_ID_REGEX,
   DEFAULT_SWAP_ASSETS,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
@@ -76,6 +76,7 @@ export {
   getStepState,
   getSwapRailProgress,
   hasActivePair,
+  isValidCantonPartyId,
   type LiveMarketTick,
   parseCustomSlippagePercent,
   type ResolvedSpotMarket,

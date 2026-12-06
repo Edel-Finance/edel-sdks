@@ -232,6 +232,8 @@ pub struct SwapQuote {
     pub price_impact_bps: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted_at_epoch_ms: Option<u64>,
     pub expires_at_epoch_ms: u64,
     pub ttl_seconds: u64,
 }
@@ -241,6 +243,8 @@ pub struct SwapQuote {
 pub struct CreateSwapOrderRequest {
     pub quote_id: String,
     pub recipient_address: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiver_party_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refund_address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -449,6 +453,10 @@ impl EdelClient {
         let mut normalized = req.clone();
         let bps = validate_max_slippage_bps(req.max_slippage_bps)?;
         normalized.max_slippage_bps = Some(bps);
+        normalized.receiver_party_id = normalized
+            .receiver_party_id
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
         self.request(
             Method::POST,
             "/v2/swaps/orders",
@@ -1046,5 +1054,27 @@ mod tests {
             "unexpected call_operation request line: {}",
             lines[4]
         );
+    }
+
+    #[test]
+    fn create_swap_order_request_serializes_receiver_party_id_only_when_some() {
+        let party_id = format!("alice::1220{}", "a".repeat(64));
+        let with_receiver = CreateSwapOrderRequest {
+            quote_id: "q_1".to_string(),
+            recipient_address: "self".to_string(),
+            receiver_party_id: Some(party_id.clone()),
+            ..Default::default()
+        };
+        let with_json = serde_json::to_value(&with_receiver).unwrap();
+        assert_eq!(with_json["receiverPartyId"], party_id);
+
+        let without_receiver = CreateSwapOrderRequest {
+            quote_id: "q_2".to_string(),
+            recipient_address: "self".to_string(),
+            receiver_party_id: None,
+            ..Default::default()
+        };
+        let without_json = serde_json::to_value(&without_receiver).unwrap();
+        assert!(without_json.get("receiverPartyId").is_none());
     }
 }

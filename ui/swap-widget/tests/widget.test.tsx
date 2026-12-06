@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { EdelClient, type SwapOrder, type SwapPair, type SwapQuote } from "@edel-finance/sdk";
+import {
+  type CreateSwapOrderRequest,
+  EdelClient,
+  type SwapOrder,
+  type SwapPair,
+  type SwapQuote,
+} from "@edel-finance/sdk";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -12,7 +18,6 @@ import {
   CantonChainBadge,
   createSupaSdkWalletAdapter,
   createSupaWalletAdapter,
-  DEFAULT_QUOTE_HOLD_MS,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
@@ -30,6 +35,7 @@ import {
   getTokenDisplayName,
   getTokenMonogram,
   hasActivePair,
+  isValidCantonPartyId,
   isValidHttpsLogoUrl,
   KNOWN_TOKEN_LOGO_SYMBOLS,
   LoopWalletNotFoundError,
@@ -1220,10 +1226,12 @@ describe("@edel-finance/swap-widget", () => {
       getMarkets: async () => [],
       getSwapQuote: async () => {
         quoteRestCalls += 1;
+        const now = Date.now();
         return {
           ...SAMPLE_QUOTE,
           quoteId: `q_live_${quoteRestCalls}`,
-          expiresAtEpochMs: Date.now() + 20_000,
+          quotedAtEpochMs: now,
+          expiresAtEpochMs: now + 60,
         };
       },
       createSwapOrder: async () => ({
@@ -1248,8 +1256,6 @@ describe("@edel-finance/swap-widget", () => {
       }),
     } as unknown as EdelClient;
 
-    expect(DEFAULT_QUOTE_HOLD_MS).toBe(20_000);
-
     try {
       await act(async () => {
         root.render(
@@ -1259,7 +1265,6 @@ describe("@edel-finance/swap-widget", () => {
             defaultFrom="CC"
             defaultTo="USDCx"
             initialQuote={SAMPLE_QUOTE}
-            quoteHoldMs={60}
           />,
         );
       });
@@ -1280,7 +1285,7 @@ describe("@edel-finance/swap-widget", () => {
         container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
       expect(getToInput()?.value).toBe("41.80");
 
-      // Emit a live WebSocket market.book tick BEFORE quoteHoldMs elapses -> must NOT jitter displayed quote
+      // Emit a live WebSocket market.book tick BEFORE backend expiresAtEpochMs elapses -> must NOT jitter displayed quote
       await act(async () => {
         for (const listener of messageListeners) {
           listener({
@@ -1302,7 +1307,7 @@ describe("@edel-finance/swap-widget", () => {
         container.querySelector('[data-testid="quote-details-toggle"]')?.textContent,
       ).toContain("1 CC = 0.418 USDCx");
 
-      // Wait for quoteHoldMs to elapse, then emit a live WebSocket market.book tick -> smoothly updates quote
+      // Wait for backend expiresAtEpochMs to elapse, then emit a live WebSocket market.book tick -> smoothly updates quote
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 80));
       });
@@ -1330,7 +1335,7 @@ describe("@edel-finance/swap-widget", () => {
         container.querySelector('[data-testid="quote-details-toggle"]')?.textContent,
       ).toContain("1 CC = 0.0696 USDCx");
 
-      // Another tick immediately after stays held for the next quoteHoldMs window
+      // Another tick immediately after stays held for the next backend-derived quote window
       await act(async () => {
         for (const listener of messageListeners) {
           listener({
@@ -1705,6 +1710,173 @@ describe("@edel-finance/swap-widget", () => {
       expect(afterCloseQuoteErr?.textContent).toBe("Swap pair not found.");
       expect(afterCloseQuoteErr?.textContent).not.toContain("Install Loop");
       expect(afterCloseQuoteErr?.textContent).not.toContain("Install Supa Wallet");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("editable recipient pill validates Canton Party ID, passes receiverPartyId when custom, and omits it when reset", async () => {
+    const senderParty = `sender::1220${"1".repeat(64)}`;
+    const customReceiver = `alice::1220${"a".repeat(64)}`;
+    expect(isValidCantonPartyId(customReceiver)).toBe(true);
+    expect(isValidCantonPartyId("not-a-party-id")).toBe(false);
+    expect(isValidCantonPartyId(`alice::1220${"A".repeat(64)}`)).toBe(false);
+
+    const win = new Window({ url: "https://app.edel.finance/swap" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const orderRequests: CreateSwapOrderRequest[] = [];
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => ({
+        ...SAMPLE_QUOTE,
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+      }),
+      createSwapOrder: async (body: CreateSwapOrderRequest) => {
+        orderRequests.push(body);
+        return {
+          ...SAMPLE_ORDER,
+          status: "settled" as const,
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const setInputValue = (input: HTMLInputElement, value: string) => {
+      const reactPropsKey = Object.keys(input).find((k) => k.startsWith("__reactProps$"));
+      expect(reactPropsKey).toBeDefined();
+      const props = (
+        input as unknown as Record<
+          string,
+          { onChange?: (e: { target: { value: string } }) => void }
+        >
+      )[reactPropsKey as string];
+      input.value = value;
+      props.onChange?.({ target: { value } });
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            connectedPartyId={senderParty}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+          />,
+        );
+      });
+
+      const pill = () => container.querySelector('[data-testid="recipient-party-pill"]');
+      expect(pill()?.textContent).toContain(formatPartyId(senderParty));
+      expect(pill()?.getAttribute("data-custom")).toBe("false");
+
+      // Open editor by clicking pencil button
+      const editBtn = () =>
+        container.querySelector(
+          'button[aria-label="Edit recipient Party ID"]',
+        ) as HTMLButtonElement | null;
+      await act(async () => {
+        editBtn()?.click();
+      });
+
+      const input = () =>
+        container.querySelector('[data-testid="recipient-party-input"]') as HTMLInputElement | null;
+      const applyBtn = () =>
+        container.querySelector('[data-testid="recipient-apply-btn"]') as HTMLButtonElement | null;
+      const resetBtn = () =>
+        container.querySelector('[data-testid="recipient-reset-btn"]') as HTMLButtonElement | null;
+
+      expect(input()).not.toBeNull();
+
+      // Rejects invalid Canton Party ID with inline error
+      await act(async () => {
+        if (input()) setInputValue(input() as HTMLInputElement, "bad-party-id");
+      });
+      await act(async () => {
+        applyBtn()?.click();
+      });
+      expect(container.querySelector('[data-testid="recipient-party-error"]')).not.toBeNull();
+      expect(pill()?.getAttribute("data-custom")).toBe("false");
+
+      // Accepts valid Canton Party ID and passes receiverPartyId to createSwapOrder
+      await act(async () => {
+        if (input()) setInputValue(input() as HTMLInputElement, customReceiver);
+      });
+      await act(async () => {
+        applyBtn()?.click();
+      });
+      expect(container.querySelector('[data-testid="recipient-editor"]')).toBeNull();
+      expect(pill()?.getAttribute("data-custom")).toBe("true");
+      expect(pill()?.textContent).toContain(formatPartyId(customReceiver));
+
+      const cta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+      await act(async () => {
+        cta()?.click();
+      });
+
+      expect(orderRequests).toHaveLength(1);
+      expect(orderRequests[0].receiverPartyId).toBe(customReceiver);
+
+      // Click "Swap again", reset recipient to connected wallet, and confirm receiverPartyId is omitted
+      await act(async () => {
+        cta()?.click();
+      });
+      await act(async () => {
+        editBtn()?.click();
+      });
+      await act(async () => {
+        resetBtn()?.click();
+      });
+      expect(pill()?.getAttribute("data-custom")).toBe("false");
+      expect(pill()?.textContent).toContain(formatPartyId(senderParty));
+
+      await act(async () => {
+        cta()?.click();
+      });
+
+      expect(orderRequests).toHaveLength(2);
+      expect("receiverPartyId" in orderRequests[1]).toBe(false);
     } finally {
       await act(async () => {
         root.unmount();

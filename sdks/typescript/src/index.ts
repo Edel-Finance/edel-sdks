@@ -379,12 +379,20 @@ export class EdelClient {
 
   async createSwapOrder(body: CreateSwapOrderRequest, idempotencyKey?: string): Promise<SwapOrder> {
     const maxSlippageBps = validateMaxSlippageBps(body.maxSlippageBps);
+    const payload: Record<string, unknown> = {
+      ...body,
+      maxSlippageBps,
+    };
+    const trimmedReceiver =
+      typeof body.receiverPartyId === "string" ? body.receiverPartyId.trim() : "";
+    if (trimmedReceiver) {
+      payload.receiverPartyId = trimmedReceiver;
+    } else {
+      delete payload.receiverPartyId;
+    }
     const raw = await this.request<unknown>("/v2/swaps/orders", {
       method: "POST",
-      body: {
-        ...body,
-        maxSlippageBps,
-      },
+      body: payload,
       idempotencyKey,
     });
     return unwrapSwapOrder(raw);
@@ -835,6 +843,8 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
       integratorFeeAmount,
       integratorFeeBps,
     },
+    quotedAtEpochMs:
+      typeof unwrapped.quotedAtEpochMs === "number" ? unwrapped.quotedAtEpochMs : undefined,
     expiresAtEpochMs:
       typeof unwrapped.expiresAtEpochMs === "number"
         ? unwrapped.expiresAtEpochMs
