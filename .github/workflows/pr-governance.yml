@@ -1,0 +1,39 @@
+name: PR Governance
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  require-linked-issue:
+    name: Require linked issue
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify linked issue reference
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          node -e '
+            const labels = JSON.parse(process.env.PR_LABELS || "[]");
+            if (labels.includes("maintainer-hotfix")) {
+              console.log("Bypassing linked issue check due to maintainer-hotfix label.");
+              process.exit(0);
+            }
+
+            const body = process.env.PR_BODY || "";
+            const pattern = /(closes|fixes|resolves|refs)\s+#\d+/i;
+            if (!pattern.test(body)) {
+              console.error(
+                "ERROR: Every pull request must reference an existing GitHub issue " +
+                "(for example: Closes #123, Fixes #123, Resolves #123, or Refs #123).\n" +
+                "Please see CONTRIBUTING.md for contributor requirements."
+              );
+              process.exit(1);
+            }
+
+            console.log("Linked issue reference found.");
+          '
