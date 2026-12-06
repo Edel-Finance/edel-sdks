@@ -177,6 +177,7 @@ function createInteractiveMockClient(): EdelClient {
       const netOut = Math.max(0, grossOut - edelFee - integratorFee);
       const minReceived = netOut * (1 - maxSlippageBps / 10_000);
       const quoteId = `q_sb_${quoteCounter++}`;
+      const now = Date.now();
       const quote: SwapQuote = {
         quoteId,
         fromAsset: body.fromAsset,
@@ -197,7 +198,8 @@ function createInteractiveMockClient(): EdelClient {
           integratorFeeAmount: integratorFee.toFixed(4),
           integratorFeeBps,
         },
-        expiresAtEpochMs: Date.now() + 20_000,
+        quotedAtEpochMs: now,
+        expiresAtEpochMs: now + 20_000,
         ttlSeconds: 20,
       };
       quotes.set(quoteId, quote);

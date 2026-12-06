@@ -1,4 +1,5 @@
 import {
+  type CreateSwapOrderRequest,
   DEFAULT_MAX_SLIPPAGE_BPS,
   DEFAULT_QUOTE_TTL_SECONDS,
   EdelClient,
@@ -56,7 +57,31 @@ export const DEFAULT_SWAP_ASSETS = [
 export const SLIPPAGE_PRESETS_BPS = [100, 200, 300] as const;
 export const DEFAULT_WIDGET_SLIPPAGE_BPS = DEFAULT_MAX_SLIPPAGE_BPS;
 export const DEFAULT_WIDGET_QUOTE_TTL_SECONDS = DEFAULT_QUOTE_TTL_SECONDS;
-export const DEFAULT_QUOTE_HOLD_MS = 20_000;
+const FALLBACK_QUOTE_WINDOW_MS = 20_000;
+
+function resolveQuoteHoldWindow(q: SwapQuote): { expiresAtEpochMs: number; windowMs: number } {
+  if (Number.isFinite(q.expiresAtEpochMs) && q.expiresAtEpochMs > 0) {
+    const windowMs =
+      typeof q.quotedAtEpochMs === "number" &&
+      Number.isFinite(q.quotedAtEpochMs) &&
+      q.expiresAtEpochMs > q.quotedAtEpochMs
+        ? Math.max(1_000, q.expiresAtEpochMs - q.quotedAtEpochMs)
+        : FALLBACK_QUOTE_WINDOW_MS;
+    return { expiresAtEpochMs: q.expiresAtEpochMs, windowMs };
+  }
+  return {
+    expiresAtEpochMs: Date.now() + FALLBACK_QUOTE_WINDOW_MS,
+    windowMs: FALLBACK_QUOTE_WINDOW_MS,
+  };
+}
+
+/** Canonical Canton Network Party ID format: hint::1220 followed by 64 lowercase hex characters. */
+export const CANTON_PARTY_ID_REGEX = /^[A-Za-z0-9._-]+::1220[0-9a-f]{64}$/;
+
+/** Validate whether a string is a canonical Canton Party ID. */
+export function isValidCantonPartyId(value: string): boolean {
+  return CANTON_PARTY_ID_REGEX.test(value.trim());
+}
 
 /**
  * Resolve initial slippage in basis points.
@@ -130,6 +155,8 @@ export interface EdelSwapWidgetProps {
   defaultMaxSlippageBps?: number;
   /** Optional recipient Canton party / address for settlement. */
   recipientAddress?: string;
+  /** Optional custom Canton Party ID to receive swap output. Defaults to the connected wallet party ID. */
+  receiverPartyId?: string;
   /** Optional integrator fee markup in basis points. */
   integratorFeeBps?: number;
   /** Custom label for the primary swap CTA button when connected. Defaults to "Confirm Swap". */
@@ -164,8 +191,6 @@ export interface EdelSwapWidgetProps {
   onOrderSubmitted?: (order: SwapOrder) => void;
   /** Callback fired on quote or execution errors. */
   onError?: (error: Error) => void;
-  /** Minimum hold window in milliseconds between live WebSocket quote updates while browsing. Defaults to 20000 (20s). */
-  quoteHoldMs?: number;
   /** Additional inline styles applied to the root container. */
   style?: CSSProperties;
 }
@@ -921,6 +946,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     defaultToAsset,
     defaultMaxSlippageBps,
     recipientAddress = "",
+    receiverPartyId,
     integratorFeeBps,
     ctaLabel,
     connectLabel,
@@ -938,7 +964,6 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     onSwapComplete,
     onOrderSubmitted,
     onError,
-    quoteHoldMs = DEFAULT_QUOTE_HOLD_MS,
     style,
   } = props;
 
@@ -961,6 +986,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [fromAmount, setFromAmount] = useState<string>("100");
   const [debouncedFromAmount, setDebouncedFromAmount] = useState<string>("100");
   const [recipient] = useState<string>(recipientAddress);
+  const [customReceiverPartyId, setCustomReceiverPartyId] = useState<string>(
+    () => receiverPartyId?.trim() ?? "",
+  );
+  const [recipientEditorOpen, setRecipientEditorOpen] = useState<boolean>(false);
+  const [recipientDraft, setRecipientDraft] = useState<string>("");
+  const [recipientError, setRecipientError] = useState<string | null>(null);
   const [maxSlippageBps, setMaxSlippageBps] = useState<number>(initialSlippage);
   const [customMode, setCustomMode] = useState<boolean>(!isInitialPreset);
   const [customSlippageInput, setCustomSlippageInput] = useState<string>(
@@ -1029,6 +1060,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const canDisconnectWallet = Boolean(
     activePartyId && (!connectedPartyId?.trim() || onWalletDisconnect),
   );
+  const normalizedCustomReceiver = customReceiverPartyId.trim();
+  const effectiveRecipientPartyId = normalizedCustomReceiver || activePartyId || "";
+  const isCustomRecipient = Boolean(
+    normalizedCustomReceiver && normalizedCustomReceiver !== (activePartyId?.trim() ?? ""),
+  );
+
+  // Sync custom recipient when host updates the receiverPartyId prop
+  useEffect(() => {
+    if (receiverPartyId !== undefined) {
+      setCustomReceiverPartyId(receiverPartyId.trim());
+    }
+  }, [receiverPartyId]);
 
   // Close inline Connect Wallet sheet on Escape
   useEffect(() => {
@@ -1162,7 +1205,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       .then((q) => {
         if (cancelled) return;
         baseQuoteRef.current = q;
-        lastQuoteAppliedAtRef.current = Date.now();
+        const hold = resolveQuoteHoldWindow(q);
+        quoteExpiresAtRef.current = hold.expiresAtEpochMs;
+        quoteWindowMsRef.current = hold.windowMs;
         setQuote(q);
         const fallbackTtl = q.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
         const secs = Math.max(0, Math.ceil((q.expiresAtEpochMs - Date.now()) / 1000));
@@ -1209,12 +1254,21 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const fromAmountRef = useRef(fromAmount);
   fromAmountRef.current = fromAmount;
   const baseQuoteRef = useRef<SwapQuote | null>(initialQuote);
-  const lastQuoteAppliedAtRef = useRef<number>(0);
+  const quoteExpiresAtRef = useRef<number>(
+    initialQuote && Number.isFinite(initialQuote.expiresAtEpochMs)
+      ? initialQuote.expiresAtEpochMs
+      : 0,
+  );
+  const quoteWindowMsRef = useRef<number>(
+    initialQuote &&
+      typeof initialQuote.quotedAtEpochMs === "number" &&
+      Number.isFinite(initialQuote.quotedAtEpochMs) &&
+      Number.isFinite(initialQuote.expiresAtEpochMs) &&
+      initialQuote.expiresAtEpochMs > initialQuote.quotedAtEpochMs
+      ? Math.max(1_000, initialQuote.expiresAtEpochMs - initialQuote.quotedAtEpochMs)
+      : FALLBACK_QUOTE_WINDOW_MS,
+  );
   const latestWsFrameRef = useRef<unknown>(null);
-  const effectiveQuoteHoldMs =
-    Number.isFinite(quoteHoldMs) && quoteHoldMs >= 0 ? quoteHoldMs : DEFAULT_QUOTE_HOLD_MS;
-  const quoteHoldMsRef = useRef(effectiveQuoteHoldMs);
-  quoteHoldMsRef.current = effectiveQuoteHoldMs;
 
   // Reset the quote hold window whenever pair, amount, or slippage changes
   useEffect(() => {
@@ -1222,7 +1276,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     void toAsset;
     void fromAmount;
     void maxSlippageBps;
-    lastQuoteAppliedAtRef.current = 0;
+    quoteExpiresAtRef.current = 0;
     latestWsFrameRef.current = null;
   }, [fromAsset, toAsset, fromAmount, maxSlippageBps]);
 
@@ -1257,12 +1311,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           latestWsFrameRef.current = frame;
 
           const now = Date.now();
-          const holdMs = quoteHoldMsRef.current;
-          if (now - lastQuoteAppliedAtRef.current < holdMs) {
+          if (now < quoteExpiresAtRef.current) {
             return;
           }
 
-          lastQuoteAppliedAtRef.current = now;
+          const nextExpiresAt = now + quoteWindowMsRef.current;
+          quoteExpiresAtRef.current = nextExpiresAt;
 
           if (tick.insufficientLiquidity) {
             setQuote(null);
@@ -1281,7 +1335,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             );
             return {
               ...next,
-              expiresAtEpochMs: now + Math.max(holdMs, DEFAULT_QUOTE_HOLD_MS),
+              quotedAtEpochMs: now,
+              expiresAtEpochMs: nextExpiresAt,
             };
           });
         }),
@@ -1490,15 +1545,25 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           integratorFeeBps,
           recipientAddress: recipient || undefined,
         });
+        baseQuoteRef.current = firmQuote;
+        const hold = resolveQuoteHoldWindow(firmQuote);
+        quoteExpiresAtRef.current = hold.expiresAtEpochMs;
+        quoteWindowMsRef.current = hold.windowMs;
         setQuote(firmQuote);
         onQuote?.(firmQuote);
       }
-      const created = await client.createSwapOrder({
+      const orderRequest: CreateSwapOrderRequest = {
         quoteId: firmQuote.quoteId,
-        recipientAddress: recipient || activePartyId || "self",
+        recipientAddress:
+          (isCustomRecipient ? normalizedCustomReceiver : "") ||
+          recipient ||
+          activePartyId ||
+          "self",
         maxSlippageBps,
         integratorId: effectiveIntegratorId,
-      });
+        ...(isCustomRecipient ? { receiverPartyId: normalizedCustomReceiver } : {}),
+      };
+      const created = await client.createSwapOrder(orderRequest);
       const expiryMs = created.expiresAtEpochMs || firmQuote.expiresAtEpochMs;
       const fallbackTtl = firmQuote.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
       const secs = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
@@ -1571,6 +1636,43 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setOrder(null);
     setQuoteError(null);
     setWalletError(null);
+  };
+
+  const handleToggleRecipientEditor = () => {
+    setRecipientEditorOpen((open) => {
+      const nextOpen = !open;
+      if (nextOpen) {
+        setRecipientDraft(customReceiverPartyId);
+        setRecipientError(null);
+      } else {
+        setRecipientError(null);
+      }
+      return nextOpen;
+    });
+  };
+
+  const handleApplyRecipient = () => {
+    const trimmed = recipientDraft.trim();
+    if (!trimmed) {
+      setCustomReceiverPartyId("");
+      setRecipientError(null);
+      setRecipientEditorOpen(false);
+      return;
+    }
+    if (!isValidCantonPartyId(trimmed)) {
+      setRecipientError("Invalid Canton Party ID. Expected hint::1220 followed by 64 hex chars.");
+      return;
+    }
+    setCustomReceiverPartyId(trimmed);
+    setRecipientError(null);
+    setRecipientEditorOpen(false);
+  };
+
+  const handleResetRecipient = () => {
+    setCustomReceiverPartyId("");
+    setRecipientDraft("");
+    setRecipientError(null);
+    setRecipientEditorOpen(false);
   };
 
   const effectiveTtlSeconds = quote?.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
@@ -1839,11 +1941,108 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         <div className="edel-sw-box-wrap">
           <div className="edel-sw-box">
             <div className="edel-sw-label">
-              <span>You receive</span>
+              <span className="edel-sw-label-left">
+                <span>You receive</span>
+                <span
+                  className="edel-sw-recipient-pill"
+                  data-testid="recipient-party-pill"
+                  data-custom={isCustomRecipient ? "true" : "false"}
+                  title={effectiveRecipientPartyId || "Connected wallet recipient"}
+                >
+                  <span className="edel-sw-recipient-text">
+                    {effectiveRecipientPartyId
+                      ? formatPartyId(effectiveRecipientPartyId)
+                      : "Recipient"}
+                  </span>
+                  <button
+                    type="button"
+                    className="edel-sw-recipient-edit-btn"
+                    aria-label="Edit recipient Party ID"
+                    aria-expanded={recipientEditorOpen}
+                    data-testid="edit-recipient-btn"
+                    onClick={handleToggleRecipientEditor}
+                  >
+                    <svg
+                      width="11"
+                      height="11"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path
+                        d="M16.862 3.487a2.25 2.25 0 1 1 3.182 3.182L8.25 18.463 4 19.5l1.037-4.25L16.862 3.487Z"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                </span>
+              </span>
               {quote?.estimatedSeconds !== undefined && (
                 <span className="edel-sw-label-meta">~{quote.estimatedSeconds}s</span>
               )}
             </div>
+            {recipientEditorOpen && (
+              <div
+                className="edel-sw-recipient-editor"
+                data-testid="recipient-editor"
+                data-invalid={recipientError ? "true" : "false"}
+              >
+                <input
+                  type="text"
+                  aria-label="Recipient Canton Party ID"
+                  data-testid="recipient-party-input"
+                  className="edel-sw-recipient-input"
+                  placeholder="Canton Party ID (hint::1220...)"
+                  value={recipientDraft}
+                  onChange={(e) => {
+                    setRecipientDraft(e.target.value);
+                    if (recipientError) setRecipientError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleApplyRecipient();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setRecipientEditorOpen(false);
+                      setRecipientError(null);
+                    }
+                  }}
+                />
+                {recipientError && (
+                  <div
+                    className="edel-sw-recipient-error"
+                    role="alert"
+                    data-testid="recipient-party-error"
+                  >
+                    {recipientError}
+                  </div>
+                )}
+                <div className="edel-sw-recipient-actions">
+                  <button
+                    type="button"
+                    className="edel-sw-recipient-btn edel-sw-recipient-btn-reset"
+                    data-testid="recipient-reset-btn"
+                    onClick={handleResetRecipient}
+                  >
+                    Use wallet
+                  </button>
+                  <button
+                    type="button"
+                    className="edel-sw-recipient-btn edel-sw-recipient-btn-apply"
+                    data-testid="recipient-apply-btn"
+                    onClick={handleApplyRecipient}
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="edel-sw-row">
               <input
                 aria-label="To amount"

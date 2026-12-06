@@ -632,4 +632,34 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     const fromJsonDecoded = fromJson(proto.RealtimeStreamServerMessageSchema, json);
     expect(fromJsonDecoded.message.case).toBe("data");
   });
+
+  test("createSwapOrder serializes receiverPartyId only when provided", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fakeFetch: typeof fetch = (async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return mockJsonResponse({ orderId: "ord_recv_1", status: "quoted" }, 200);
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+    const partyId = `alice::1220${"a".repeat(64)}`;
+
+    await client.createSwapOrder({
+      quoteId: "q_1",
+      recipientAddress: "self",
+      receiverPartyId: partyId,
+    });
+    await client.createSwapOrder({
+      quoteId: "q_2",
+      recipientAddress: "self",
+    });
+    await client.createSwapOrder({
+      quoteId: "q_3",
+      recipientAddress: "self",
+      receiverPartyId: "   ",
+    });
+
+    expect(bodies[0].receiverPartyId).toBe(partyId);
+    expect("receiverPartyId" in bodies[1]).toBe(false);
+    expect("receiverPartyId" in bodies[2]).toBe(false);
+  });
 });

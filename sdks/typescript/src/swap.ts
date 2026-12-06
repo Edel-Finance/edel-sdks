@@ -120,6 +120,8 @@ export interface SwapQuote {
   /** Estimated end-to-end settlement duration in seconds. */
   estimatedSeconds?: number;
   fees: SwapFeeBreakdown;
+  /** Epoch milliseconds when the backend generated this quote. */
+  quotedAtEpochMs?: number;
   expiresAtEpochMs: number;
   /** Quote validity window in seconds (default 20s). */
   ttlSeconds: number;
@@ -128,6 +130,8 @@ export interface SwapQuote {
 export interface CreateSwapOrderRequest {
   quoteId: string;
   recipientAddress: string;
+  /** Optional Canton Party ID to receive swap output. When omitted, defaults to the sender's party. */
+  receiverPartyId?: string;
   refundAddress?: string;
   /** Maximum allowed slippage in basis points (1..5000). Defaults to 100 (1.0%). */
   maxSlippageBps?: number;

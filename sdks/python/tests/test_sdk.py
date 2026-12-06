@@ -269,3 +269,43 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
         seen[2][1]
         == "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=supernova&asset=USDCx"
     )
+
+
+@pytest.mark.asyncio
+async def test_create_swap_order_serializes_receiver_party_id_only_when_provided() -> (
+    None
+):
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"orderId": "ord_recv_py", "status": "quoted"})
+
+    party_id = f"alice::1220{'a' * 64}"
+    async with EdelClient(transport=httpx.MockTransport(handler)) as client:
+        await client.create_swap_order(
+            {
+                "quoteId": "q_1",
+                "recipientAddress": "self",
+                "receiver_party_id": party_id,
+            }
+        )
+        await client.create_swap_order(
+            {
+                "quoteId": "q_2",
+                "recipientAddress": "self",
+                "receiver_party_id": None,
+            }
+        )
+        await client.create_swap_order(
+            {
+                "quoteId": "q_3",
+                "recipientAddress": "self",
+            }
+        )
+
+    assert bodies[0]["receiverPartyId"] == party_id
+    assert "receiver_party_id" not in bodies[0]
+    assert "receiverPartyId" not in bodies[1]
+    assert "receiver_party_id" not in bodies[1]
+    assert "receiverPartyId" not in bodies[2]
