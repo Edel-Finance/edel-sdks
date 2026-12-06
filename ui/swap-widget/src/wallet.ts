@@ -37,6 +37,8 @@ export interface SwapWidgetWalletAdapter {
   connect(): Promise<SwapWidgetWalletAccount>;
   /** Optional disconnect hook. */
   disconnect?(): Promise<void>;
+  /** Optional unlocked wallet balances keyed by normalized asset symbol (e.g. `{ CC: "57.46", USDCx: "120.5" }`). */
+  getBalances?(): Promise<Record<string, string>>;
   /** Optional allocation signing hook invoked before submitting a swap order. */
   signAllocation?(
     instructions: SwapWidgetAllocationInstructions,
