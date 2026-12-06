@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   type CreateSwapOrderRequest,
+  EdelApiError,
   EdelClient,
+  type PrepareSwapPreapprovalRequest,
   type SwapOrder,
   type SwapPair,
   type SwapQuote,
@@ -3456,6 +3458,304 @@ describe("@edel-finance/swap-widget", () => {
 
       expect(signAttempts).toBe(2);
       expect(container.querySelector('[data-testid="swap-settled-view"]')).not.toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("forwards instrumentId, decimals, amountDecimal, and synchronizerId into signAllocation and executes 1-click Enable USDCx Pre-approval flow", async () => {
+    const win = new Window({ url: "https://playground.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const partyId = `alice::1220${"c".repeat(64)}`;
+    let createAttempts = 0;
+    let capturedPrepareReq: PrepareSwapPreapprovalRequest | null = null;
+    let capturedSubmitTx: { payload: unknown; options: unknown } | null = null;
+    let capturedSignInstructions: Record<string, unknown> | null = null;
+
+    const preapprovalPayload = {
+      commands: [{ CreateCommand: { templateId: "Splice.AmuletRules:TransferPreapproval" } }],
+      disclosedContracts: [{ contractId: "00disc_usdcx" }],
+      actAs: [partyId],
+      synchronizerId: "global-domain::1220sync",
+    };
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId };
+      },
+      async signAllocation(instructions) {
+        capturedSignInstructions = instructions as unknown as Record<string, unknown>;
+        return { contractIds: ["cid_alloc_preapproved_1"], expiresAtEpochMs: Date.now() + 300_000 };
+      },
+      async submitTransaction(payload, options) {
+        capturedSubmitTx = { payload, options };
+        return { update_id: "upd_preapproval_ok_1" };
+      },
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => ({
+        ...SAMPLE_QUOTE,
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+      }),
+      async createSwapOrder() {
+        createAttempts += 1;
+        if (createAttempts === 1) {
+          throw new EdelApiError(
+            400,
+            "recipient_preapproval_required",
+            "Recipient party does not have a TransferPreapproval for USDCx.",
+          );
+        }
+        return {
+          ...SAMPLE_ORDER,
+          orderId: "swap_preapproved_1",
+          swapId: "swap_preapproved_1",
+          status: "awaiting_lock" as const,
+          expiresAtEpochMs: Date.now() + 60_000,
+          allocationInstructions: {
+            standardVersion: "v2" as const,
+            interfaceId: "Splice.Api.Token.TransferInstructionV1:TransferFactory",
+            sender: { owner: partyId, provider: null, id: partyId },
+            receiver: { owner: "vault::1220edel", provider: null, id: "vault::1220edel" },
+            asset: "CC",
+            amountAtoms: "10000000000",
+            lockExpiresAtEpochMs: Date.now() + 60_000,
+            memo: "edel-swap:swap_preapproved_1",
+            instrumentId: { admin: "DSO::1220amulet", id: "Amulet" },
+            decimals: 10,
+            amountDecimal: "100.0000000000",
+            synchronizerId: "global-domain::1220sync",
+          },
+        };
+      },
+      async prepareSwapPreapproval(req: PrepareSwapPreapprovalRequest) {
+        capturedPrepareReq = req;
+        return {
+          supported: true,
+          transactionPayload: preapprovalPayload,
+          instructions: null,
+        };
+      },
+      async submitSwapOrder() {
+        return {
+          ...SAMPLE_ORDER,
+          orderId: "swap_preapproved_1",
+          swapId: "swap_preapproved_1",
+          status: "settled" as const,
+          settlementTxHash: "0xpreapproved_settled_1",
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={partyId}
+            businessId="edel-internal"
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      // Attempt 1 fails with recipient_preapproval_required -> renders inline Enable USDCx Pre-approval button
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(createAttempts).toBe(1);
+      const enableBtn = container.querySelector(
+        '[data-testid="enable-preapproval-action"]',
+      ) as HTMLButtonElement | null;
+      expect(enableBtn).not.toBeNull();
+      expect(enableBtn?.textContent).toBe("Enable USDCx Pre-approval");
+
+      // Click 1-click button -> prepareSwapPreapproval -> adapter.submitTransaction -> immediate swap retry -> settled!
+      await act(async () => {
+        enableBtn?.click();
+      });
+
+      expect(capturedPrepareReq).toEqual({
+        partyId,
+        asset: "USDCx",
+        businessId: "edel-internal",
+      });
+      expect(capturedSubmitTx).toEqual({
+        payload: preapprovalPayload,
+        options: {
+          requestLabel: "Enable USDCx Pre-approval",
+          message: "Approve receiving USDCx directly from Edel Swaps",
+        },
+      });
+      expect(createAttempts).toBe(2);
+      expect(capturedSignInstructions?.instrumentId).toEqual({
+        admin: "DSO::1220amulet",
+        id: "Amulet",
+      });
+      expect(capturedSignInstructions?.decimals).toBe(10);
+      expect(capturedSignInstructions?.amountDecimal).toBe("100.0000000000");
+      expect(capturedSignInstructions?.synchronizerId).toBe("global-domain::1220sync");
+      expect(container.querySelector('[data-testid="swap-settled-view"]')).not.toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("shows fallback instructions when prepareSwapPreapproval returns supported: false", async () => {
+    const win = new Window({ url: "https://playground.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const partyId = `alice::1220${"d".repeat(64)}`;
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId };
+      },
+      async submitTransaction() {
+        return {};
+      },
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => ({
+        ...SAMPLE_QUOTE,
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+      }),
+      async createSwapOrder() {
+        throw new Error("Missing TransferPreapproval for recipient");
+      },
+      async prepareSwapPreapproval() {
+        return {
+          supported: false,
+          instructions: "Open your Canton wallet settings and enable USDCx receiving manually.",
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={partyId}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+          />,
+        );
+      });
+
+      const cta = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        cta?.click();
+      });
+
+      const enableBtn = container.querySelector(
+        '[data-testid="enable-preapproval-action"]',
+      ) as HTMLButtonElement | null;
+      expect(enableBtn?.textContent).toBe("Enable USDCx Pre-approval");
+
+      await act(async () => {
+        enableBtn?.click();
+      });
+
+      expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toContain(
+        "Open your Canton wallet settings and enable USDCx receiving manually.",
+      );
+      expect(container.querySelector('[data-testid="enable-preapproval-action"]')).toBeNull();
     } finally {
       await act(async () => {
         root.unmount();

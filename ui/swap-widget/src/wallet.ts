@@ -25,6 +25,11 @@ export interface SwapWidgetWalletAccount {
   address?: string;
 }
 
+export interface SwapWidgetInstrumentId {
+  readonly admin: string;
+  readonly id: string;
+}
+
 export interface SwapWidgetAllocationInstructions {
   swapId: string;
   quoteId: string;
@@ -39,11 +44,34 @@ export interface SwapWidgetAllocationInstructions {
   expiresAtEpochMs?: number;
   /** Optional memo returned by the swap backend. */
   memo?: string;
+  /** Canonical Canton CIP-56 instrument identifier for the input asset. */
+  instrumentId?: SwapWidgetInstrumentId;
+  /** Decimal precision of the input asset on Canton. */
+  decimals?: number;
+  /** Canonical decimal amount string formatted for Canton transfer signing. */
+  amountDecimal?: string;
+  /** Optional Canton synchronizer ID associated with the allocation. */
+  synchronizerId?: string;
 }
 
 export interface SwapWidgetSignedAllocation {
   contractIds: string[];
   expiresAtEpochMs: number;
+}
+
+export interface SwapWidgetTransactionPayload {
+  readonly commands: readonly Record<string, unknown>[];
+  readonly disclosedContracts: readonly unknown[];
+  readonly actAs?: readonly string[];
+  readonly readAs?: readonly string[];
+  readonly synchronizerId?: string;
+  readonly commandId?: string;
+  readonly packageIdSelectionPreference?: readonly string[];
+}
+
+export interface SwapWidgetSubmitTransactionOptions {
+  readonly message?: string;
+  readonly requestLabel?: string;
 }
 
 export interface SwapWidgetWalletAdapter {
@@ -63,6 +91,11 @@ export interface SwapWidgetWalletAdapter {
   signAllocation?(
     instructions: SwapWidgetAllocationInstructions,
   ): Promise<SwapWidgetSignedAllocation>;
+  /** Optional Canton DAML transaction submission hook (e.g. for 1-click TransferPreapproval). */
+  submitTransaction?(
+    payload: SwapWidgetTransactionPayload,
+    options?: SwapWidgetSubmitTransactionOptions,
+  ): Promise<unknown>;
 }
 
 export class SupaWalletNotFoundError extends Error {
@@ -85,13 +118,26 @@ export class LoopWalletNotFoundError extends Error {
   }
 }
 
-interface InjectedCantonProvider {
+export interface Cip103RequestArgs {
+  readonly method: string;
+  readonly params?: Record<string, unknown> | readonly unknown[];
+}
+
+export interface InjectedCantonProvider {
   connect?: () => Promise<unknown>;
   disconnect?: () => Promise<void>;
   signAllocation?: (
     instructions: SwapWidgetAllocationInstructions,
   ) => Promise<SwapWidgetSignedAllocation>;
-  request?: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
+  submitTransaction?: (
+    payload: SwapWidgetTransactionPayload,
+    options?: SwapWidgetSubmitTransactionOptions,
+  ) => Promise<unknown>;
+  submitAndWaitForTransaction?: (
+    payload: SwapWidgetTransactionPayload,
+    options?: SwapWidgetSubmitTransactionOptions,
+  ) => Promise<unknown>;
+  request?: (args: Cip103RequestArgs) => Promise<unknown>;
 }
 
 interface WindowWithCantonProvider {
@@ -101,7 +147,7 @@ interface WindowWithCantonProvider {
   canton?: InjectedCantonProvider;
 }
 
-function getInjectedSupaProvider(): InjectedCantonProvider | null {
+export function getInjectedSupaProvider(): InjectedCantonProvider | null {
   if (typeof globalThis === "undefined") return null;
   const win = (globalThis as { window?: WindowWithCantonProvider }).window;
   if (!win) return null;
@@ -115,20 +161,39 @@ function getInjectedLoopProvider(): InjectedCantonProvider | null {
   return win.loop ?? win.fivenorth ?? win.canton ?? null;
 }
 
-function parseConnectedAccount(raw: unknown): SwapWidgetWalletAccount {
+function tryParseConnectedAccount(raw: unknown): SwapWidgetWalletAccount | null {
   if (typeof raw === "string" && raw.trim().length > 0) {
     return { partyId: raw.trim() };
+  }
+  if (Array.isArray(raw)) {
+    const primary = raw.find(
+      (entry) =>
+        entry && typeof entry === "object" && (entry as Record<string, unknown>).primary === true,
+    );
+    if (primary) {
+      const parsed = tryParseConnectedAccount(primary);
+      if (parsed) return parsed;
+    }
+    for (const entry of raw) {
+      const parsed = tryParseConnectedAccount(entry);
+      if (parsed) return parsed;
+    }
+    return null;
   }
   if (raw && typeof raw === "object") {
     const record = raw as Record<string, unknown>;
     const partyCandidate =
       typeof record.partyId === "string"
         ? record.partyId
-        : typeof record.party === "string"
-          ? record.party
-          : typeof record.address === "string"
-            ? record.address
-            : "";
+        : typeof record.primaryParty === "string"
+          ? record.primaryParty
+          : typeof record.party_id === "string"
+            ? record.party_id
+            : typeof record.party === "string"
+              ? record.party
+              : typeof record.address === "string"
+                ? record.address
+                : "";
     const partyId = partyCandidate.trim();
     if (partyId.length > 0) {
       return {
@@ -136,12 +201,215 @@ function parseConnectedAccount(raw: unknown): SwapWidgetWalletAccount {
         address: typeof record.address === "string" ? record.address.trim() : undefined,
       };
     }
+    if (record.session && typeof record.session === "object") {
+      const fromSession = tryParseConnectedAccount(record.session);
+      if (fromSession) return fromSession;
+    }
+    if (record.account && typeof record.account === "object") {
+      const fromAccount = tryParseConnectedAccount(record.account);
+      if (fromAccount) return fromAccount;
+    }
+    if (Array.isArray(record.accounts)) {
+      const fromAccounts = tryParseConnectedAccount(record.accounts);
+      if (fromAccounts) return fromAccounts;
+    }
   }
-  throw new Error("Supa Wallet returned an invalid account response.");
+  return null;
+}
+
+function isUnsupportedRpcMethodError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /unsupported|unknown method|not implemented|method not found|invalid method/i.test(msg);
 }
 
 /**
- * Built-in Supa Wallet connector that detects `window.supa` or `window.canton`.
+ * Connect to a Canton provider supporting either direct `connect()` or
+ * standard CIP-103 `request({ method: "connect" | "status" | "listAccounts" })`.
+ */
+export async function connectCip103Provider(
+  provider: InjectedCantonProvider,
+  walletLabel = "Supa Wallet",
+): Promise<SwapWidgetWalletAccount> {
+  if (typeof provider.connect === "function") {
+    const res = await provider.connect();
+    const parsed = tryParseConnectedAccount(res);
+    if (parsed) return parsed;
+    if (typeof provider.request !== "function") {
+      throw new Error(`${walletLabel} returned an invalid account response.`);
+    }
+  }
+
+  if (typeof provider.request === "function") {
+    let connectRes: unknown;
+    try {
+      connectRes = await provider.request({ method: "connect" });
+    } catch (err) {
+      if (!isUnsupportedRpcMethodError(err)) {
+        throw err;
+      }
+      connectRes = await provider.request({ method: "canton_connect" });
+    }
+    const parsedConnect = tryParseConnectedAccount(connectRes);
+    if (parsedConnect) return parsedConnect;
+
+    // CIP-103 connect() may return { isConnected: true } without partyId; query status / listAccounts
+    for (const method of ["status", "listAccounts"] as const) {
+      try {
+        const res = await provider.request({ method });
+        const parsed = tryParseConnectedAccount(res);
+        if (parsed) return parsed;
+      } catch {
+        // Ignore unsupported optional discovery methods
+      }
+    }
+
+    throw new Error(`${walletLabel} returned an invalid account response.`);
+  }
+
+  throw new Error(`${walletLabel} provider does not expose a connect or CIP-103 request method.`);
+}
+
+function buildCip103ExecuteParams(
+  payload: SwapWidgetTransactionPayload,
+  options?: SwapWidgetSubmitTransactionOptions,
+): Record<string, unknown> {
+  return {
+    commands: [...payload.commands],
+    disclosedContracts: [...payload.disclosedContracts],
+    ...(payload.commandId ? { commandId: payload.commandId } : {}),
+    ...(payload.actAs ? { actAs: [...payload.actAs] } : {}),
+    ...(payload.readAs ? { readAs: [...payload.readAs] } : {}),
+    ...(payload.synchronizerId ? { synchronizerId: payload.synchronizerId } : {}),
+    ...(payload.packageIdSelectionPreference
+      ? { packageIdSelectionPreference: [...payload.packageIdSelectionPreference] }
+      : {}),
+    ...(options?.message ? { message: options.message } : {}),
+    ...(options?.requestLabel ? { requestLabel: options.requestLabel } : {}),
+  };
+}
+
+/**
+ * Submit a Canton DAML transaction payload through a direct provider method or
+ * standard CIP-103 `request({ method: "prepareExecute", params })`.
+ */
+export async function submitCip103Transaction(
+  provider: InjectedCantonProvider,
+  payload: SwapWidgetTransactionPayload,
+  options?: SwapWidgetSubmitTransactionOptions,
+): Promise<unknown> {
+  if (typeof provider.submitAndWaitForTransaction === "function") {
+    return provider.submitAndWaitForTransaction(payload, options);
+  }
+  if (typeof provider.submitTransaction === "function") {
+    return provider.submitTransaction(payload, options);
+  }
+  if (typeof provider.request === "function") {
+    return provider.request({
+      method: "prepareExecute",
+      params: buildCip103ExecuteParams(payload, options),
+    });
+  }
+  throw new Error("Connected Canton wallet provider does not support transaction submission.");
+}
+
+function extractEmbeddedPayload(
+  instructions: SwapWidgetAllocationInstructions,
+): SwapWidgetTransactionPayload | null {
+  const record = instructions as unknown as Record<string, unknown>;
+  const candidate = record.transactionPayload ?? record.damlTransactionPayload;
+  if (!candidate || typeof candidate !== "object") return null;
+  const payload = candidate as Partial<SwapWidgetTransactionPayload>;
+  if (!Array.isArray(payload.commands) || !Array.isArray(payload.disclosedContracts)) {
+    return null;
+  }
+  return payload as SwapWidgetTransactionPayload;
+}
+
+function parseAllocationResultFromProvider(
+  res: unknown,
+  fallbackExpiresAtEpochMs?: number,
+): SwapWidgetSignedAllocation {
+  const defaultExpiry =
+    typeof fallbackExpiresAtEpochMs === "number" && Number.isFinite(fallbackExpiresAtEpochMs)
+      ? fallbackExpiresAtEpochMs
+      : Date.now() + 60_000;
+  if (typeof res === "string" && res.trim().length > 0) {
+    return { contractIds: [res.trim()], expiresAtEpochMs: defaultExpiry };
+  }
+  if (res && typeof res === "object") {
+    const record = res as Record<string, unknown>;
+    const expiresAtEpochMs =
+      typeof record.expiresAtEpochMs === "number" && Number.isFinite(record.expiresAtEpochMs)
+        ? record.expiresAtEpochMs
+        : defaultExpiry;
+    if (Array.isArray(record.contractIds) && record.contractIds.length > 0) {
+      return {
+        contractIds: record.contractIds.map(String),
+        expiresAtEpochMs,
+      };
+    }
+    const idCandidate =
+      typeof record.contractId === "string"
+        ? record.contractId
+        : typeof record.contract_id === "string"
+          ? record.contract_id
+          : typeof record.updateId === "string"
+            ? record.updateId
+            : typeof record.update_id === "string"
+              ? record.update_id
+              : typeof record.commandId === "string"
+                ? record.commandId
+                : typeof record.command_id === "string"
+                  ? record.command_id
+                  : "";
+    if (idCandidate.trim().length > 0) {
+      return {
+        contractIds: [idCandidate.trim()],
+        expiresAtEpochMs,
+      };
+    }
+  }
+  return {
+    contractIds: [],
+    expiresAtEpochMs: defaultExpiry,
+  };
+}
+
+/**
+ * Sign a swap allocation via direct `signAllocation()`, embedded DAML payload
+ * via CIP-103 `prepareExecute`, or `canton_signAllocation` RPC.
+ */
+export async function signCip103Allocation(
+  provider: InjectedCantonProvider,
+  instructions: SwapWidgetAllocationInstructions,
+): Promise<SwapWidgetSignedAllocation> {
+  if (typeof provider.signAllocation === "function") {
+    return provider.signAllocation(instructions);
+  }
+  const embeddedPayload = extractEmbeddedPayload(instructions);
+  if (embeddedPayload) {
+    const res = await submitCip103Transaction(provider, embeddedPayload, {
+      requestLabel: `Swap ${instructions.fromAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
+      message: `Approve allocation for Edel swap ${instructions.swapId}`,
+    });
+    return parseAllocationResultFromProvider(res, instructions.expiresAtEpochMs);
+  }
+  if (typeof provider.request === "function") {
+    const res = await provider.request({
+      method: "canton_signAllocation",
+      params: [instructions],
+    });
+    return parseAllocationResultFromProvider(res, instructions.expiresAtEpochMs);
+  }
+  return {
+    contractIds: [],
+    expiresAtEpochMs: instructions.expiresAtEpochMs ?? Date.now() + 60_000,
+  };
+}
+
+/**
+ * Built-in Supa Wallet connector that detects `window.supa` or `window.canton`
+ * (supporting both direct host methods and standard CIP-103 dApp RPC).
  * Throws `SupaWalletNotFoundError` (with `installUrl: "https://supanova.app"`)
  * when no injected provider is present.
  */
@@ -155,20 +423,22 @@ export function createSupaWalletAdapter(): SwapWidgetWalletAdapter {
       if (!provider) {
         throw new SupaWalletNotFoundError();
       }
-      if (typeof provider.connect === "function") {
-        const res = await provider.connect();
-        return parseConnectedAccount(res);
+      if (typeof provider.connect !== "function" && typeof provider.request !== "function") {
+        throw new SupaWalletNotFoundError();
       }
-      if (typeof provider.request === "function") {
-        const res = await provider.request({ method: "canton_connect" });
-        return parseConnectedAccount(res);
-      }
-      throw new SupaWalletNotFoundError();
+      return connectCip103Provider(provider, "Supa Wallet");
     },
     async disconnect(): Promise<void> {
       const provider = getInjectedSupaProvider();
-      if (provider && typeof provider.disconnect === "function") {
+      if (!provider) return;
+      if (typeof provider.disconnect === "function") {
         await provider.disconnect();
+      } else if (typeof provider.request === "function") {
+        try {
+          await provider.request({ method: "disconnect" });
+        } catch {
+          // Ignore unsupported disconnect RPC
+        }
       }
     },
     async signAllocation(
@@ -178,28 +448,17 @@ export function createSupaWalletAdapter(): SwapWidgetWalletAdapter {
       if (!provider) {
         throw new SupaWalletNotFoundError();
       }
-      if (typeof provider.signAllocation === "function") {
-        return provider.signAllocation(instructions);
+      return signCip103Allocation(provider, instructions);
+    },
+    async submitTransaction(
+      payload: SwapWidgetTransactionPayload,
+      options?: SwapWidgetSubmitTransactionOptions,
+    ): Promise<unknown> {
+      const provider = getInjectedSupaProvider();
+      if (!provider) {
+        throw new SupaWalletNotFoundError();
       }
-      if (typeof provider.request === "function") {
-        const res = await provider.request({
-          method: "canton_signAllocation",
-          params: [instructions],
-        });
-        if (res && typeof res === "object") {
-          const record = res as Partial<SwapWidgetSignedAllocation>;
-          if (Array.isArray(record.contractIds) && typeof record.expiresAtEpochMs === "number") {
-            return {
-              contractIds: record.contractIds.map(String),
-              expiresAtEpochMs: record.expiresAtEpochMs,
-            };
-          }
-        }
-      }
-      return {
-        contractIds: [],
-        expiresAtEpochMs: Date.now() + 60_000,
-      };
+      return submitCip103Transaction(provider, payload, options);
     },
   };
 }
@@ -220,15 +479,10 @@ export function createLoopWalletAdapter(): SwapWidgetWalletAdapter {
       if (!provider) {
         throw new LoopWalletNotFoundError();
       }
-      if (typeof provider.connect === "function") {
-        const res = await provider.connect();
-        return parseConnectedAccount(res);
+      if (typeof provider.connect !== "function" && typeof provider.request !== "function") {
+        throw new LoopWalletNotFoundError();
       }
-      if (typeof provider.request === "function") {
-        const res = await provider.request({ method: "canton_connect" });
-        return parseConnectedAccount(res);
-      }
-      throw new LoopWalletNotFoundError();
+      return connectCip103Provider(provider, "Loop");
     },
     async disconnect(): Promise<void> {
       const provider = getInjectedLoopProvider();
@@ -243,28 +497,17 @@ export function createLoopWalletAdapter(): SwapWidgetWalletAdapter {
       if (!provider) {
         throw new LoopWalletNotFoundError();
       }
-      if (typeof provider.signAllocation === "function") {
-        return provider.signAllocation(instructions);
+      return signCip103Allocation(provider, instructions);
+    },
+    async submitTransaction(
+      payload: SwapWidgetTransactionPayload,
+      options?: SwapWidgetSubmitTransactionOptions,
+    ): Promise<unknown> {
+      const provider = getInjectedLoopProvider();
+      if (!provider) {
+        throw new LoopWalletNotFoundError();
       }
-      if (typeof provider.request === "function") {
-        const res = await provider.request({
-          method: "canton_signAllocation",
-          params: [instructions],
-        });
-        if (res && typeof res === "object") {
-          const record = res as Partial<SwapWidgetSignedAllocation>;
-          if (Array.isArray(record.contractIds) && typeof record.expiresAtEpochMs === "number") {
-            return {
-              contractIds: record.contractIds.map(String),
-              expiresAtEpochMs: record.expiresAtEpochMs,
-            };
-          }
-        }
-      }
-      return {
-        contractIds: [],
-        expiresAtEpochMs: Date.now() + 60_000,
-      };
+      return submitCip103Transaction(provider, payload, options);
     },
   };
 }
