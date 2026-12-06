@@ -343,3 +343,63 @@ async def test_create_swap_order_serializes_strict_rest_contract() -> None:
     assert "receiverPartyId" not in bodies[1]
     assert "receiver_party_id" not in bodies[1]
     assert "receiverPartyId" not in bodies[2]
+
+
+@pytest.mark.asyncio
+async def test_business_id_maps_to_integrator_id_and_takes_precedence() -> None:
+    captured_bodies: list[dict[str, Any]] = []
+    captured_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_urls.append(str(request.url))
+        if request.content:
+            captured_bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"ok": True})
+
+    async with EdelClient(transport=httpx.MockTransport(handler)) as client:
+        await client.get_swap_quote(
+            {
+                "fromAsset": "CC",
+                "toAsset": "USDCx",
+                "fromAmount": "10",
+                "business_id": "edel-internal",
+                "integrator_id": "legacy-partner",
+            }
+        )
+        await client.get_swap_quote(
+            {
+                "fromAsset": "CC",
+                "toAsset": "USDCx",
+                "fromAmount": "10",
+                "integrator_id": "legacy-partner",
+            }
+        )
+        await client.create_swap_order(
+            {
+                "quoteId": "q_biz",
+                "senderPartyId": "self",
+                "business_id": "edel-internal",
+                "integrator_id": "legacy-partner",
+            }
+        )
+        await client.get_swap_earnings(
+            business_id="edel-internal",
+            integrator_id="legacy-partner",
+            asset="USDCx",
+        )
+
+    assert captured_bodies[0]["integratorId"] == "edel-internal"
+    assert "business_id" not in captured_bodies[0]
+    assert "businessId" not in captured_bodies[0]
+    assert "integrator_id" not in captured_bodies[0]
+
+    assert captured_bodies[1]["integratorId"] == "legacy-partner"
+    assert "integrator_id" not in captured_bodies[1]
+
+    assert captured_bodies[2]["integratorId"] == "edel-internal"
+    assert "business_id" not in captured_bodies[2]
+
+    assert (
+        captured_urls[3]
+        == "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=edel-internal&asset=USDCx"
+    )

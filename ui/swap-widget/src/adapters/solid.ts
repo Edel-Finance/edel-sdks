@@ -71,6 +71,7 @@ export function edelSwapWidget(
 export interface EdelSwapWidgetSolidIntrinsicAttributes {
   network?: EdelNetwork;
   theme?: SwapWidgetTheme;
+  "business-id"?: string;
   "integrator-id"?: string;
   "partner-id"?: string;
   from?: string;

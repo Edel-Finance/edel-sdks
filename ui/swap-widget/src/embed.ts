@@ -7,9 +7,11 @@ import { EdelSwapWidget, type EdelSwapWidgetProps } from "./widget.js";
 export interface SwapWidgetEmbedOptions {
   /** Target Edel network (MainNet or TestNet). Defaults to "mainnet". */
   network?: EdelNetwork;
-  /** Partner or integrator identifier for fee attribution. */
+  /** Business / partner identifier for fee attribution. */
+  businessId?: string;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string;
-  /** Backwards-compatible alias for integratorId. */
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   partnerId?: string;
   /** Default input asset symbol (for example "CC"). */
   defaultFrom?: string;
@@ -136,8 +138,12 @@ export function buildSwapWidgetUrl(options: SwapWidgetEmbedOptions = {}): string
     throw new RangeError("embedOrigin must not contain credentials or userinfo.");
   }
   url.searchParams.set("network", network);
-  const integrator = options.integratorId ?? options.partnerId;
-  if (integrator) url.searchParams.set("integratorId", integrator);
+  if (options.businessId) {
+    url.searchParams.set("businessId", options.businessId);
+  } else {
+    const integrator = options.integratorId ?? options.partnerId;
+    if (integrator) url.searchParams.set("integratorId", integrator);
+  }
   if (options.defaultFrom) url.searchParams.set("from", options.defaultFrom);
   if (options.defaultTo) url.searchParams.set("to", options.defaultTo);
   if (options.theme) url.searchParams.set("theme", options.theme);
@@ -309,8 +315,13 @@ function readElementAttributeProps(el: HTMLElement): Partial<EdelSwapWidgetProps
     network: networkAttr === "testnet" ? "testnet" : "mainnet",
     theme: themeAttr === "light" ? "light" : "dark",
   };
-  const integratorId = el.getAttribute("integrator-id") ?? el.getAttribute("partner-id");
-  if (integratorId) props.integratorId = integratorId;
+  const businessId = el.getAttribute("business-id");
+  if (businessId) {
+    props.businessId = businessId;
+  } else {
+    const integratorId = el.getAttribute("integrator-id") ?? el.getAttribute("partner-id");
+    if (integratorId) props.integratorId = integratorId;
+  }
   const defaultFrom = el.getAttribute("from");
   if (defaultFrom) props.defaultFrom = defaultFrom;
   const defaultTo = el.getAttribute("to");
@@ -352,6 +363,7 @@ export function registerEdelSwapWidgetElement(
     static get observedAttributes(): string[] {
       return [
         "network",
+        "business-id",
         "integrator-id",
         "partner-id",
         "from",

@@ -207,6 +207,10 @@ pub struct SwapQuoteRequest {
     pub max_slippage_bps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slippage_bps: Option<u32>,
+    /// Business / integrator identifier for fee attribution; serialized as `integratorId` on the wire.
+    #[serde(default, skip_serializing)]
+    pub business_id: Option<String>,
+    /// Backwards-compatible alias for `business_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrator_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -255,6 +259,10 @@ pub struct CreateSwapOrderRequest {
     pub max_slippage_bps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_amount_out_atoms: Option<String>,
+    /// Business / integrator identifier for fee attribution; serialized as `integratorId` on the wire.
+    #[serde(default, skip_serializing)]
+    pub business_id: Option<String>,
+    /// Backwards-compatible alias for `business_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integrator_id: Option<String>,
     /// Deprecated: unused by the strict v2 swaps API; never serialized on the wire.
@@ -279,6 +287,7 @@ pub struct SubmitSwapOrderRequest {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwapEarningsQuery {
+    pub business_id: Option<String>,
     pub integrator_id: Option<String>,
     pub from_epoch_ms: Option<u64>,
     pub to_epoch_ms: Option<u64>,
@@ -444,6 +453,18 @@ impl EdelClient {
         let mut normalized = req.clone();
         let bps = validate_max_slippage_bps(req.max_slippage_bps.or(req.slippage_bps))?;
         normalized.max_slippage_bps = Some(bps);
+        normalized.integrator_id = req
+            .business_id
+            .as_deref()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                req.integrator_id
+                    .as_deref()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            });
+        normalized.business_id = None;
         self.request(
             Method::POST,
             "/v2/swaps/quotes",
@@ -485,10 +506,16 @@ impl EdelClient {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
         let integrator_id = req
-            .integrator_id
+            .business_id
             .as_deref()
             .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                req.integrator_id
+                    .as_deref()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            });
 
         let normalized = CreateSwapOrderRequest {
             quote_id: req.quote_id.clone(),
@@ -498,6 +525,7 @@ impl EdelClient {
             receiver_party_id,
             max_slippage_bps: Some(bps),
             min_amount_out_atoms,
+            business_id: None,
             integrator_id,
             refund_address: None,
             client_order_id: None,
@@ -564,7 +592,13 @@ impl EdelClient {
         let mut path = "/v2/swaps/earnings".to_string();
         if let Some(q) = query {
             let mut params: Vec<String> = Vec::new();
-            if let Some(ref id) = q.integrator_id {
+            let resolved_integrator_id = q
+                .business_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .or(q.integrator_id.as_deref());
+            if let Some(id) = resolved_integrator_id {
                 params.push(format!("integratorId={}", percent_encode_component(id)));
             }
             if let Some(from) = q.from_epoch_ms {
@@ -1151,5 +1185,90 @@ mod tests {
         let without_json = serde_json::to_value(&without_receiver).unwrap();
         assert!(without_json.get("receiverPartyId").is_none());
         assert!(without_json.get("recipientAddress").is_none());
+    }
+
+    #[tokio::test]
+    async fn business_id_serializes_as_integrator_id_and_takes_precedence() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut captured: Vec<(String, String)> = Vec::new();
+            for _ in 0..3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("").to_string();
+                let body = req.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                captured.push((first_line, body));
+                let resp_body = r#"{"ok":true}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+            captured
+        });
+
+        let client = EdelClient::new(EdelClientConfig {
+            base_url: Some(format!("http://{addr}")),
+            ..Default::default()
+        });
+
+        client
+            .get_swap_quote(
+                &SwapQuoteRequest {
+                    from_asset: "CC".to_string(),
+                    to_asset: "USDCx".to_string(),
+                    from_amount: "10".to_string(),
+                    business_id: Some("edel-internal".to_string()),
+                    integrator_id: Some("legacy-partner".to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+
+        client
+            .create_swap_order(
+                &CreateSwapOrderRequest {
+                    quote_id: "q_biz_1".to_string(),
+                    sender_party_id: "self".to_string(),
+                    business_id: Some("edel-internal".to_string()),
+                    integrator_id: Some("legacy-partner".to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+
+        client
+            .get_swap_earnings(Some(&SwapEarningsQuery {
+                business_id: Some("edel-internal".to_string()),
+                integrator_id: Some("legacy-partner".to_string()),
+                asset: Some("USDCx".to_string()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+
+        let captured = server.await.unwrap();
+        let quote_json: Value = serde_json::from_str(&captured[0].1).unwrap();
+        assert_eq!(quote_json["integratorId"], "edel-internal");
+        assert!(quote_json.get("businessId").is_none());
+
+        let order_json: Value = serde_json::from_str(&captured[1].1).unwrap();
+        assert_eq!(order_json["integratorId"], "edel-internal");
+        assert!(order_json.get("businessId").is_none());
+
+        assert_eq!(
+            captured[2].0,
+            "GET /v2/swaps/earnings?integratorId=edel-internal&asset=USDCx HTTP/1.1"
+        );
     }
 }

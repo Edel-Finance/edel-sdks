@@ -531,7 +531,7 @@ export const ReactDark: Story = {
   args: {
     theme: "dark",
     network: "mainnet",
-    integratorId: "supernova",
+    businessId: "edel-internal",
     defaultFrom: "CC",
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
@@ -548,7 +548,7 @@ export const ReactLight: Story = {
   args: {
     theme: "light",
     network: "mainnet",
-    integratorId: "loop",
+    businessId: "edel-internal",
     defaultFrom: "CC",
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
@@ -585,7 +585,7 @@ export const LiveMainNetQuotes: Story = {
   args: {
     theme: "dark",
     network: "mainnet",
-    integratorId: "edel-storybook",
+    businessId: "edel-internal",
     defaultFrom: "CC",
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
@@ -598,7 +598,7 @@ export const LiveTestNetQuotes: Story = {
   args: {
     theme: "dark",
     network: "testnet",
-    integratorId: "edel-storybook",
+    businessId: "edel-internal",
     defaultFrom: "CC",
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
@@ -613,7 +613,7 @@ import { vEdelSwapWidget } from "@edel-finance/swap-widget/vue";
 const swapProps = {
   network: "mainnet" as const,
   theme: "dark" as const,
-  integratorId: "supernova",
+  businessId: "edel-internal",
   defaultFrom: "NVDAe",
   defaultTo: "USDCx",
   defaultMaxSlippageBps: 100,
@@ -634,7 +634,7 @@ function Vue3AdapterDemo() {
       value: {
         theme: "dark",
         network: "mainnet",
-        integratorId: "vue-partner",
+        businessId: "edel-internal",
         defaultFrom: "NVDAe",
         defaultTo: "USDCx",
         defaultMaxSlippageBps: 100,
@@ -670,7 +670,7 @@ const SVELTE_SNIPPET = `<script lang="ts">
   let swapProps = $state({
     network: "mainnet" as const,
     theme: "dark" as const,
-    integratorId: "loop",
+    businessId: "edel-internal",
     defaultFrom: "SPYe",
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
@@ -688,7 +688,7 @@ function Svelte5AdapterDemo() {
     const action = svelteSwapWidgetAction(el, {
       theme: "dark",
       network: "mainnet",
-      integratorId: "svelte-partner",
+      businessId: "edel-internal",
       defaultFrom: "SPYe",
       defaultTo: "USDCx",
       defaultMaxSlippageBps: 100,
@@ -733,7 +733,7 @@ export class EdelSwapComponent implements AfterViewInit, OnDestroy {
     this.widget.attach(this.host.nativeElement, {
       network: "mainnet",
       theme: "dark",
-      integratorId: "angular-partner",
+      businessId: "edel-internal",
       defaultFrom: "EDELx",
       defaultTo: "USDCx",
     });
@@ -754,7 +754,7 @@ function AngularAdapterDemo() {
     controller.attach(el, {
       theme: "dark",
       network: "mainnet",
-      integratorId: "angular-partner",
+      businessId: "edel-internal",
       defaultFrom: "EDELx",
       defaultTo: "USDCx",
       defaultMaxSlippageBps: 100,
@@ -790,7 +790,7 @@ export function EdelSwapPanel() {
   const widget = createSolidSwapWidget({
     network: "mainnet",
     theme: "dark",
-    integratorId: "solid-partner",
+    businessId: "edel-internal",
     defaultFrom: "QQQe",
     defaultTo: "USDCx",
     defaultMaxSlippageBps: 100,
@@ -809,7 +809,7 @@ function SolidJSAdapterDemo() {
     const handle = createSolidSwapWidget({
       theme: "dark",
       network: "mainnet",
-      integratorId: "solid-partner",
+      businessId: "edel-internal",
       defaultFrom: "QQQe",
       defaultTo: "USDCx",
       defaultMaxSlippageBps: 100,
@@ -851,7 +851,7 @@ function WebComponentDemo() {
     const el = document.createElement(EDEL_SWAP_WIDGET_TAG) as EdelSwapWidgetElement;
     el.setAttribute("network", "mainnet");
     el.setAttribute("theme", "dark");
-    el.setAttribute("integrator-id", "shadow-dom-partner");
+    el.setAttribute("business-id", "edel-internal");
     el.setAttribute("from", "CC");
     el.setAttribute("to", "USDCx");
     el.setAttribute("max-slippage-bps", "100");

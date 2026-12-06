@@ -41,6 +41,7 @@ export interface VueSwapWidgetComponentDefinition {
 }
 
 const VUE_PROP_NAMES: readonly (keyof EdelSwapWidgetProps)[] = [
+  "businessId",
   "integratorId",
   "partnerId",
   "theme",

@@ -366,8 +366,14 @@ export class EdelClient {
       amountAtoms,
       maxSlippageBps,
     };
-    if (body.integratorId) {
-      payload.integratorId = body.integratorId;
+    const resolvedIntegratorId =
+      typeof body.businessId === "string" && body.businessId.trim().length > 0
+        ? body.businessId.trim()
+        : typeof body.integratorId === "string" && body.integratorId.trim().length > 0
+          ? body.integratorId.trim()
+          : undefined;
+    if (resolvedIntegratorId) {
+      payload.integratorId = resolvedIntegratorId;
     }
     if (body.integratorFeeBps !== undefined) {
       payload.integratorFeeBps = body.integratorFeeBps;
@@ -403,8 +409,14 @@ export class EdelClient {
     if (typeof body.minAmountOutAtoms === "string" && body.minAmountOutAtoms.trim().length > 0) {
       payload.minAmountOutAtoms = body.minAmountOutAtoms.trim();
     }
-    if (typeof body.integratorId === "string" && body.integratorId.trim().length > 0) {
-      payload.integratorId = body.integratorId.trim();
+    const resolvedIntegratorId =
+      typeof body.businessId === "string" && body.businessId.trim().length > 0
+        ? body.businessId.trim()
+        : typeof body.integratorId === "string" && body.integratorId.trim().length > 0
+          ? body.integratorId.trim()
+          : undefined;
+    if (resolvedIntegratorId) {
+      payload.integratorId = resolvedIntegratorId;
     }
     const raw = await this.request<unknown>("/v2/swaps/orders", {
       method: "POST",
@@ -451,10 +463,14 @@ export class EdelClient {
   }
 
   getSwapEarnings(query?: SwapEarningsQuery): Promise<SwapEarningsResponse> {
+    const resolvedIntegratorId =
+      typeof query?.businessId === "string" && query.businessId.trim().length > 0
+        ? query.businessId.trim()
+        : query?.integratorId;
     return this.request<SwapEarningsResponse>("/v2/swaps/earnings", {
       query: query
         ? {
-            integratorId: query.integratorId,
+            integratorId: resolvedIntegratorId,
             fromEpochMs: query.fromEpochMs,
             toEpochMs: query.toEpochMs,
             asset: query.asset,

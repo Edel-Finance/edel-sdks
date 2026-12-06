@@ -82,12 +82,27 @@ def validate_max_slippage_bps(bps: int | None = None) -> int:
     return effective
 
 
+def _resolve_integrator_id(body: dict[str, Any]) -> str | None:
+    for key in ("businessId", "business_id", "integratorId", "integrator_id"):
+        raw = body.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
 def _with_default_slippage(body: dict[str, Any]) -> dict[str, Any]:
     raw_bps = body.get("maxSlippageBps")
     if raw_bps is None:
         raw_bps = body.get("slippageBps")
-    normalized = dict(body)
+    normalized = {
+        k: v
+        for k, v in body.items()
+        if k not in ("businessId", "business_id", "integrator_id", "integratorId")
+    }
     normalized["maxSlippageBps"] = validate_max_slippage_bps(raw_bps)
+    resolved_integrator = _resolve_integrator_id(body)
+    if resolved_integrator is not None:
+        normalized["integratorId"] = resolved_integrator
     return normalized
 
 
@@ -136,11 +151,9 @@ def _normalize_create_swap_order_body(
         raw_min_out = body.get("min_amount_out_atoms")
     if isinstance(raw_min_out, str) and raw_min_out.strip():
         payload["minAmountOutAtoms"] = raw_min_out.strip()
-    raw_integrator = body.get("integratorId")
-    if raw_integrator is None:
-        raw_integrator = body.get("integrator_id")
-    if isinstance(raw_integrator, str) and raw_integrator.strip():
-        payload["integratorId"] = raw_integrator.strip()
+    resolved_integrator = _resolve_integrator_id(body)
+    if resolved_integrator is not None:
+        payload["integratorId"] = resolved_integrator
     return payload, effective_idem
 
 
@@ -451,16 +464,22 @@ class EdelClient:
     async def get_swap_earnings(
         self,
         *,
+        business_id: str | None = None,
         integrator_id: str | None = None,
         from_epoch_ms: int | None = None,
         to_epoch_ms: int | None = None,
         asset: str | None = None,
     ) -> Any:
+        resolved_integrator = (
+            business_id.strip()
+            if isinstance(business_id, str) and business_id.strip()
+            else integrator_id
+        )
         return await self.request(
             "GET",
             "/v2/swaps/earnings",
             params={
-                "integratorId": integrator_id,
+                "integratorId": resolved_integrator,
                 "fromEpochMs": from_epoch_ms,
                 "toEpochMs": to_epoch_ms,
                 "asset": asset,
@@ -640,16 +659,22 @@ class SyncEdelClient:
     def get_swap_earnings(
         self,
         *,
+        business_id: str | None = None,
         integrator_id: str | None = None,
         from_epoch_ms: int | None = None,
         to_epoch_ms: int | None = None,
         asset: str | None = None,
     ) -> Any:
+        resolved_integrator = (
+            business_id.strip()
+            if isinstance(business_id, str) and business_id.strip()
+            else integrator_id
+        )
         return self.request(
             "GET",
             "/v2/swaps/earnings",
             params={
-                "integratorId": integrator_id,
+                "integratorId": resolved_integrator,
                 "fromEpochMs": from_epoch_ms,
                 "toEpochMs": to_epoch_ms,
                 "asset": asset,
