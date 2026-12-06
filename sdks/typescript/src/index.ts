@@ -715,6 +715,12 @@ function normalizeSwapPair(raw: unknown): SwapPair {
   const quoteSymbol = typeof entry.quoteAsset === "string" ? entry.quoteAsset : "";
   const minAtoms = typeof entry.minQuantityAtoms === "string" ? entry.minQuantityAtoms : "0";
   const maxAtoms = typeof entry.maxSellBaseAtoms === "string" ? entry.maxSellBaseAtoms : "0";
+  const networkFeeAtoms =
+    typeof entry.networkFeeAtoms === "string" ? entry.networkFeeAtoms : undefined;
+  const networkFeeAsset =
+    typeof entry.networkFeeAsset === "string" && entry.networkFeeAsset.trim().length > 0
+      ? entry.networkFeeAsset.trim()
+      : quoteSymbol || undefined;
   return {
     pairId:
       typeof entry.pairId === "string" && entry.pairId.length > 0
@@ -734,6 +740,10 @@ function normalizeSwapPair(raw: unknown): SwapPair {
     },
     minFromAmount: atomsToDecimal(minAtoms),
     maxFromAmount: atomsToDecimal(maxAtoms),
+    minQuantityAtoms:
+      typeof entry.minQuantityAtoms === "string" ? entry.minQuantityAtoms : undefined,
+    networkFeeAtoms,
+    networkFeeAsset,
     active: entry.active !== false && entry.halted !== true,
   };
 }

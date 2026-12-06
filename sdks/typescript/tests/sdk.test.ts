@@ -326,6 +326,7 @@ describe("EdelClient core & typed REST methods", () => {
               halted: false,
               minQuantityAtoms: "100000000",
               maxSellBaseAtoms: "364342700000000",
+              networkFeeAtoms: "150000000",
             },
           ],
         });
@@ -369,6 +370,9 @@ describe("EdelClient core & typed REST methods", () => {
     expect(pairs[0].fromAsset.symbol).toBe("CC");
     expect(pairs[0].toAsset.symbol).toBe("USDCx");
     expect(pairs[0].minFromAmount).toBe("1");
+    expect(pairs[0].minQuantityAtoms).toBe("100000000");
+    expect(pairs[0].networkFeeAtoms).toBe("150000000");
+    expect(pairs[0].networkFeeAsset).toBe("USDCx");
 
     const quote = await client.getSwapQuote({
       fromAsset: "CC",
