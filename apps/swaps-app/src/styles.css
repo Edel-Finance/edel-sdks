@@ -5,11 +5,11 @@
   --edel-surface-elevated: #111917;
   --edel-border: rgba(255, 255, 255, 0.08);
   --edel-border-strong: rgba(255, 255, 255, 0.14);
-  --edel-accent: #1dd384;
-  --edel-accent-hover: #24e08f;
-  --edel-accent-soft: rgba(29, 211, 132, 0.12);
-  --edel-accent-border: rgba(29, 211, 132, 0.28);
-  --edel-accent-ink: #04130d;
+  --edel-accent: #8bfbd5;
+  --edel-accent-hover: #a4fde0;
+  --edel-accent-soft: rgba(139, 251, 213, 0.12);
+  --edel-accent-border: rgba(139, 251, 213, 0.28);
+  --edel-accent-ink: #03130e;
   --edel-text: #eff5f2;
   --edel-text-secondary: #98a8a1;
   --edel-text-muted: #6f7f78;
@@ -51,8 +51,8 @@ body {
   background-image:
     radial-gradient(
       680px 420px at 50% -60px,
-      rgba(29, 211, 132, 0.08) 0%,
-      rgba(29, 211, 132, 0.025) 45%,
+      rgba(139, 251, 213, 0.08) 0%,
+      rgba(139, 251, 213, 0.025) 45%,
       transparent 75%
     ),
     linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
