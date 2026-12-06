@@ -91,14 +91,91 @@ def _with_default_slippage(body: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def _normalize_create_swap_order_body(body: dict[str, Any]) -> dict[str, Any]:
-    normalized = _with_default_slippage(body)
-    snake_receiver = normalized.pop("receiver_party_id", None)
-    camel_receiver = normalized.pop("receiverPartyId", None)
-    raw_receiver = camel_receiver if camel_receiver is not None else snake_receiver
+def _normalize_create_swap_order_body(
+    body: dict[str, Any], idempotency_key: str | None = None
+) -> tuple[dict[str, Any], str]:
+    raw_idem = (
+        idempotency_key
+        if isinstance(idempotency_key, str) and idempotency_key.strip()
+        else body.get("idempotencyKey") or body.get("idempotency_key")
+    )
+    effective_idem = (
+        raw_idem.strip()
+        if isinstance(raw_idem, str) and raw_idem.strip()
+        else f"idem_{uuid.uuid4()}"
+    )
+    raw_quote_id = body.get("quoteId") or body.get("quote_id") or ""
+    raw_sender = (
+        body.get("senderPartyId")
+        or body.get("sender_party_id")
+        or body.get("recipientAddress")
+        or body.get("recipient_address")
+        or ""
+    )
+    sender_party_id = raw_sender.strip() if isinstance(raw_sender, str) else ""
+    raw_bps = body.get("maxSlippageBps")
+    if raw_bps is None:
+        raw_bps = body.get("max_slippage_bps")
+    if raw_bps is None:
+        raw_bps = body.get("slippageBps")
+    payload: dict[str, Any] = {
+        "quoteId": raw_quote_id,
+        "idempotencyKey": effective_idem,
+        "senderPartyId": sender_party_id,
+        "maxSlippageBps": validate_max_slippage_bps(raw_bps),
+    }
+    raw_receiver = body.get("receiverPartyId")
+    if raw_receiver is None:
+        raw_receiver = body.get("receiver_party_id")
     if isinstance(raw_receiver, str) and raw_receiver.strip():
-        normalized["receiverPartyId"] = raw_receiver.strip()
-    return normalized
+        trimmed_receiver = raw_receiver.strip()
+        if trimmed_receiver != sender_party_id:
+            payload["receiverPartyId"] = trimmed_receiver
+    raw_min_out = body.get("minAmountOutAtoms")
+    if raw_min_out is None:
+        raw_min_out = body.get("min_amount_out_atoms")
+    if isinstance(raw_min_out, str) and raw_min_out.strip():
+        payload["minAmountOutAtoms"] = raw_min_out.strip()
+    raw_integrator = body.get("integratorId")
+    if raw_integrator is None:
+        raw_integrator = body.get("integrator_id")
+    if isinstance(raw_integrator, str) and raw_integrator.strip():
+        payload["integratorId"] = raw_integrator.strip()
+    return payload, effective_idem
+
+
+def _normalize_submit_swap_order_body(
+    body: dict[str, Any] | None,
+) -> dict[str, Any]:
+    source = body or {}
+    raw_ids = source.get("userAllocationContractIds")
+    if raw_ids is None:
+        raw_ids = source.get("user_allocation_contract_ids")
+    contract_ids = [
+        item.strip()
+        for item in (raw_ids if isinstance(raw_ids, list) else [])
+        if isinstance(item, str) and item.strip()
+    ]
+    raw_expires = source.get("userAllocationExpiresAtEpochMs")
+    if raw_expires is None:
+        raw_expires = source.get("user_allocation_expires_at_epoch_ms")
+    payload: dict[str, Any] = {
+        "userAllocationContractIds": contract_ids,
+        "userAllocationExpiresAtEpochMs": (
+            int(raw_expires) if raw_expires is not None else 0
+        ),
+    }
+    raw_bps = source.get("maxSlippageBps")
+    if raw_bps is None:
+        raw_bps = source.get("max_slippage_bps")
+    if raw_bps is not None:
+        payload["maxSlippageBps"] = validate_max_slippage_bps(raw_bps)
+    raw_min_out = source.get("minAmountOutAtoms")
+    if raw_min_out is None:
+        raw_min_out = source.get("min_amount_out_atoms")
+    if isinstance(raw_min_out, str) and raw_min_out.strip():
+        payload["minAmountOutAtoms"] = raw_min_out.strip()
+    return payload
 
 
 class EdelApiError(Exception):
@@ -342,11 +419,14 @@ class EdelClient:
     async def create_swap_order(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
+        payload, effective_idem = _normalize_create_swap_order_body(
+            body, idempotency_key=idempotency_key
+        )
         return await self.request(
             "POST",
             "/v2/swaps/orders",
-            json_body=_normalize_create_swap_order_body(body),
-            idempotency_key=idempotency_key,
+            json_body=payload,
+            idempotency_key=effective_idem,
         )
 
     async def get_swap_order(self, order_id: str) -> Any:
@@ -364,7 +444,7 @@ class EdelClient:
         return await self.request(
             "POST",
             f"/v2/swaps/orders/{encoded}/submit",
-            json_body=body if body is not None else {},
+            json_body=_normalize_submit_swap_order_body(body),
             idempotency_key=idempotency_key,
         )
 
@@ -528,11 +608,14 @@ class SyncEdelClient:
     def create_swap_order(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
+        payload, effective_idem = _normalize_create_swap_order_body(
+            body, idempotency_key=idempotency_key
+        )
         return self.request(
             "POST",
             "/v2/swaps/orders",
-            json_body=_normalize_create_swap_order_body(body),
-            idempotency_key=idempotency_key,
+            json_body=payload,
+            idempotency_key=effective_idem,
         )
 
     def get_swap_order(self, order_id: str) -> Any:
@@ -550,7 +633,7 @@ class SyncEdelClient:
         return self.request(
             "POST",
             f"/v2/swaps/orders/{encoded}/submit",
-            json_body=body if body is not None else {},
+            json_body=_normalize_submit_swap_order_body(body),
             idempotency_key=idempotency_key,
         )
 

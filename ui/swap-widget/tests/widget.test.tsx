@@ -222,12 +222,17 @@ describe("@edel-finance/swap-widget", () => {
 
     const client = new EdelClient({ fetchImpl: fakeFetch });
     const submitted = await client.submitSwapOrder(awaitingOrder.swapId ?? awaitingOrder.orderId, {
-      senderAddress: "canton::alice",
+      userAllocationContractIds: ["cid_widget_1"],
+      userAllocationExpiresAtEpochMs: 1_760_000_300_000,
     });
     expect(submitted.status).toBe("locked");
     expect(submitted.txHash).toBe("0xsubmit_hash");
     expect(calls[0].url).toBe("https://mainnet.edel-api.xyz/v2/swaps/orders/ord_widget_99/submit");
     expect(calls[0].method).toBe("POST");
+    expect(calls[0].body).toEqual({
+      userAllocationContractIds: ["cid_widget_1"],
+      userAllocationExpiresAtEpochMs: 1_760_000_300_000,
+    });
   });
 
   test("CSS isolation scopes all rules under .edel-sw-root with all: initial", () => {
@@ -2691,6 +2696,250 @@ describe("@edel-finance/swap-widget", () => {
       expect(quotedAmounts[quotedAmounts.length - 1]).toBe("57");
       expect(getPrimaryCta()?.disabled).toBe(false);
       expect(getPrimaryCta()?.textContent).toBe("Confirm Swap");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("widget createSwapOrder and submitSwapOrder send exact strict backend REST keys", async () => {
+    const win = new Window({ url: "https://playground.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      navigator: globalThis.navigator,
+      HTMLElement: globalThis.HTMLElement,
+      Element: globalThis.Element,
+      Node: globalThis.Node,
+      SVGElement: globalThis.SVGElement,
+      Event: globalThis.Event,
+      CustomEvent: globalThis.CustomEvent,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+        .IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      navigator: win.navigator,
+      HTMLElement: win.HTMLElement,
+      Element: win.Element,
+      Node: win.Node,
+      SVGElement: win.SVGElement,
+      Event: win.Event,
+      CustomEvent: win.CustomEvent,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const senderParty = `alice::1220${"a".repeat(64)}`;
+    const allowedCreateKeys = new Set([
+      "quoteId",
+      "idempotencyKey",
+      "senderPartyId",
+      "receiverPartyId",
+      "maxSlippageBps",
+      "minAmountOutAtoms",
+      "integratorId",
+    ]);
+    const allowedSubmitKeys = new Set([
+      "userAllocationContractIds",
+      "userAllocationExpiresAtEpochMs",
+      "maxSlippageBps",
+      "minAmountOutAtoms",
+    ]);
+
+    const posted: Array<{
+      path: string;
+      headers: Record<string, string>;
+      body: Record<string, unknown>;
+    }> = [];
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = new URL(String(input));
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET" && url.pathname.endsWith("/v2/swaps/pairs")) {
+        return new Response(JSON.stringify({ pairs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (method === "GET" && url.pathname.endsWith("/v2/markets")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (method === "POST" && url.pathname.endsWith("/v2/swaps/orders")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        posted.push({
+          path: url.pathname,
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body,
+        });
+        return new Response(
+          JSON.stringify({
+            replayed: false,
+            order: {
+              swapId: "swap_dom_1",
+              quoteId: body.quoteId,
+              idempotencyKey: body.idempotencyKey,
+              status: "awaiting_lock",
+              pairId: "CC/USDCx",
+              spotMarketId: "CC-USDCx",
+              side: "sell",
+              fromAsset: "CC",
+              toAsset: "USDCx",
+              fromAmountAtoms: "10000000000",
+              toAmountAtoms: "4180000000",
+              minAmountOutAtoms: "4138200000",
+              maxSlippageBps: 100,
+              worstFillPriceAtoms: "41382000",
+              priceImpactBps: 12,
+              estimatedSeconds: 18,
+              feeBreakdown: {
+                spotTakerFeeBps: 2.5,
+                spotTakerFeeAtoms: "1045000",
+                rfqFeeBps: 25,
+                rfqFeeAtoms: "10450000",
+                networkFeeAtoms: "150000000",
+                integratorFeeBps: 0,
+                integratorFeeAtoms: "0",
+                feeAsset: "USDCx",
+              },
+              senderPartyId: body.senderPartyId,
+              receiverPartyId: body.receiverPartyId ?? body.senderPartyId,
+              integratorId: body.integratorId ?? null,
+              allocationInstructions: {
+                standardVersion: "v2",
+                interfaceId: "splice-api-token-allocation-v1",
+                sender: { owner: String(body.senderPartyId), provider: null, id: "" },
+                receiver: { owner: "canton::edel-vault", provider: null, id: "" },
+                asset: "CC",
+                amountAtoms: "10000000000",
+                lockExpiresAtEpochMs: 1_760_000_300_000,
+                memo: "swap_dom_1",
+              },
+              filledAmountOutAtoms: null,
+              settlementTxId: null,
+              unwindTxId: null,
+              failureReason: null,
+              createdAtEpochMs: Date.now(),
+              updatedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 300_000,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (method === "POST" && url.pathname.endsWith("/v2/swaps/orders/swap_dom_1/submit")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        posted.push({
+          path: url.pathname,
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body,
+        });
+        return new Response(
+          JSON.stringify({
+            order: {
+              ...SAMPLE_ORDER,
+              orderId: "swap_dom_1",
+              swapId: "swap_dom_1",
+              status: "locked",
+            },
+            settlementTxId: null,
+            circuitBreakerTripped: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(SAMPLE_QUOTE), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const realClient = new EdelClient({ network: "mainnet", fetchImpl: fakeFetch });
+    realClient.realtime = (() => ({
+      connect() {},
+      close() {},
+      subscribe: () => () => {},
+      onMessage: () => () => {},
+      subscribeSwapOrder: () => () => {},
+    })) as unknown as EdelClient["realtime"];
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId: senderParty };
+      },
+      async signAllocation() {
+        return {
+          contractIds: ["cid_dom_alloc_1"],
+          expiresAtEpochMs: 1_760_000_300_000,
+        };
+      },
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={realClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={senderParty}
+            integratorId="playground"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      // 1) Click Confirm Swap -> POST /v2/swaps/orders
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(posted).toHaveLength(1);
+      expect(posted[0].path).toBe("/v2/swaps/orders");
+      for (const key of Object.keys(posted[0].body)) {
+        expect(allowedCreateKeys.has(key)).toBe(true);
+      }
+      expect("recipientAddress" in posted[0].body).toBe(false);
+      expect("receiverPartyId" in posted[0].body).toBe(false);
+      expect(posted[0].body.senderPartyId).toBe(senderParty);
+      expect(posted[0].body.integratorId).toBe("playground");
+      expect(posted[0].headers["Idempotency-Key"]).toBe(posted[0].body.idempotencyKey);
+
+      // 2) Click Sign in Loop -> signAllocation -> POST /v2/swaps/orders/swap_dom_1/submit
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(posted).toHaveLength(2);
+      expect(posted[1].path).toBe("/v2/swaps/orders/swap_dom_1/submit");
+      for (const key of Object.keys(posted[1].body)) {
+        expect(allowedSubmitKeys.has(key)).toBe(true);
+      }
+      expect("senderAddress" in posted[1].body).toBe(false);
+      expect(posted[1].body).toEqual({
+        userAllocationContractIds: ["cid_dom_alloc_1"],
+        userAllocationExpiresAtEpochMs: 1_760_000_300_000,
+        maxSlippageBps: 100,
+        minAmountOutAtoms: "4138200000",
+      });
     } finally {
       await act(async () => {
         root.unmount();

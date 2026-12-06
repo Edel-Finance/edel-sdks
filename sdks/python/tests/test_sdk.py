@@ -238,7 +238,13 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
         assert quote["estimatedSeconds"] == 8
         assert quote["ttlSeconds"] == 20
 
-        submitted = await client.submit_swap_order("swap_py_1", {"txHash": "0xpyhash"})
+        submitted = await client.submit_swap_order(
+            "swap_py_1",
+            {
+                "userAllocationContractIds": ["cid_py_1"],
+                "userAllocationExpiresAtEpochMs": 1_760_000_300_000,
+            },
+        )
         assert submitted["status"] == "locked"
 
         earnings = await client.get_swap_earnings(
@@ -247,7 +253,13 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
         assert earnings["swapCount"] == 42
 
     with SyncEdelClient(transport=httpx.MockTransport(handler)) as sync_client:
-        sync_sub = sync_client.submit_swap_order("swap_py_1", {"txHash": "0xpyhash2"})
+        sync_sub = sync_client.submit_swap_order(
+            "swap_py_1",
+            {
+                "user_allocation_contract_ids": ["cid_py_2"],
+                "user_allocation_expires_at_epoch_ms": 1_760_000_300_000,
+            },
+        )
         assert sync_sub["status"] == "locked"
         sync_earn = sync_client.get_swap_earnings(integrator_id="supernova")
         assert sync_earn["integratorId"] == "supernova"
@@ -264,6 +276,10 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
     )
     assert seen[1][0] == "POST"
     assert seen[1][1] == "https://mainnet.edel-api.xyz/v2/swaps/orders/swap_py_1/submit"
+    assert seen[1][2] == {
+        "userAllocationContractIds": ["cid_py_1"],
+        "userAllocationExpiresAtEpochMs": 1_760_000_300_000,
+    }
     assert seen[2][0] == "GET"
     assert (
         seen[2][1]
@@ -272,13 +288,22 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
 
 
 @pytest.mark.asyncio
-async def test_create_swap_order_serializes_receiver_party_id_only_when_provided() -> (
-    None
-):
+async def test_create_swap_order_serializes_strict_rest_contract() -> None:
+    allowed_keys = {
+        "quoteId",
+        "idempotencyKey",
+        "senderPartyId",
+        "receiverPartyId",
+        "maxSlippageBps",
+        "minAmountOutAtoms",
+        "integratorId",
+    }
     bodies: list[dict[str, Any]] = []
+    idem_headers: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         bodies.append(json.loads(request.content.decode("utf-8")))
+        idem_headers.append(request.headers.get("idempotency-key", ""))
         return httpx.Response(200, json={"orderId": "ord_recv_py", "status": "quoted"})
 
     party_id = f"alice::1220{'a' * 64}"
@@ -288,13 +313,14 @@ async def test_create_swap_order_serializes_receiver_party_id_only_when_provided
                 "quoteId": "q_1",
                 "recipientAddress": "self",
                 "receiver_party_id": party_id,
+                "refundAddress": "canton::refund",
             }
         )
         await client.create_swap_order(
             {
                 "quoteId": "q_2",
-                "recipientAddress": "self",
-                "receiver_party_id": None,
+                "senderPartyId": party_id,
+                "receiver_party_id": party_id,
             }
         )
         await client.create_swap_order(
@@ -304,8 +330,16 @@ async def test_create_swap_order_serializes_receiver_party_id_only_when_provided
             }
         )
 
+    for idx, body in enumerate(bodies):
+        assert set(body.keys()).issubset(allowed_keys)
+        assert "recipientAddress" not in body
+        assert "refundAddress" not in body
+        assert body["idempotencyKey"] == idem_headers[idx]
+
+    assert bodies[0]["senderPartyId"] == "self"
     assert bodies[0]["receiverPartyId"] == party_id
     assert "receiver_party_id" not in bodies[0]
+    assert bodies[1]["senderPartyId"] == party_id
     assert "receiverPartyId" not in bodies[1]
     assert "receiver_party_id" not in bodies[1]
     assert "receiverPartyId" not in bodies[2]

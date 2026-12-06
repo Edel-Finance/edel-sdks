@@ -46,6 +46,7 @@ import {
   formatPartyId,
   LoopWalletNotFoundError,
   SupaWalletNotFoundError,
+  type SwapWidgetSignedAllocation,
   type SwapWidgetWalletAccount,
   type SwapWidgetWalletAdapter,
 } from "./wallet.js";
@@ -1906,16 +1907,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         setQuote(firmQuote);
         onQuote?.(firmQuote);
       }
+      const resolvedSenderPartyId = (activePartyId || recipient || "").trim();
       const orderRequest: CreateSwapOrderRequest = {
         quoteId: firmQuote.quoteId,
-        recipientAddress:
-          (isCustomRecipient ? normalizedCustomReceiver : "") ||
-          recipient ||
-          activePartyId ||
-          "self",
+        senderPartyId: resolvedSenderPartyId || "self",
         maxSlippageBps,
-        integratorId: effectiveIntegratorId,
-        ...(isCustomRecipient ? { receiverPartyId: normalizedCustomReceiver } : {}),
+        ...(effectiveIntegratorId ? { integratorId: effectiveIntegratorId } : {}),
+        ...(isCustomRecipient &&
+        normalizedCustomReceiver &&
+        normalizedCustomReceiver !== resolvedSenderPartyId
+          ? { receiverPartyId: normalizedCustomReceiver }
+          : {}),
       };
       const created = await client.createSwapOrder(orderRequest);
       const expiryMs = created.expiresAtEpochMs || firmQuote.expiresAtEpochMs;
@@ -1944,8 +1946,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     try {
       const targetSwapId = order.swapId ?? order.orderId;
+      let signedAllocation: SwapWidgetSignedAllocation | null = null;
       if (typeof effectiveAdapter.signAllocation === "function") {
-        await effectiveAdapter.signAllocation({
+        signedAllocation = await effectiveAdapter.signAllocation({
           swapId: targetSwapId,
           quoteId: order.quoteId,
           fromAsset: order.fromAsset,
@@ -1955,8 +1958,16 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           recipientAddress: recipient || activePartyId || undefined,
         });
       }
+      const userAllocationContractIds = signedAllocation?.contractIds ?? [];
+      const userAllocationExpiresAtEpochMs =
+        signedAllocation?.expiresAtEpochMs ??
+        order.allocationInstructions?.lockExpiresAtEpochMs ??
+        order.expiresAtEpochMs;
       const submitted = await client.submitSwapOrder(targetSwapId, {
-        senderAddress: activePartyId || recipient || undefined,
+        userAllocationContractIds,
+        userAllocationExpiresAtEpochMs,
+        ...(order.maxSlippageBps !== undefined ? { maxSlippageBps: order.maxSlippageBps } : {}),
+        ...(order.minAmountOutAtoms ? { minAmountOutAtoms: order.minAmountOutAtoms } : {}),
       });
       setOrder(submitted);
       onOrderSubmitted?.(submitted);
