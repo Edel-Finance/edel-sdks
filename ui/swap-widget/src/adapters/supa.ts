@@ -3,6 +3,7 @@ import {
   connectCip103Provider,
   getInjectedSupaProvider,
   type InjectedCantonProvider,
+  parseAllocationResultFromProvider,
   SUPA_WALLET_LOGO_DATA_URI,
   SupaWalletNotFoundError,
   type SwapWidgetAllocationInstructions,
@@ -38,10 +39,33 @@ export interface SupaSdkCantonUser {
 }
 
 /**
+ * Options accepted by `@supanovaapp/sdk` `useCanton().sendCantonCoin`.
+ */
+export interface SupaSdkSendCoinOptions {
+  readonly skipModal?: boolean;
+  readonly instrumentId?: string;
+  readonly instrumentAdmin?: string;
+}
+
+/**
  * Duck-typed subset of `@supanovaapp/sdk` Canton hook state (`useCanton()`).
  */
 export interface SupaSdkCantonState {
   readonly cantonUser?: SupaSdkCantonUser | null;
+  readonly isRegistered?: boolean;
+  registerCanton?(): Promise<void>;
+  getBalances?(): Promise<unknown>;
+  sendCantonCoin?(
+    receiverPartyId: string,
+    amount: string,
+    memo?: string,
+    options?: SupaSdkSendCoinOptions,
+  ): Promise<unknown>;
+  sendTransaction?(
+    commands: unknown,
+    disclosedContracts?: unknown,
+    options?: Record<string, unknown>,
+  ): Promise<unknown>;
 }
 
 /**
@@ -105,12 +129,158 @@ function readAuth(input?: SupaSdkBridgeInput["auth"]): SupaSdkAuthState | null {
   return typeof input === "function" ? input() : input;
 }
 
+function readCantonState(input?: SupaSdkBridgeInput["canton"]): SupaSdkCantonState | null {
+  if (!input) return null;
+  return typeof input === "function" ? input() : input;
+}
+
 function readCantonUser(
   input?: SupaSdkBridgeInput["canton"],
 ): SupaSdkCantonUser | null | undefined {
-  if (!input) return null;
-  const state = typeof input === "function" ? input() : input;
-  return state?.cantonUser;
+  return readCantonState(input)?.cantonUser;
+}
+
+const SUPA_BALANCE_SCALE_DECIMALS = 18;
+const SUPA_BALANCE_SCALE = 10n ** BigInt(SUPA_BALANCE_SCALE_DECIMALS);
+
+const SUPA_SYMBOL_ALIASES: Readonly<Record<string, string>> = {
+  amulet: "CC",
+  cc: "CC",
+  usdcx: "USDCx",
+  edelx: "EDELx",
+};
+
+function normalizeSupaSymbol(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return SUPA_SYMBOL_ALIASES[trimmed.toLowerCase()] ?? trimmed;
+}
+
+function extractEntrySymbol(entry: Record<string, unknown>): string | null {
+  const instrumentObj =
+    entry.instrumentId && typeof entry.instrumentId === "object"
+      ? (entry.instrumentId as Record<string, unknown>)
+      : entry.instrument_id && typeof entry.instrument_id === "object"
+        ? (entry.instrument_id as Record<string, unknown>)
+        : null;
+
+  const candidates: unknown[] = [
+    entry.symbol,
+    typeof entry.instrumentId === "string" ? entry.instrumentId : instrumentObj?.id,
+    typeof entry.instrument_id === "string" ? entry.instrument_id : undefined,
+    entry.asset,
+    entry.token,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeSupaSymbol(candidate);
+    if (normalized) return normalized;
+  }
+  return null;
+}
+
+function parseBalanceToScaledBigInt(raw: unknown): bigint | null {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    raw = raw.toString();
+  }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return null;
+  const [intRaw = "0", fracRaw = ""] = trimmed.split(".");
+  const intPart = intRaw.length > 0 ? intRaw : "0";
+  const fracPart = fracRaw
+    .slice(0, SUPA_BALANCE_SCALE_DECIMALS)
+    .padEnd(SUPA_BALANCE_SCALE_DECIMALS, "0");
+  try {
+    return BigInt(intPart) * SUPA_BALANCE_SCALE + BigInt(fracPart);
+  } catch {
+    return null;
+  }
+}
+
+function formatScaledBalance(value: bigint): string {
+  if (value <= 0n) return "0";
+  const whole = value / SUPA_BALANCE_SCALE;
+  const frac = (value % SUPA_BALANCE_SCALE)
+    .toString()
+    .padStart(SUPA_BALANCE_SCALE_DECIMALS, "0")
+    .replace(/0+$/, "");
+  return frac ? `${whole.toString()}.${frac}` : whole.toString();
+}
+
+function extractEntryAmount(entry: Record<string, unknown>): bigint | null {
+  const amountCandidates = [
+    entry.unlocked,
+    entry.available,
+    entry.total_unlocked_coin,
+    entry.amount,
+    entry.balance,
+  ];
+  for (const candidate of amountCandidates) {
+    const parsed = parseBalanceToScaledBigInt(candidate);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Normalize raw balance output from `@supanovaapp/sdk` `useCanton().getBalances()`
+ * into `{ [symbol]: decimalString }` with `"Amulet"` mapped to `"CC"`.
+ */
+export function normalizeSupaBalances(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object") return {};
+
+  const totals = new Map<string, bigint>();
+  const addBalance = (symbol: string, amount: bigint) => {
+    totals.set(symbol, (totals.get(symbol) ?? 0n) + amount);
+  };
+
+  const processArray = (entries: readonly unknown[]) => {
+    for (const item of entries) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const entry = item as Record<string, unknown>;
+      const symbol = extractEntrySymbol(entry);
+      if (!symbol) continue;
+      const amount = extractEntryAmount(entry);
+      if (amount === null) continue;
+      addBalance(symbol, amount);
+    }
+  };
+
+  if (Array.isArray(raw)) {
+    processArray(raw);
+  } else {
+    const record = raw as Record<string, unknown>;
+    if (Array.isArray(record.balances)) {
+      processArray(record.balances);
+    } else if (record.balances && typeof record.balances === "object") {
+      return normalizeSupaBalances(record.balances);
+    } else if (Array.isArray(record.holdings)) {
+      processArray(record.holdings);
+    } else if (Array.isArray(record.data)) {
+      processArray(record.data);
+    } else {
+      for (const [key, value] of Object.entries(record)) {
+        const symbol = normalizeSupaSymbol(key);
+        if (!symbol) continue;
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+          const amount = extractEntryAmount(value as Record<string, unknown>);
+          if (amount !== null) addBalance(symbol, amount);
+        } else {
+          const amount = parseBalanceToScaledBigInt(value);
+          if (amount !== null) addBalance(symbol, amount);
+        }
+      }
+    }
+  }
+
+  const normalized: Record<string, string> = {};
+  for (const [symbol, total] of totals.entries()) {
+    normalized[symbol] = formatScaledBalance(total);
+  }
+  return normalized;
 }
 
 function buildAllocationHashPayload(instructions: SwapWidgetAllocationInstructions): string {
@@ -137,6 +307,10 @@ export function createSupaSdkWalletAdapter(
   const name = bridge.name?.trim() || "Supa Wallet";
   const resolveProvider = (): InjectedCantonProvider | null =>
     bridge.provider ?? getInjectedSupaProvider();
+  const hasBalancesSupport =
+    typeof bridge.getBalances === "function" ||
+    typeof bridge.canton === "function" ||
+    typeof bridge.canton?.getBalances === "function";
 
   return {
     name,
@@ -202,10 +376,18 @@ export function createSupaSdkWalletAdapter(
       }
     },
 
-    ...(typeof bridge.getBalances === "function"
+    ...(hasBalancesSupport
       ? {
           async getBalances(): Promise<Record<string, string>> {
-            return bridge.getBalances ? bridge.getBalances() : {};
+            if (typeof bridge.getBalances === "function") {
+              return bridge.getBalances();
+            }
+            const canton = readCantonState(bridge.canton);
+            if (typeof canton?.getBalances === "function") {
+              const raw = await canton.getBalances();
+              return normalizeSupaBalances(raw);
+            }
+            return {};
           },
         }
       : {}),
@@ -254,6 +436,23 @@ export function createSupaSdkWalletAdapter(
         }
       }
 
+      const canton = readCantonState(bridge.canton);
+      if (typeof canton?.sendCantonCoin === "function") {
+        const receiverPartyId = instructions.receiverPartyId?.trim() || "";
+        const amount = instructions.amountDecimal?.trim() || instructions.fromAmount;
+        const memo = instructions.memo?.trim() || `edel-swap:${instructions.swapId}`;
+        const instrumentId =
+          instructions.instrumentId?.id?.trim() ||
+          (instructions.fromAsset === "CC" ? "Amulet" : instructions.fromAsset);
+        const instrumentAdmin = instructions.instrumentId?.admin?.trim() || "";
+        const sendOptions: SupaSdkSendCoinOptions = {
+          instrumentId,
+          ...(instrumentAdmin ? { instrumentAdmin } : {}),
+        };
+        const res = await canton.sendCantonCoin(receiverPartyId, amount, memo, sendOptions);
+        return parseAllocationResultFromProvider(res, instructions.expiresAtEpochMs);
+      }
+
       const provider = resolveProvider();
       if (provider) {
         return signCip103Allocation(provider, instructions);
@@ -271,6 +470,14 @@ export function createSupaSdkWalletAdapter(
     ): Promise<unknown> {
       if (typeof bridge.submitTransaction === "function") {
         return bridge.submitTransaction(payload, options);
+      }
+      const canton = readCantonState(bridge.canton);
+      if (typeof canton?.sendTransaction === "function") {
+        return canton.sendTransaction(
+          payload.commands,
+          payload.disclosedContracts,
+          options ? { ...options } : undefined,
+        );
       }
       const provider = resolveProvider();
       if (provider) {

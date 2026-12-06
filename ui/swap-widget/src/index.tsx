@@ -1,10 +1,12 @@
 export {
   createSupaSdkWalletAdapter,
+  normalizeSupaBalances,
   type SupaCip103Provider,
   type SupaSdkAuthState,
   type SupaSdkBridgeInput,
   type SupaSdkCantonState,
   type SupaSdkCantonUser,
+  type SupaSdkSendCoinOptions,
   type SupaSdkSignRawHashInput,
   type SupaSdkSignRawHashResult,
 } from "./adapters/supa.js";

@@ -325,7 +325,123 @@ function extractEmbeddedPayload(
   return payload as SwapWidgetTransactionPayload;
 }
 
-function parseAllocationResultFromProvider(
+function templateIdIncludesTransferInstruction(templateId: unknown): boolean {
+  if (typeof templateId === "string") {
+    return templateId.includes("TransferInstruction");
+  }
+  if (templateId && typeof templateId === "object") {
+    const record = templateId as Record<string, unknown>;
+    const entity = record.entityName ?? record.entity_name;
+    if (typeof entity === "string" && entity.includes("TransferInstruction")) {
+      return true;
+    }
+    const moduleName = record.moduleName ?? record.module_name;
+    if (typeof moduleName === "string" && moduleName.includes("TransferInstruction")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectTransferEventContainers(record: Record<string, unknown>): unknown[] {
+  const candidates: unknown[] = [];
+  const pushSource = (source: unknown) => {
+    if (!source || typeof source !== "object") return;
+    if (Array.isArray(source)) {
+      candidates.push(...source);
+      return;
+    }
+    const obj = source as Record<string, unknown>;
+    if (Array.isArray(obj.events)) {
+      candidates.push(...obj.events);
+    }
+    if (obj.eventsById && typeof obj.eventsById === "object" && !Array.isArray(obj.eventsById)) {
+      candidates.push(...Object.values(obj.eventsById as Record<string, unknown>));
+    }
+    if (
+      obj.events_by_id &&
+      typeof obj.events_by_id === "object" &&
+      !Array.isArray(obj.events_by_id)
+    ) {
+      candidates.push(...Object.values(obj.events_by_id as Record<string, unknown>));
+    }
+    if (obj.transaction && typeof obj.transaction === "object") {
+      pushSource(obj.transaction);
+    }
+    if (obj.update && typeof obj.update === "object") {
+      pushSource(obj.update);
+    }
+    if (obj.result && typeof obj.result === "object") {
+      pushSource(obj.result);
+    }
+  };
+
+  pushSource(record.update_data);
+  pushSource(record.updateData);
+  pushSource(record);
+  return candidates;
+}
+
+function extractTransferInstructionContractIds(record: Record<string, unknown>): string[] {
+  const events = collectTransferEventContainers(record);
+  const seen = new Set<string>();
+  const contractIds: string[] = [];
+
+  for (const rawEvent of events) {
+    if (!rawEvent || typeof rawEvent !== "object") continue;
+    const event = rawEvent as Record<string, unknown>;
+    const createdCandidate = event.created ?? event.CreatedEvent ?? event.createdEvent ?? event;
+    if (!createdCandidate || typeof createdCandidate !== "object") continue;
+    const created = createdCandidate as Record<string, unknown>;
+    const templateId = created.template_id ?? created.templateId;
+    if (!templateIdIncludesTransferInstruction(templateId)) continue;
+    const contractIdRaw = created.contract_id ?? created.contractId;
+    if (typeof contractIdRaw !== "string") continue;
+    const contractId = contractIdRaw.trim();
+    if (contractId.length > 0 && !seen.has(contractId)) {
+      seen.add(contractId);
+      contractIds.push(contractId);
+    }
+  }
+
+  return contractIds;
+}
+
+function extractScalarAllocationId(record: Record<string, unknown>): string {
+  const fields = [
+    "contractId",
+    "contract_id",
+    "updateId",
+    "update_id",
+    "transactionId",
+    "transaction_id",
+    "completionId",
+    "completion_id",
+    "submissionId",
+    "submission_id",
+    "commandId",
+    "command_id",
+  ] as const;
+
+  for (const field of fields) {
+    const value = record[field];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+
+  for (const nestedKey of ["result", "transaction", "update", "completion", "data"] as const) {
+    const nested = record[nestedKey];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      const nestedId = extractScalarAllocationId(nested as Record<string, unknown>);
+      if (nestedId) return nestedId;
+    }
+  }
+
+  return "";
+}
+
+export function parseAllocationResultFromProvider(
   res: unknown,
   fallbackExpiresAtEpochMs?: number,
 ): SwapWidgetSignedAllocation {
@@ -348,23 +464,17 @@ function parseAllocationResultFromProvider(
         expiresAtEpochMs,
       };
     }
-    const idCandidate =
-      typeof record.contractId === "string"
-        ? record.contractId
-        : typeof record.contract_id === "string"
-          ? record.contract_id
-          : typeof record.updateId === "string"
-            ? record.updateId
-            : typeof record.update_id === "string"
-              ? record.update_id
-              : typeof record.commandId === "string"
-                ? record.commandId
-                : typeof record.command_id === "string"
-                  ? record.command_id
-                  : "";
-    if (idCandidate.trim().length > 0) {
+    const transferInstructionIds = extractTransferInstructionContractIds(record);
+    if (transferInstructionIds.length > 0) {
       return {
-        contractIds: [idCandidate.trim()],
+        contractIds: transferInstructionIds,
+        expiresAtEpochMs,
+      };
+    }
+    const idCandidate = extractScalarAllocationId(record);
+    if (idCandidate.length > 0) {
+      return {
+        contractIds: [idCandidate],
         expiresAtEpochMs,
       };
     }
