@@ -214,7 +214,12 @@ function createInteractiveMockClient(): EdelClient {
     if (method === "POST" && url.pathname.endsWith("/v2/swaps/orders")) {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         quoteId: string;
+        idempotencyKey?: string;
+        senderPartyId?: string;
+        receiverPartyId?: string;
         maxSlippageBps?: number;
+        minAmountOutAtoms?: string;
+        integratorId?: string;
       };
       const q = quotes.get(body.quoteId);
       const orderId = `ord_sb_${orderCounter++}`;
@@ -223,13 +228,16 @@ function createInteractiveMockClient(): EdelClient {
         orderId,
         swapId: orderId,
         quoteId: body.quoteId,
+        idempotencyKey: body.idempotencyKey,
+        senderPartyId: body.senderPartyId,
+        receiverPartyId: body.receiverPartyId ?? body.senderPartyId,
         status: "awaiting_lock",
         fromAsset: q?.fromAsset ?? "CC",
         toAsset: q?.toAsset ?? "USDCx",
         fromAmount: q?.fromAmount ?? "100",
         toAmount: q?.toAmount ?? "41.8000",
         minReceived: q?.minReceived ?? "41.3820",
-        minAmountOutAtoms: q?.minAmountOutAtoms ?? "41382000",
+        minAmountOutAtoms: body.minAmountOutAtoms ?? q?.minAmountOutAtoms ?? "41382000",
         maxSlippageBps: body.maxSlippageBps ?? q?.maxSlippageBps ?? 100,
         priceImpactBps: q?.priceImpactBps ?? 12,
         estimatedSeconds: 8,

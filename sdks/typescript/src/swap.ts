@@ -135,23 +135,56 @@ export interface SwapQuote {
   ttlSeconds: number;
 }
 
+export interface SwapV2Account {
+  owner: string | null;
+  provider: string | null;
+  id: string;
+}
+
+export interface SwapV2AllocationInstruction {
+  standardVersion: "v2";
+  interfaceId: string;
+  sender: SwapV2Account;
+  receiver: SwapV2Account;
+  asset: string;
+  amountAtoms: string;
+  lockExpiresAtEpochMs: number;
+  memo: string;
+}
+
 export interface CreateSwapOrderRequest {
   quoteId: string;
-  recipientAddress: string;
-  /** Optional Canton Party ID to receive swap output. When omitted, defaults to the sender's party. */
+  /** Canton Party ID of the sender creating the swap order. */
+  senderPartyId?: string;
+  /**
+   * Backwards-compatible alias for `senderPartyId`.
+   * Mapped to `senderPartyId` on the wire; never serialized as `recipientAddress`.
+   */
+  recipientAddress?: string;
+  /** Optional Canton Party ID to receive swap output. Omitted when empty or identical to `senderPartyId`. */
   receiverPartyId?: string;
-  refundAddress?: string;
+  /** Optional idempotency key sent in both the JSON body and the `Idempotency-Key` header. Auto-generated when omitted. */
+  idempotencyKey?: string;
   /** Maximum allowed slippage in basis points (1..5000). Defaults to 100 (1.0%). */
   maxSlippageBps?: number;
+  /** Optional minimum output amount in base atomic units (positive integer string). */
+  minAmountOutAtoms?: string;
   integratorId?: string;
+  /** @deprecated Unused by the strict v2 swaps API; never serialized on the wire. */
+  refundAddress?: string;
+  /** @deprecated Unused by the strict v2 swaps API; never serialized on the wire. */
   clientOrderId?: string;
 }
 
 export interface SubmitSwapOrderRequest {
-  signedPayload?: string;
-  txHash?: string;
-  senderAddress?: string;
-  metadata?: Record<string, unknown>;
+  /** Canton allocation contract IDs signed by the user's wallet (1..64 non-empty strings). */
+  userAllocationContractIds: string[];
+  /** Positive integer epoch timestamp (ms) when the user's allocation lock expires. */
+  userAllocationExpiresAtEpochMs: number;
+  /** Optional maximum slippage override in basis points (1..5000). */
+  maxSlippageBps?: number;
+  /** Optional minimum output amount in base atomic units (positive integer string). */
+  minAmountOutAtoms?: string;
 }
 
 export interface SwapOrder {
@@ -159,6 +192,7 @@ export interface SwapOrder {
   /** Canonical swap identifier returned by /v2/swaps/orders. */
   swapId?: string;
   quoteId: string;
+  idempotencyKey?: string;
   status: SwapOrderStatus;
   fromAsset: string;
   toAsset: string;
@@ -169,9 +203,16 @@ export interface SwapOrder {
   maxSlippageBps?: number;
   priceImpactBps?: number;
   estimatedSeconds?: number;
+  senderPartyId?: string;
+  receiverPartyId?: string;
+  integratorId?: string | null;
+  allocationInstructions?: SwapV2AllocationInstruction;
   depositAddress?: string;
   txHash?: string;
   settlementTxHash?: string;
+  settlementTxId?: string | null;
+  unwindTxId?: string | null;
+  failureReason?: string | null;
   fees: SwapFeeBreakdown;
   createdAtEpochMs: number;
   updatedAtEpochMs: number;

@@ -25,11 +25,14 @@ import {
   type SubmitSwapOrderRequest,
   type SwapEarningsQuery,
   type SwapEarningsResponse,
+  type SwapFeeBreakdown,
   type SwapOrder,
+  type SwapOrderStatus,
   type SwapOrderStatusEvent,
   type SwapPair,
   type SwapQuote,
   type SwapQuoteRequest,
+  type SwapV2AllocationInstruction,
   validateMaxSlippageBps,
 } from "./swap.js";
 
@@ -379,21 +382,34 @@ export class EdelClient {
 
   async createSwapOrder(body: CreateSwapOrderRequest, idempotencyKey?: string): Promise<SwapOrder> {
     const maxSlippageBps = validateMaxSlippageBps(body.maxSlippageBps);
+    const effectiveIdempotencyKey =
+      (typeof idempotencyKey === "string" && idempotencyKey.trim().length > 0
+        ? idempotencyKey.trim()
+        : typeof body.idempotencyKey === "string" && body.idempotencyKey.trim().length > 0
+          ? body.idempotencyKey.trim()
+          : "") || `idem_${generateUuidV4()}`;
+    const senderPartyId = (body.senderPartyId ?? body.recipientAddress ?? "").trim();
     const payload: Record<string, unknown> = {
-      ...body,
+      quoteId: body.quoteId,
+      idempotencyKey: effectiveIdempotencyKey,
+      senderPartyId,
       maxSlippageBps,
     };
     const trimmedReceiver =
       typeof body.receiverPartyId === "string" ? body.receiverPartyId.trim() : "";
-    if (trimmedReceiver) {
+    if (trimmedReceiver.length > 0 && trimmedReceiver !== senderPartyId) {
       payload.receiverPartyId = trimmedReceiver;
-    } else {
-      delete payload.receiverPartyId;
+    }
+    if (typeof body.minAmountOutAtoms === "string" && body.minAmountOutAtoms.trim().length > 0) {
+      payload.minAmountOutAtoms = body.minAmountOutAtoms.trim();
+    }
+    if (typeof body.integratorId === "string" && body.integratorId.trim().length > 0) {
+      payload.integratorId = body.integratorId.trim();
     }
     const raw = await this.request<unknown>("/v2/swaps/orders", {
       method: "POST",
       body: payload,
-      idempotencyKey,
+      idempotencyKey: effectiveIdempotencyKey,
     });
     return unwrapSwapOrder(raw);
   }
@@ -405,14 +421,29 @@ export class EdelClient {
 
   async submitSwapOrder(
     swapId: string,
-    body: SubmitSwapOrderRequest = {},
+    body: SubmitSwapOrderRequest,
     idempotencyKey?: string,
   ): Promise<SwapOrder> {
+    const contractIds = Array.isArray(body.userAllocationContractIds)
+      ? body.userAllocationContractIds
+          .map((id) => (typeof id === "string" ? id.trim() : ""))
+          .filter((id) => id.length > 0)
+      : [];
+    const payload: Record<string, unknown> = {
+      userAllocationContractIds: contractIds,
+      userAllocationExpiresAtEpochMs: Math.trunc(body.userAllocationExpiresAtEpochMs),
+    };
+    if (body.maxSlippageBps !== undefined) {
+      payload.maxSlippageBps = validateMaxSlippageBps(body.maxSlippageBps);
+    }
+    if (typeof body.minAmountOutAtoms === "string" && body.minAmountOutAtoms.trim().length > 0) {
+      payload.minAmountOutAtoms = body.minAmountOutAtoms.trim();
+    }
     const raw = await this.request<unknown>(
       `/v2/swaps/orders/${encodeURIComponent(swapId)}/submit`,
       {
         method: "POST",
-        body,
+        body: payload,
         idempotencyKey,
       },
     );
@@ -868,17 +899,169 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
   };
 }
 
+function normalizeSwapFeeBreakdown(raw: unknown, fallbackAsset: string): SwapFeeBreakdown {
+  const fb = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const spotTakerAtoms =
+    typeof fb.spotTakerFeeAtoms === "string" && /^\d+$/.test(fb.spotTakerFeeAtoms)
+      ? BigInt(fb.spotTakerFeeAtoms)
+      : 0n;
+  const rfqAtoms =
+    typeof fb.rfqFeeAtoms === "string" && /^\d+$/.test(fb.rfqFeeAtoms)
+      ? BigInt(fb.rfqFeeAtoms)
+      : 0n;
+  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString());
+  const edelRfqFeeBps =
+    (typeof fb.spotTakerFeeBps === "number" ? fb.spotTakerFeeBps : 0) +
+    (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
+  const networkFeeAmount =
+    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms) : "0";
+  const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : fallbackAsset;
+  const integratorFeeAmount =
+    typeof fb.integratorFeeAtoms === "string" ? atomsToDecimal(fb.integratorFeeAtoms) : "0";
+  const integratorFeeBps = typeof fb.integratorFeeBps === "number" ? fb.integratorFeeBps : 0;
+
+  return {
+    edelRfqFeeAmount,
+    edelRfqFeeBps,
+    networkFeeAmount,
+    networkFeeAsset,
+    integratorFeeAmount,
+    integratorFeeBps,
+  };
+}
+
 function unwrapSwapOrder(raw: unknown): SwapOrder {
+  const envelope = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const hasOrderEnvelope =
+    "order" in envelope && envelope.order && typeof envelope.order === "object";
+  const unwrapped = (hasOrderEnvelope ? envelope.order : envelope) as Record<string, unknown>;
+  const topLevelSettlementTxId =
+    typeof envelope.settlementTxId === "string" ? envelope.settlementTxId : undefined;
+  const topLevelAllocationInstructions =
+    envelope.allocationInstructions && typeof envelope.allocationInstructions === "object"
+      ? (envelope.allocationInstructions as SwapV2AllocationInstruction)
+      : undefined;
+
+  const orderId =
+    typeof unwrapped.orderId === "string" && unwrapped.orderId.length > 0
+      ? unwrapped.orderId
+      : typeof unwrapped.swapId === "string"
+        ? unwrapped.swapId
+        : "";
+  const swapId =
+    typeof unwrapped.swapId === "string" && unwrapped.swapId.length > 0
+      ? unwrapped.swapId
+      : orderId || undefined;
+
+  const allocationInstructions =
+    unwrapped.allocationInstructions && typeof unwrapped.allocationInstructions === "object"
+      ? (unwrapped.allocationInstructions as SwapV2AllocationInstruction)
+      : topLevelAllocationInstructions;
+
+  // Already normalized SwapOrder shape (e.g. unit tests / mocks)
   if (
-    raw &&
-    typeof raw === "object" &&
-    "order" in raw &&
-    (raw as { order?: unknown }).order &&
-    typeof (raw as { order?: unknown }).order === "object"
+    typeof unwrapped.fromAmount === "string" &&
+    typeof unwrapped.toAmount === "string" &&
+    unwrapped.fees &&
+    typeof unwrapped.fees === "object"
   ) {
-    return (raw as { order: SwapOrder }).order;
+    return {
+      ...(unwrapped as unknown as SwapOrder),
+      orderId,
+      swapId,
+      ...(allocationInstructions ? { allocationInstructions } : {}),
+    };
   }
-  return raw as SwapOrder;
+
+  const fromAsset = typeof unwrapped.fromAsset === "string" ? unwrapped.fromAsset : "";
+  const toAsset = typeof unwrapped.toAsset === "string" ? unwrapped.toAsset : "";
+  const fromAmount =
+    typeof unwrapped.fromAmount === "string"
+      ? unwrapped.fromAmount
+      : typeof unwrapped.fromAmountAtoms === "string"
+        ? atomsToDecimal(unwrapped.fromAmountAtoms)
+        : "0";
+  const toAmount =
+    typeof unwrapped.toAmount === "string"
+      ? unwrapped.toAmount
+      : typeof unwrapped.toAmountAtoms === "string"
+        ? atomsToDecimal(unwrapped.toAmountAtoms)
+        : "0";
+  const minAmountOutAtoms =
+    typeof unwrapped.minAmountOutAtoms === "string" ? unwrapped.minAmountOutAtoms : undefined;
+  const minReceived =
+    typeof unwrapped.minReceived === "string"
+      ? unwrapped.minReceived
+      : minAmountOutAtoms
+        ? atomsToDecimal(minAmountOutAtoms)
+        : toAmount;
+
+  const settlementTxId =
+    typeof unwrapped.settlementTxId === "string"
+      ? unwrapped.settlementTxId
+      : (topLevelSettlementTxId ?? null);
+  const settlementTxHash =
+    typeof unwrapped.settlementTxHash === "string"
+      ? unwrapped.settlementTxHash
+      : typeof settlementTxId === "string"
+        ? settlementTxId
+        : undefined;
+
+  const now = Date.now();
+  return {
+    orderId,
+    swapId,
+    quoteId: typeof unwrapped.quoteId === "string" ? unwrapped.quoteId : "",
+    idempotencyKey:
+      typeof unwrapped.idempotencyKey === "string" ? unwrapped.idempotencyKey : undefined,
+    status: (typeof unwrapped.status === "string" ? unwrapped.status : "quoted") as SwapOrderStatus,
+    fromAsset,
+    toAsset,
+    fromAmount,
+    toAmount,
+    minReceived,
+    minAmountOutAtoms,
+    maxSlippageBps:
+      typeof unwrapped.maxSlippageBps === "number" ? unwrapped.maxSlippageBps : undefined,
+    priceImpactBps:
+      typeof unwrapped.priceImpactBps === "number" ? unwrapped.priceImpactBps : undefined,
+    estimatedSeconds:
+      typeof unwrapped.estimatedSeconds === "number" ? unwrapped.estimatedSeconds : undefined,
+    senderPartyId:
+      typeof unwrapped.senderPartyId === "string" ? unwrapped.senderPartyId : undefined,
+    receiverPartyId:
+      typeof unwrapped.receiverPartyId === "string" ? unwrapped.receiverPartyId : undefined,
+    integratorId:
+      typeof unwrapped.integratorId === "string" || unwrapped.integratorId === null
+        ? unwrapped.integratorId
+        : undefined,
+    allocationInstructions,
+    depositAddress:
+      typeof unwrapped.depositAddress === "string" ? unwrapped.depositAddress : undefined,
+    txHash: typeof unwrapped.txHash === "string" ? unwrapped.txHash : undefined,
+    settlementTxHash,
+    settlementTxId,
+    unwindTxId:
+      typeof unwrapped.unwindTxId === "string" || unwrapped.unwindTxId === null
+        ? unwrapped.unwindTxId
+        : undefined,
+    failureReason:
+      typeof unwrapped.failureReason === "string" || unwrapped.failureReason === null
+        ? unwrapped.failureReason
+        : undefined,
+    fees:
+      unwrapped.fees && typeof unwrapped.fees === "object"
+        ? (unwrapped.fees as SwapFeeBreakdown)
+        : normalizeSwapFeeBreakdown(unwrapped.feeBreakdown, toAsset),
+    createdAtEpochMs:
+      typeof unwrapped.createdAtEpochMs === "number" ? unwrapped.createdAtEpochMs : now,
+    updatedAtEpochMs:
+      typeof unwrapped.updatedAtEpochMs === "number" ? unwrapped.updatedAtEpochMs : now,
+    expiresAtEpochMs:
+      typeof unwrapped.expiresAtEpochMs === "number"
+        ? unwrapped.expiresAtEpochMs
+        : (allocationInstructions?.lockExpiresAtEpochMs ?? now),
+  };
 }
 
 /**

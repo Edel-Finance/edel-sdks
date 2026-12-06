@@ -242,30 +242,38 @@ pub struct SwapQuote {
 #[serde(rename_all = "camelCase")]
 pub struct CreateSwapOrderRequest {
     pub quote_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    #[serde(default)]
+    pub sender_party_id: String,
+    /// Backwards-compatible alias for `sender_party_id`; never serialized on the wire.
+    #[serde(default, skip_serializing)]
     pub recipient_address: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receiver_party_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub refund_address: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_slippage_bps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub integrator_id: Option<String>,
+    pub min_amount_out_atoms: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrator_id: Option<String>,
+    /// Deprecated: unused by the strict v2 swaps API; never serialized on the wire.
+    #[serde(default, skip_serializing)]
+    pub refund_address: Option<String>,
+    /// Deprecated: unused by the strict v2 swaps API; never serialized on the wire.
+    #[serde(default, skip_serializing)]
     pub client_order_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmitSwapOrderRequest {
+    pub user_allocation_contract_ids: Vec<String>,
+    pub user_allocation_expires_at_epoch_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub signed_payload: Option<String>,
+    pub max_slippage_bps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tx_hash: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sender_address: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<Value>,
+    pub min_amount_out_atoms: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -450,18 +458,55 @@ impl EdelClient {
         req: &CreateSwapOrderRequest,
         idempotency_key: Option<String>,
     ) -> Result<Value, EdelError> {
-        let mut normalized = req.clone();
         let bps = validate_max_slippage_bps(req.max_slippage_bps)?;
-        normalized.max_slippage_bps = Some(bps);
-        normalized.receiver_party_id = normalized
+        let effective_idem = idempotency_key
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                req.idempotency_key
+                    .as_deref()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or_else(|| format!("idem_{}", Uuid::new_v4()));
+        let sender_party_id = if !req.sender_party_id.trim().is_empty() {
+            req.sender_party_id.trim().to_string()
+        } else {
+            req.recipient_address.trim().to_string()
+        };
+        let receiver_party_id = req
             .receiver_party_id
+            .as_deref()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() && value != &sender_party_id);
+        let min_amount_out_atoms = req
+            .min_amount_out_atoms
+            .as_deref()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
+        let integrator_id = req
+            .integrator_id
+            .as_deref()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+
+        let normalized = CreateSwapOrderRequest {
+            quote_id: req.quote_id.clone(),
+            idempotency_key: Some(effective_idem.clone()),
+            sender_party_id,
+            recipient_address: String::new(),
+            receiver_party_id,
+            max_slippage_bps: Some(bps),
+            min_amount_out_atoms,
+            integrator_id,
+            refund_address: None,
+            client_order_id: None,
+        };
         self.request(
             Method::POST,
             "/v2/swaps/orders",
             Some(&normalized),
-            idempotency_key,
+            Some(effective_idem),
         )
         .await
     }
@@ -484,10 +529,29 @@ impl EdelClient {
         idempotency_key: Option<String>,
     ) -> Result<Value, EdelError> {
         let encoded = encode_path_segment("swap_id", swap_id)?;
+        let max_slippage_bps = match req.max_slippage_bps {
+            Some(bps) => Some(validate_max_slippage_bps(Some(bps))?),
+            None => None,
+        };
+        let normalized = SubmitSwapOrderRequest {
+            user_allocation_contract_ids: req
+                .user_allocation_contract_ids
+                .iter()
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty())
+                .collect(),
+            user_allocation_expires_at_epoch_ms: req.user_allocation_expires_at_epoch_ms,
+            max_slippage_bps,
+            min_amount_out_atoms: req
+                .min_amount_out_atoms
+                .as_deref()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+        };
         self.request(
             Method::POST,
             &format!("/v2/swaps/orders/{encoded}/submit"),
-            Some(req),
+            Some(&normalized),
             idempotency_key,
         )
         .await
@@ -905,7 +969,8 @@ mod tests {
             .submit_swap_order(
                 "swap_rs_1",
                 &SubmitSwapOrderRequest {
-                    tx_hash: Some("0xrshash".to_string()),
+                    user_allocation_contract_ids: vec!["cid_rs_1".to_string()],
+                    user_allocation_expires_at_epoch_ms: 1_760_000_000_000,
                     ..Default::default()
                 },
                 None,
@@ -1057,24 +1122,34 @@ mod tests {
     }
 
     #[test]
-    fn create_swap_order_request_serializes_receiver_party_id_only_when_some() {
+    fn create_swap_order_request_serializes_strict_fields_only() {
         let party_id = format!("alice::1220{}", "a".repeat(64));
         let with_receiver = CreateSwapOrderRequest {
             quote_id: "q_1".to_string(),
-            recipient_address: "self".to_string(),
+            idempotency_key: Some("idem_1".to_string()),
+            sender_party_id: "canton::sender".to_string(),
+            recipient_address: "canton::legacy".to_string(),
             receiver_party_id: Some(party_id.clone()),
+            refund_address: Some("canton::refund".to_string()),
+            client_order_id: Some("cli_1".to_string()),
             ..Default::default()
         };
         let with_json = serde_json::to_value(&with_receiver).unwrap();
+        assert_eq!(with_json["senderPartyId"], "canton::sender");
+        assert_eq!(with_json["idempotencyKey"], "idem_1");
         assert_eq!(with_json["receiverPartyId"], party_id);
+        assert!(with_json.get("recipientAddress").is_none());
+        assert!(with_json.get("refundAddress").is_none());
+        assert!(with_json.get("clientOrderId").is_none());
 
         let without_receiver = CreateSwapOrderRequest {
             quote_id: "q_2".to_string(),
-            recipient_address: "self".to_string(),
+            sender_party_id: "canton::sender".to_string(),
             receiver_party_id: None,
             ..Default::default()
         };
         let without_json = serde_json::to_value(&without_receiver).unwrap();
         assert!(without_json.get("receiverPartyId").is_none());
+        assert!(without_json.get("recipientAddress").is_none());
     }
 }

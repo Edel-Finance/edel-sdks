@@ -496,14 +496,18 @@ describe("EdelClient core & typed REST methods", () => {
     expect(requests[0].body?.maxSlippageBps).toBe(100);
 
     const submitted = await client.submitSwapOrder("swap_99", {
-      txHash: "0xabc123",
-      senderAddress: "canton::alice",
+      userAllocationContractIds: ["cid_alloc_1"],
+      userAllocationExpiresAtEpochMs: 1_760_000_000_000,
     });
     expect(submitted.swapId).toBe("swap_99");
     expect(submitted.status).toBe("locked");
     expect(requests[1].url).toBe("https://mainnet.edel-api.xyz/v2/swaps/orders/swap_99/submit");
     expect(requests[1].method).toBe("POST");
     expect(requests[1].idem).toBeTruthy();
+    expect(Object.keys(requests[1].body ?? {}).sort()).toEqual([
+      "userAllocationContractIds",
+      "userAllocationExpiresAtEpochMs",
+    ]);
 
     const earnings = await client.getSwapEarnings({
       integratorId: "supernova",
@@ -642,34 +646,226 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(fromJsonDecoded.message.case).toBe("data");
   });
 
-  test("createSwapOrder serializes receiverPartyId only when provided", async () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    const fakeFetch: typeof fetch = (async (_input, init) => {
-      bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
-      return mockJsonResponse({ orderId: "ord_recv_1", status: "quoted" }, 200);
+  test("createSwapOrder and submitSwapOrder send exact strict backend REST keys and unwrap backend SwapOrder", async () => {
+    const allowedCreateKeys = new Set([
+      "quoteId",
+      "idempotencyKey",
+      "senderPartyId",
+      "receiverPartyId",
+      "maxSlippageBps",
+      "minAmountOutAtoms",
+      "integratorId",
+    ]);
+    const allowedSubmitKeys = new Set([
+      "userAllocationContractIds",
+      "userAllocationExpiresAtEpochMs",
+      "maxSlippageBps",
+      "minAmountOutAtoms",
+    ]);
+    const captured: Array<{
+      url: string;
+      headers: Record<string, string>;
+      body: Record<string, unknown>;
+    }> = [];
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      captured.push({ url, headers, body });
+
+      if (url.endsWith("/v2/swaps/orders")) {
+        return mockJsonResponse(
+          {
+            replayed: false,
+            order: {
+              swapId: "swap_strict_1",
+              quoteId: body.quoteId,
+              idempotencyKey: body.idempotencyKey,
+              status: "awaiting_lock",
+              pairId: "CC/USDCx",
+              spotMarketId: "CC-USDCx",
+              side: "sell",
+              fromAsset: "CC",
+              toAsset: "USDCx",
+              fromAmountAtoms: "10000000000",
+              toAmountAtoms: "4180000000",
+              minAmountOutAtoms: "4138200000",
+              maxSlippageBps: 100,
+              worstFillPriceAtoms: "41382000",
+              priceImpactBps: 12,
+              estimatedSeconds: 18,
+              feeBreakdown: {
+                spotTakerFeeBps: 2.5,
+                spotTakerFeeAtoms: "1045000",
+                rfqFeeBps: 25,
+                rfqFeeAtoms: "10450000",
+                networkFeeAtoms: "150000000",
+                integratorFeeBps: 10,
+                integratorFeeAtoms: "4180000",
+                feeAsset: "USDCx",
+              },
+              senderPartyId: body.senderPartyId,
+              receiverPartyId: body.receiverPartyId ?? body.senderPartyId,
+              integratorId: body.integratorId ?? null,
+              allocationInstructions: {
+                standardVersion: "v2",
+                interfaceId: "splice-api-token-allocation-v1",
+                sender: { owner: String(body.senderPartyId), provider: null, id: "" },
+                receiver: { owner: "canton::edel-vault", provider: null, id: "" },
+                asset: "CC",
+                amountAtoms: "10000000000",
+                lockExpiresAtEpochMs: 1_760_000_300_000,
+                memo: "swap_strict_1",
+              },
+              filledAmountOutAtoms: null,
+              settlementTxId: null,
+              unwindTxId: null,
+              failureReason: null,
+              createdAtEpochMs: 1_760_000_000_000,
+              updatedAtEpochMs: 1_760_000_000_000,
+              expiresAtEpochMs: 1_760_000_300_000,
+            },
+          },
+          200,
+        );
+      }
+
+      return mockJsonResponse(
+        {
+          order: {
+            swapId: "swap_strict_1",
+            quoteId: "q_strict_1",
+            idempotencyKey: "idem_1",
+            status: "settled",
+            pairId: "CC/USDCx",
+            spotMarketId: "CC-USDCx",
+            side: "sell",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromAmountAtoms: "10000000000",
+            toAmountAtoms: "4180000000",
+            minAmountOutAtoms: "4138200000",
+            maxSlippageBps: 100,
+            worstFillPriceAtoms: "41382000",
+            priceImpactBps: 12,
+            estimatedSeconds: 18,
+            feeBreakdown: {
+              spotTakerFeeBps: 2.5,
+              spotTakerFeeAtoms: "1045000",
+              rfqFeeBps: 25,
+              rfqFeeAtoms: "10450000",
+              networkFeeAtoms: "150000000",
+              integratorFeeBps: 10,
+              integratorFeeAtoms: "4180000",
+              feeAsset: "USDCx",
+            },
+            senderPartyId: "canton::alice",
+            receiverPartyId: "canton::bob",
+            integratorId: "supernova",
+            allocationInstructions: {
+              standardVersion: "v2",
+              interfaceId: "splice-api-token-allocation-v1",
+              sender: { owner: "canton::alice", provider: null, id: "" },
+              receiver: { owner: "canton::edel-vault", provider: null, id: "" },
+              asset: "CC",
+              amountAtoms: "10000000000",
+              lockExpiresAtEpochMs: 1_760_000_300_000,
+              memo: "swap_strict_1",
+            },
+            filledAmountOutAtoms: "4180000000",
+            settlementTxId: "tx_settle_1",
+            unwindTxId: null,
+            failureReason: null,
+            createdAtEpochMs: 1_760_000_000_000,
+            updatedAtEpochMs: 1_760_000_010_000,
+            expiresAtEpochMs: 1_760_000_300_000,
+          },
+          settlementTxId: "tx_settle_1",
+          circuitBreakerTripped: false,
+        },
+        200,
+      );
     }) as typeof fetch;
 
     const client = new EdelClient({ fetchImpl: fakeFetch });
-    const partyId = `alice::1220${"a".repeat(64)}`;
+    const senderParty = `alice::1220${"a".repeat(64)}`;
+    const receiverParty = `bob::1220${"b".repeat(64)}`;
 
-    await client.createSwapOrder({
-      quoteId: "q_1",
-      recipientAddress: "self",
-      receiverPartyId: partyId,
+    // 1) Custom receiver + deprecated fields (must be stripped) + auto idempotencyKey
+    const created = await client.createSwapOrder({
+      quoteId: "q_strict_1",
+      senderPartyId: senderParty,
+      recipientAddress: "legacy::ignored",
+      receiverPartyId: receiverParty,
+      refundAddress: "canton::refund",
+      clientOrderId: "cli_1",
+      minAmountOutAtoms: "4138200000",
+      integratorId: "supernova",
     });
+
+    expect(created.orderId).toBe("swap_strict_1");
+    expect(created.swapId).toBe("swap_strict_1");
+    expect(created.fromAmount).toBe("100");
+    expect(created.toAmount).toBe("41.8");
+    expect(created.minReceived).toBe("41.382");
+    expect(created.allocationInstructions?.lockExpiresAtEpochMs).toBe(1_760_000_300_000);
+    expect(created.expiresAtEpochMs).toBe(1_760_000_300_000);
+
+    const firstBody = captured[0].body;
+    for (const key of Object.keys(firstBody)) {
+      expect(allowedCreateKeys.has(key)).toBe(true);
+    }
+    expect("recipientAddress" in firstBody).toBe(false);
+    expect("refundAddress" in firstBody).toBe(false);
+    expect("clientOrderId" in firstBody).toBe(false);
+    expect(firstBody.senderPartyId).toBe(senderParty);
+    expect(firstBody.receiverPartyId).toBe(receiverParty);
+    expect(typeof firstBody.idempotencyKey).toBe("string");
+    expect(String(firstBody.idempotencyKey)).toMatch(/^[A-Za-z0-9._:-]+$/);
+    expect(captured[0].headers["Idempotency-Key"]).toBe(firstBody.idempotencyKey);
+
+    // 2) Legacy recipientAddress fallback + receiverPartyId equal to senderPartyId omitted
     await client.createSwapOrder({
-      quoteId: "q_2",
-      recipientAddress: "self",
+      quoteId: "q_strict_2",
+      recipientAddress: senderParty,
+      receiverPartyId: senderParty,
     });
+    const secondBody = captured[1].body;
+    expect(secondBody.senderPartyId).toBe(senderParty);
+    expect("recipientAddress" in secondBody).toBe(false);
+    expect("receiverPartyId" in secondBody).toBe(false);
+
+    // 3) Blank receiverPartyId omitted
     await client.createSwapOrder({
-      quoteId: "q_3",
-      recipientAddress: "self",
+      quoteId: "q_strict_3",
+      senderPartyId: senderParty,
       receiverPartyId: "   ",
     });
+    expect("receiverPartyId" in captured[2].body).toBe(false);
 
-    expect(bodies[0].receiverPartyId).toBe(partyId);
-    expect("receiverPartyId" in bodies[1]).toBe(false);
-    expect("receiverPartyId" in bodies[2]).toBe(false);
+    // 4) Strict submitSwapOrder payload strips any extra runtime keys
+    const submitted = await client.submitSwapOrder("swap_strict_1", {
+      userAllocationContractIds: ["cid_1", "  ", "cid_2"],
+      userAllocationExpiresAtEpochMs: 1_760_000_300_000,
+      maxSlippageBps: 150,
+      minAmountOutAtoms: "4138200000",
+      ...({ senderAddress: "canton::evil", txHash: "0xold" } as Record<string, unknown>),
+    } as unknown as Parameters<EdelClient["submitSwapOrder"]>[1]);
+
+    const submitBody = captured[3].body;
+    for (const key of Object.keys(submitBody)) {
+      expect(allowedSubmitKeys.has(key)).toBe(true);
+    }
+    expect(submitBody).toEqual({
+      userAllocationContractIds: ["cid_1", "cid_2"],
+      userAllocationExpiresAtEpochMs: 1_760_000_300_000,
+      maxSlippageBps: 150,
+      minAmountOutAtoms: "4138200000",
+    });
+    expect(submitted.orderId).toBe("swap_strict_1");
+    expect(submitted.status).toBe("settled");
+    expect(submitted.settlementTxHash).toBe("tx_settle_1");
   });
 
   test("preserves lotSizeAtoms in normalizeSwapPair and exposes reusable USD/lot-size/min-fee helpers", async () => {
