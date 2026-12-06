@@ -715,6 +715,10 @@ function normalizeSwapPair(raw: unknown): SwapPair {
   const quoteSymbol = typeof entry.quoteAsset === "string" ? entry.quoteAsset : "";
   const minAtoms = typeof entry.minQuantityAtoms === "string" ? entry.minQuantityAtoms : "0";
   const maxAtoms = typeof entry.maxSellBaseAtoms === "string" ? entry.maxSellBaseAtoms : "0";
+  const lotSizeAtoms =
+    typeof entry.lotSizeAtoms === "string" && /^\d+$/.test(entry.lotSizeAtoms)
+      ? entry.lotSizeAtoms
+      : undefined;
   const networkFeeAtoms =
     typeof entry.networkFeeAtoms === "string" ? entry.networkFeeAtoms : undefined;
   const networkFeeAsset =
@@ -742,6 +746,7 @@ function normalizeSwapPair(raw: unknown): SwapPair {
     maxFromAmount: atomsToDecimal(maxAtoms),
     minQuantityAtoms:
       typeof entry.minQuantityAtoms === "string" ? entry.minQuantityAtoms : undefined,
+    lotSizeAtoms,
     networkFeeAtoms,
     networkFeeAsset,
     active: entry.active !== false && entry.halted !== true,

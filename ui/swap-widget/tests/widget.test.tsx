@@ -2384,4 +2384,319 @@ describe("@edel-finance/swap-widget", () => {
       Object.assign(globalThis, prevGlobals);
     }
   });
+
+  test("always displays approximate USD value (~$0.71 for 10 CC) even while minimum-fee error is shown, and shows You receive USD when quoted", async () => {
+    const win = new Window({ url: "https://app.edel.finance/swap" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      CustomEvent: globalThis.CustomEvent,
+      KeyboardEvent: globalThis.KeyboardEvent,
+      PointerEvent: globalThis.PointerEvent,
+      MouseEvent: globalThis.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+        .IS_REACT_ACT_ENVIRONMENT,
+    };
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      CustomEvent: win.CustomEvent,
+      KeyboardEvent: win.KeyboardEvent,
+      PointerEvent: win.PointerEvent,
+      MouseEvent: win.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const pairs: SwapPair[] = [
+      {
+        pairId: "CC/USDCx",
+        fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 8, chain: "canton" },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 8, chain: "canton" },
+        minFromAmount: "1",
+        maxFromAmount: "1000000",
+        minQuantityAtoms: "100000000",
+        lotSizeAtoms: "100000000",
+        networkFeeAtoms: "150000000",
+        networkFeeAsset: "USDCx",
+        active: true,
+      },
+    ];
+
+    let quoteCalls = 0;
+    const mockClient = {
+      getSwapPairs: async () => pairs,
+      getMarkets: async () => [
+        {
+          id: "CC-USDCx-SPOT",
+          symbol: "CC/USDCx",
+          base: "CC",
+          quote: "USDCx",
+          spot: true,
+          last: 0.071,
+        },
+      ],
+      getSwapQuote: async (req: { fromAmount: string; fromAsset: string; toAsset: string }) => {
+        quoteCalls += 1;
+        const amt = Number(req.fromAmount);
+        const netOut = Math.max(0, amt * 0.071 - 1.5);
+        return {
+          ...SAMPLE_QUOTE,
+          fromAsset: req.fromAsset,
+          toAsset: req.toAsset,
+          fromAmount: req.fromAmount,
+          toAmount: netOut.toFixed(2),
+          rate: "0.071",
+          expiresAtEpochMs: Date.now() + 20_000,
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const getFromInput = () =>
+      container.querySelector('input[aria-label="From amount"]') as HTMLInputElement | null;
+    const getFromUsd = () =>
+      container.querySelector('[data-testid="from-amount-usd"]') as HTMLElement | null;
+    const getToUsd = () =>
+      container.querySelector('[data-testid="to-amount-usd"]') as HTMLElement | null;
+    const getQuoteError = () =>
+      container.querySelector('[data-testid="quote-error"]') as HTMLElement | null;
+
+    const setAmountInput = (nextValue: string) => {
+      const input = getFromInput();
+      expect(input).not.toBeNull();
+      const reactPropsKey = Object.keys(input as object).find((k) => k.startsWith("__reactProps$"));
+      expect(reactPropsKey).toBeDefined();
+      const props = (
+        input as unknown as Record<
+          string,
+          { onChange?: (e: { target: { value: string } }) => void }
+        >
+      )[reactPropsKey as string];
+      (input as HTMLInputElement).value = nextValue;
+      props.onChange?.({ target: { value: nextValue } });
+    };
+
+    try {
+      await act(async () => {
+        root.render(<EdelSwapWidget client={mockClient} defaultFrom="CC" defaultTo="USDCx" />);
+      });
+
+      // Default 100 CC -> valid quote: You send ~$7.10, You receive ~$5.60
+      expect(quoteCalls).toBe(1);
+      expect(getFromUsd()?.textContent).toBe("~$7.10");
+      expect(getToUsd()?.textContent).toBe("~$5.60");
+      expect(getQuoteError()).toBeNull();
+
+      // Enter 10 CC (below ~1.50 USDCx network fee): ~$0.71 stays visible, human-friendly error shown, no extra quote call
+      await act(async () => {
+        setAmountInput("10");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 360));
+      });
+
+      expect(quoteCalls).toBe(1);
+      expect(getFromUsd()?.textContent).toBe("~$0.71");
+      expect(getToUsd()).toBeNull();
+      expect(getQuoteError()?.textContent).toBe(
+        "Minimum swap amount must exceed the ~1.50 USDCx network fee (at least ~22 CC).",
+      );
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("validates lotSizeAtoms with clear error and floors Max button from 57.46 CC to 57 for immediate valid quote", async () => {
+    const win = new Window({ url: "https://app.edel.finance/swap" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      CustomEvent: globalThis.CustomEvent,
+      KeyboardEvent: globalThis.KeyboardEvent,
+      PointerEvent: globalThis.PointerEvent,
+      MouseEvent: globalThis.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+        .IS_REACT_ACT_ENVIRONMENT,
+    };
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      CustomEvent: win.CustomEvent,
+      KeyboardEvent: win.KeyboardEvent,
+      PointerEvent: win.PointerEvent,
+      MouseEvent: win.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const pairs: SwapPair[] = [
+      {
+        pairId: "CC/USDCx",
+        fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 8, chain: "canton" },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 8, chain: "canton" },
+        minFromAmount: "1",
+        maxFromAmount: "1000000",
+        minQuantityAtoms: "100000000",
+        lotSizeAtoms: "100000000",
+        networkFeeAtoms: "150000000",
+        networkFeeAsset: "USDCx",
+        active: true,
+      },
+    ];
+
+    const quotedAmounts: string[] = [];
+    const mockClient = {
+      getSwapPairs: async () => pairs,
+      getMarkets: async () => [
+        {
+          id: "CC-USDCx-SPOT",
+          symbol: "CC/USDCx",
+          base: "CC",
+          quote: "USDCx",
+          spot: true,
+          last: 0.071,
+        },
+      ],
+      getSwapQuote: async (req: { fromAmount: string; fromAsset: string; toAsset: string }) => {
+        quotedAmounts.push(req.fromAmount);
+        const amt = Number(req.fromAmount);
+        return {
+          ...SAMPLE_QUOTE,
+          fromAsset: req.fromAsset,
+          toAsset: req.toAsset,
+          fromAmount: req.fromAmount,
+          toAmount: Math.max(0, amt * 0.071 - 1.5).toFixed(2),
+          rate: "0.071",
+          expiresAtEpochMs: Date.now() + 20_000,
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const mockWalletAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      subtitle: "Five North Canton Wallet",
+      async connect() {
+        return { partyId: "canton::loop-lot-user-1220abcd" };
+      },
+      async disconnect() {},
+      async getBalances() {
+        return { CC: "57.46", USDCx: "120.5" };
+      },
+    };
+
+    const getFromInput = () =>
+      container.querySelector('input[aria-label="From amount"]') as HTMLInputElement | null;
+    const getMaxBtn = () =>
+      container.querySelector('[data-testid="from-amount-max-btn"]') as HTMLButtonElement | null;
+    const getPrimaryCta = () =>
+      container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+    const getQuoteError = () =>
+      container.querySelector('[data-testid="quote-error"]') as HTMLElement | null;
+
+    const setAmountInput = (nextValue: string) => {
+      const input = getFromInput();
+      expect(input).not.toBeNull();
+      const reactPropsKey = Object.keys(input as object).find((k) => k.startsWith("__reactProps$"));
+      expect(reactPropsKey).toBeDefined();
+      const props = (
+        input as unknown as Record<
+          string,
+          { onChange?: (e: { target: { value: string } }) => void }
+        >
+      )[reactPropsKey as string];
+      (input as HTMLInputElement).value = nextValue;
+      props.onChange?.({ target: { value: nextValue } });
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockWalletAdapter}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+          />,
+        );
+      });
+
+      // Connect Loop wallet (balance 57.46 CC)
+      await act(async () => {
+        getPrimaryCta()?.click();
+      });
+      await act(async () => {
+        const loopBtn = container.querySelector(
+          'button[data-wallet-name="Loop"]',
+        ) as HTMLButtonElement | null;
+        loopBtn?.click();
+      });
+
+      // Typing fractional lot 57.46 triggers clear lot-size error without hitting getSwapQuote
+      const callsBeforeFractional = quotedAmounts.length;
+      await act(async () => {
+        setAmountInput("57.46");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 360));
+      });
+      expect(quotedAmounts.length).toBe(callsBeforeFractional);
+      expect(getQuoteError()?.textContent).toBe("Amount must be a multiple of 1 CC.");
+
+      // Clicking Max floors 57.46 CC -> 57, clears error, and produces a valid quote immediately
+      await act(async () => {
+        getMaxBtn()?.click();
+      });
+      expect(getFromInput()?.value).toBe("57");
+      expect(getQuoteError()).toBeNull();
+      expect(quotedAmounts[quotedAmounts.length - 1]).toBe("57");
+      expect(getPrimaryCta()?.disabled).toBe(false);
+      expect(getPrimaryCta()?.textContent).toBe("Confirm Swap");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
 });
