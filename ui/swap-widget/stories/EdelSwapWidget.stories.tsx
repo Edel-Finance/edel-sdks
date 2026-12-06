@@ -22,6 +22,7 @@ import {
   type EdelSwapWidgetProps,
   MAINNET_SPOT_LOGO_URLS,
   registerEdelSwapWidgetElement,
+  SUPA_WALLET_LOGO_DATA_URI,
   type SwapWidgetWalletAdapter,
 } from "../src/index.js";
 
@@ -344,6 +345,8 @@ function createInteractiveMockClient(): EdelClient {
 function createMockSupaWalletAdapter(): SwapWidgetWalletAdapter {
   return {
     name: "Supa Wallet",
+    subtitle: "Canton & Multi-Chain",
+    icon: SUPA_WALLET_LOGO_DATA_URI,
     async connect() {
       await new Promise((resolve) => setTimeout(resolve, 160));
       return {
@@ -554,6 +557,71 @@ export const ReactLight: Story = {
     defaultMaxSlippageBps: 100,
     integratorFeeBps: 10,
     ctaLabel: "Swap",
+  },
+  render: (args) => <MockedStoryWrapper {...args} />,
+};
+
+const STORY_PARTY_ID = "79f7230a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b57d5e8";
+
+const STORY_SETTLING_ORDER: SwapOrder = {
+  orderId: "swap_sb_settling_1",
+  swapId: "swap_sb_settling_1",
+  quoteId: "q_sb_settling_1",
+  status: "locked",
+  fromAsset: "CC",
+  toAsset: "USDCx",
+  fromAmount: "25",
+  toAmount: "0.30796875",
+  minReceived: "0.30488906",
+  minAmountOutAtoms: "30488906",
+  maxSlippageBps: 100,
+  priceImpactBps: 12,
+  estimatedSeconds: 18,
+  senderPartyId: STORY_PARTY_ID,
+  receiverPartyId: STORY_PARTY_ID,
+  fees: {
+    edelRfqFeeAmount: "0.0008",
+    edelRfqFeeBps: 25,
+    networkFeeAmount: "0.02",
+    networkFeeAsset: "CC",
+    integratorFeeAmount: "0.0003",
+    integratorFeeBps: 10,
+  },
+  createdAtEpochMs: Date.now() - 4_000,
+  updatedAtEpochMs: Date.now(),
+  expiresAtEpochMs: Date.now() + 60_000,
+};
+
+const STORY_SETTLED_ORDER: SwapOrder = {
+  ...STORY_SETTLING_ORDER,
+  orderId: "swap_sb_settled_1",
+  swapId: "swap_sb_settled_1",
+  status: "settled",
+  settlementTxHash: "0x9a4f7c2e8b1d0f6a3c5e9b2d4f7a8c1e3b5d7f9a2c4e6b8d0f1a3c5e7b9d42a1",
+};
+
+export const SettlingAnimation: Story = {
+  args: {
+    theme: "dark",
+    network: "mainnet",
+    businessId: "edel-internal",
+    defaultFrom: "CC",
+    defaultTo: "USDCx",
+    connectedPartyId: STORY_PARTY_ID,
+    initialOrder: STORY_SETTLING_ORDER,
+  },
+  render: (args) => <MockedStoryWrapper {...args} />,
+};
+
+export const SettledReceipt: Story = {
+  args: {
+    theme: "dark",
+    network: "mainnet",
+    businessId: "edel-internal",
+    defaultFrom: "CC",
+    defaultTo: "USDCx",
+    connectedPartyId: STORY_PARTY_ID,
+    initialOrder: STORY_SETTLED_ORDER,
   },
   render: (args) => <MockedStoryWrapper {...args} />,
 };

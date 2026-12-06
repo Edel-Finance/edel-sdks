@@ -44,7 +44,9 @@ import {
   createLoopWalletAdapter,
   createSupaWalletAdapter,
   formatPartyId,
+  LOOP_WALLET_LOGO_DATA_URI,
   LoopWalletNotFoundError,
+  SUPA_WALLET_LOGO_DATA_URI,
   SupaWalletNotFoundError,
   type SwapWidgetSignedAllocation,
   type SwapWidgetWalletAccount,
@@ -146,12 +148,19 @@ export function getSwapRailProgress(
   order: SwapOrder | null,
 ): SwapRailProgress {
   if (order) {
-    if (order.status === "settled") return { index: 3, complete: true };
-    if (order.status === "filled") return { index: 3, complete: false };
+    const status = order.status as string;
+    if (status === "settled") return { index: 3, complete: true };
+    if (status === "filled" || status === "settling") return { index: 3, complete: false };
     return { index: 2, complete: false };
   }
   if (quote) return { index: 1, complete: false };
   return { index: 0, complete: false };
+}
+
+function formatSettlementId(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= 18) return trimmed;
+  return `${trimmed.slice(0, 8)}...${trimmed.slice(-6)}`;
 }
 
 export interface EdelSwapWidgetProps {
@@ -1078,6 +1087,31 @@ function getWalletAdapterSubtitle(adapter: SwapWidgetWalletAdapter): string {
   return "Connect wallet";
 }
 
+function resolveWalletAdapterIconSrc(adapter: SwapWidgetWalletAdapter): string | null {
+  const custom = adapter.icon?.trim();
+  if (custom) {
+    if (custom.startsWith("<svg")) {
+      return `data:image/svg+xml;utf8,${encodeURIComponent(custom)}`;
+    }
+    if (
+      custom.startsWith("data:image/") ||
+      custom.startsWith("https://") ||
+      custom.startsWith("http://") ||
+      custom.startsWith("/")
+    ) {
+      return custom;
+    }
+  }
+  const lower = adapter.name.toLowerCase();
+  if (lower.includes("supa")) {
+    return SUPA_WALLET_LOGO_DATA_URI;
+  }
+  if (lower.includes("loop")) {
+    return LOOP_WALLET_LOGO_DATA_URI;
+  }
+  return null;
+}
+
 function WalletIcon({
   size = 16,
   className,
@@ -1206,6 +1240,16 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [balanceRefreshNonce, setBalanceRefreshNonce] = useState<number>(0);
   const [livePairMidRate, setLivePairMidRate] = useState<number | null>(null);
   const [cachedUsdPrices, setCachedUsdPrices] = useState<Record<string, number>>({});
+  const [copiedTx, setCopiedTx] = useState<boolean>(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const defaultSupaAdapter = useMemo(() => createSupaWalletAdapter(), []);
   const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
@@ -1884,11 +1928,89 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     onWalletDisconnect?.();
   };
 
+  const submitOrderForSigning = async (targetOrder: SwapOrder) => {
+    setSubmittingSigned(true);
+    setQuoteError(null);
+    setWalletError(null);
+    try {
+      const targetSwapId = targetOrder.swapId ?? targetOrder.orderId;
+      let signedAllocation: SwapWidgetSignedAllocation | null = null;
+      if (typeof effectiveAdapter.signAllocation === "function") {
+        const allocationReceiverPartyId =
+          targetOrder.allocationInstructions?.receiver?.owner?.trim() ||
+          targetOrder.allocationInstructions?.receiver?.id?.trim() ||
+          targetOrder.depositAddress?.trim() ||
+          undefined;
+        const allocationExpiresAtEpochMs =
+          targetOrder.allocationInstructions?.lockExpiresAtEpochMs ?? targetOrder.expiresAtEpochMs;
+        signedAllocation = await effectiveAdapter.signAllocation({
+          swapId: targetSwapId,
+          quoteId: targetOrder.quoteId,
+          fromAsset: targetOrder.fromAsset,
+          fromAmount: targetOrder.fromAmount,
+          toAsset: targetOrder.toAsset,
+          minReceived: targetOrder.minReceived,
+          recipientAddress: recipient || activePartyId || undefined,
+          ...(allocationReceiverPartyId ? { receiverPartyId: allocationReceiverPartyId } : {}),
+          ...(typeof allocationExpiresAtEpochMs === "number"
+            ? { expiresAtEpochMs: allocationExpiresAtEpochMs }
+            : {}),
+          ...(targetOrder.allocationInstructions?.memo
+            ? { memo: targetOrder.allocationInstructions.memo }
+            : {}),
+        });
+      }
+      const userAllocationContractIds = signedAllocation?.contractIds ?? [];
+      const userAllocationExpiresAtEpochMs =
+        signedAllocation?.expiresAtEpochMs ??
+        targetOrder.allocationInstructions?.lockExpiresAtEpochMs ??
+        targetOrder.expiresAtEpochMs;
+      const submitted = await client.submitSwapOrder(targetSwapId, {
+        userAllocationContractIds,
+        userAllocationExpiresAtEpochMs,
+        ...(targetOrder.maxSlippageBps !== undefined
+          ? { maxSlippageBps: targetOrder.maxSlippageBps }
+          : {}),
+        ...(targetOrder.minAmountOutAtoms
+          ? { minAmountOutAtoms: targetOrder.minAmountOutAtoms }
+          : {}),
+      });
+      setOrder(submitted);
+      onOrderSubmitted?.(submitted);
+      if (submitted.status === "settled" && completedRef.current !== submitted.orderId) {
+        completedRef.current = submitted.orderId;
+        setBalanceRefreshNonce((n) => n + 1);
+        onSwapComplete?.(submitted);
+      }
+    } catch (err: unknown) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      if (err instanceof SupaWalletNotFoundError) {
+        setWalletError({
+          message: e.message,
+          installUrl: err.installUrl,
+          installLabel: "Install Supa Wallet",
+        });
+      } else if (err instanceof LoopWalletNotFoundError) {
+        setWalletError({
+          message: e.message,
+          installUrl: err.installUrl,
+          installLabel: "Install Loop",
+        });
+      } else {
+        setQuoteError(e.message);
+      }
+      onError?.(e);
+    } finally {
+      setSubmittingSigned(false);
+    }
+  };
+
   const handleSwap = async () => {
-    if (!quote || submitting || isInsufficientBalance) return;
+    if (!quote || submitting || submittingSigned || isInsufficientBalance) return;
     setSubmitting(true);
     setQuoteError(null);
     setWalletError(null);
+    let createdOrder: SwapOrder | null = null;
     try {
       let firmQuote = quote;
       const needsFreshQuote =
@@ -1923,6 +2045,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           : {}),
       };
       const created = await client.createSwapOrder(orderRequest);
+      createdOrder = created;
       const expiryMs = created.expiresAtEpochMs || firmQuote.expiresAtEpochMs;
       const fallbackTtl = firmQuote.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
       const secs = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
@@ -1932,6 +2055,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         completedRef.current = created.orderId;
         setBalanceRefreshNonce((n) => n + 1);
         onSwapComplete?.(created);
+        return;
       }
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
@@ -1940,86 +2064,32 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     } finally {
       setSubmitting(false);
     }
+
+    if (
+      createdOrder &&
+      (createdOrder.status === "quoted" || createdOrder.status === "awaiting_lock")
+    ) {
+      const isAlreadyExpired =
+        typeof createdOrder.expiresAtEpochMs === "number" &&
+        createdOrder.expiresAtEpochMs > 0 &&
+        createdOrder.expiresAtEpochMs <= Date.now();
+      if (!isAlreadyExpired) {
+        await submitOrderForSigning(createdOrder);
+      }
+    }
   };
 
   const handleSubmitOrder = async () => {
     if (!order || submittingSigned) return;
-    setSubmittingSigned(true);
-    setQuoteError(null);
-    setWalletError(null);
-    try {
-      const targetSwapId = order.swapId ?? order.orderId;
-      let signedAllocation: SwapWidgetSignedAllocation | null = null;
-      if (typeof effectiveAdapter.signAllocation === "function") {
-        const allocationReceiverPartyId =
-          order.allocationInstructions?.receiver?.owner?.trim() ||
-          order.allocationInstructions?.receiver?.id?.trim() ||
-          order.depositAddress?.trim() ||
-          undefined;
-        const allocationExpiresAtEpochMs =
-          order.allocationInstructions?.lockExpiresAtEpochMs ?? order.expiresAtEpochMs;
-        signedAllocation = await effectiveAdapter.signAllocation({
-          swapId: targetSwapId,
-          quoteId: order.quoteId,
-          fromAsset: order.fromAsset,
-          fromAmount: order.fromAmount,
-          toAsset: order.toAsset,
-          minReceived: order.minReceived,
-          recipientAddress: recipient || activePartyId || undefined,
-          ...(allocationReceiverPartyId ? { receiverPartyId: allocationReceiverPartyId } : {}),
-          ...(typeof allocationExpiresAtEpochMs === "number"
-            ? { expiresAtEpochMs: allocationExpiresAtEpochMs }
-            : {}),
-          ...(order.allocationInstructions?.memo
-            ? { memo: order.allocationInstructions.memo }
-            : {}),
-        });
-      }
-      const userAllocationContractIds = signedAllocation?.contractIds ?? [];
-      const userAllocationExpiresAtEpochMs =
-        signedAllocation?.expiresAtEpochMs ??
-        order.allocationInstructions?.lockExpiresAtEpochMs ??
-        order.expiresAtEpochMs;
-      const submitted = await client.submitSwapOrder(targetSwapId, {
-        userAllocationContractIds,
-        userAllocationExpiresAtEpochMs,
-        ...(order.maxSlippageBps !== undefined ? { maxSlippageBps: order.maxSlippageBps } : {}),
-        ...(order.minAmountOutAtoms ? { minAmountOutAtoms: order.minAmountOutAtoms } : {}),
-      });
-      setOrder(submitted);
-      onOrderSubmitted?.(submitted);
-      if (submitted.status === "settled" && completedRef.current !== submitted.orderId) {
-        completedRef.current = submitted.orderId;
-        setBalanceRefreshNonce((n) => n + 1);
-        onSwapComplete?.(submitted);
-      }
-    } catch (err: unknown) {
-      const e = err instanceof Error ? err : new Error(String(err));
-      if (err instanceof SupaWalletNotFoundError) {
-        setWalletError({
-          message: e.message,
-          installUrl: err.installUrl,
-          installLabel: "Install Supa Wallet",
-        });
-      } else if (err instanceof LoopWalletNotFoundError) {
-        setWalletError({
-          message: e.message,
-          installUrl: err.installUrl,
-          installLabel: "Install Loop",
-        });
-      } else {
-        setQuoteError(e.message);
-      }
-      onError?.(e);
-    } finally {
-      setSubmittingSigned(false);
-    }
+    await submitOrderForSigning(order);
   };
 
   const handleResetSwap = () => {
     setOrder(null);
     setQuoteError(null);
     setWalletError(null);
+    setCopiedTx(false);
+    setBalanceRefreshNonce((n) => n + 1);
   };
 
   const handleToggleRecipientEditor = () => {
@@ -2106,18 +2176,66 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
   };
 
+  const activeStatusStr = order ? (order.status as string) : "";
   const orderNeedsSignature =
     order !== null && (order.status === "quoted" || order.status === "awaiting_lock");
-  const orderSettling = order !== null && (order.status === "locked" || order.status === "filled");
+  const orderSettling =
+    order !== null &&
+    (activeStatusStr === "locked" ||
+      activeStatusStr === "executing" ||
+      activeStatusStr === "filled" ||
+      activeStatusStr === "settling");
+  const orderSettled = order !== null && order.status === "settled";
   const orderTerminal =
     order !== null &&
-    (order.status === "settled" || order.status === "failed" || order.status === "expired");
+    (order.status === "settled" ||
+      order.status === "failed" ||
+      order.status === "expired" ||
+      order.status === "refunded");
   const showFirmCountdown = order !== null && !orderTerminal;
   const firmQuoteExpired = orderNeedsSignature && remainingSec === 0;
+  const showSigningProgressView = orderNeedsSignature && submittingSigned;
+  const showInProgressView = showSigningProgressView || orderSettling;
+  const showSettledView = orderSettled;
+  const hasSignFailure = Boolean(quoteError || walletError);
   const rail = getSwapRailProgress(quote, order);
   const primaryCtaLabel = ctaLabel?.trim() || "Confirm Swap";
   const connectCtaLabel = connectLabel?.trim() || "Connect Wallet";
   const showConnectWalletCta = !isWalletConnected && !order;
+
+  const orderRecipientPartyId =
+    order?.receiverPartyId?.trim() ||
+    effectiveRecipientPartyId ||
+    order?.senderPartyId?.trim() ||
+    "";
+  const formattedOrderRecipient = orderRecipientPartyId
+    ? formatPartyId(orderRecipientPartyId)
+    : "your wallet";
+  const orderReceivedAmount = order
+    ? (order as SwapOrder & { filledAmountOut?: string }).filledAmountOut?.trim() || order.toAmount
+    : "";
+  const orderSettlementRef = order
+    ? order.settlementTxHash?.trim() ||
+      order.settlementTxId?.trim() ||
+      order.txHash?.trim() ||
+      order.swapId?.trim() ||
+      order.orderId
+    : "";
+  const orderEtaSeconds = order?.estimatedSeconds ?? quote?.estimatedSeconds ?? 18;
+
+  const handleCopySettlementId = () => {
+    if (!orderSettlementRef) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(orderSettlementRef)
+        .then(() => {
+          setCopiedTx(true);
+          if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = setTimeout(() => setCopiedTx(false), 1800);
+        })
+        .catch(() => {});
+    }
+  };
 
   let ctaText: string;
   let ctaDisabled: boolean;
@@ -2128,7 +2246,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     ctaDisabled = connectingWallet;
     ctaAction = handleOpenWalletSheet;
   } else if (orderTerminal) {
-    ctaText = "Swap again";
+    ctaText = order.status === "settled" ? "Swap again" : "Try Again";
     ctaDisabled = false;
     ctaAction = handleResetSwap;
   } else if (firmQuoteExpired) {
@@ -2136,7 +2254,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     ctaDisabled = submitting;
     ctaAction = handleSwap;
   } else if (orderNeedsSignature) {
-    ctaText = submittingSigned ? "Signing..." : `Sign in ${walletName}`;
+    ctaText = submittingSigned
+      ? "Signing..."
+      : hasSignFailure
+        ? "Retry Sign"
+        : `Sign in ${walletName}`;
     ctaDisabled = submittingSigned;
     ctaAction = handleSubmitOrder;
   } else if (orderSettling) {
@@ -2162,39 +2284,30 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     badge: string;
     tone: "default" | "success" | "danger";
   } | null = null;
-  if (order) {
+  if (order && !showInProgressView && !showSettledView) {
     const id = order.swapId ?? order.orderId;
-    if (order.status === "settled") {
-      statusCaption = {
-        text: `Settled ${order.fromAmount} ${order.fromAsset} to ${order.toAmount} ${order.toAsset}`,
-        badge: "Settled",
-        tone: "success",
-      };
-    } else if (firmQuoteExpired) {
+    if (firmQuoteExpired) {
       statusCaption = {
         text: "Quote expired \u2014 click Swap to refresh",
         badge: "Expired",
         tone: "danger",
       };
-    } else if (order.status === "failed" || order.status === "expired") {
+    } else if (
+      order.status === "failed" ||
+      order.status === "expired" ||
+      order.status === "refunded"
+    ) {
       statusCaption = {
         text: `Order ${id} ${order.status}`,
-        badge: order.status === "failed" ? "Failed" : "Expired",
+        badge:
+          order.status === "failed"
+            ? "Failed"
+            : order.status === "refunded"
+              ? "Refunded"
+              : "Expired",
         tone: "danger",
       };
-    } else if (order.status === "filled") {
-      statusCaption = {
-        text: `Order ${id} filled, finalizing on Canton...`,
-        badge: "Filled",
-        tone: "default",
-      };
-    } else if (order.status === "locked") {
-      statusCaption = {
-        text: `Order ${id} locked, filling on Canton...`,
-        badge: "Locked",
-        tone: "default",
-      };
-    } else {
+    } else if (!hasSignFailure) {
       statusCaption = {
         text: `Order ${id} ready to sign in ${walletName}`,
         badge: "Sign",
@@ -2202,6 +2315,34 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       };
     }
   }
+
+  const errorRetryAction: { label: string; onClick: () => void } | null =
+    orderNeedsSignature && !firmQuoteExpired
+      ? { label: "Retry Sign", onClick: handleSubmitOrder }
+      : order !== null && (firmQuoteExpired || orderTerminal)
+        ? { label: "Try Again", onClick: firmQuoteExpired ? handleSwap : handleResetSwap }
+        : null;
+
+  const isExecutingDone = activeStatusStr === "filled" || activeStatusStr === "settling";
+  const progressSteps: ReadonlyArray<{
+    id: string;
+    label: string;
+    state: "done" | "active" | "pending";
+  }> = order
+    ? [
+        { id: "signed", label: "Transfer signed", state: "done" },
+        {
+          id: "executing",
+          label: "Executing on Edel Spot",
+          state: isExecutingDone ? "done" : "active",
+        },
+        {
+          id: "delivering",
+          label: `Delivering ${order.toAsset} to ${formattedOrderRecipient}`,
+          state: isExecutingDone ? "active" : "pending",
+        },
+      ]
+    : [];
 
   return (
     <div
@@ -2287,496 +2428,690 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         })}
       </ol>
 
-      <div className="edel-sw-pair" ref={pairRef}>
-        <div className="edel-sw-box-wrap">
-          <div className="edel-sw-box" data-pay="true">
-            <div className="edel-sw-label">
-              <span>You send</span>
-              <span className="edel-sw-label-meta">Canton Network</span>
-            </div>
-            <div className="edel-sw-row">
-              <input
-                aria-label="From amount"
-                className="edel-sw-input"
-                inputMode="decimal"
-                value={fromAmount}
-                onChange={(e) => {
-                  setFromAmount(e.target.value);
-                  setWalletError(null);
-                }}
-                placeholder="0"
-              />
-              <TokenPickerButton
-                ariaLabel="From asset"
-                testId="from-asset-selector"
-                value={fromAsset}
-                open={openPicker === "from"}
-                logoUrls={logoUrls}
-                onToggle={() => setOpenPicker((prev) => (prev === "from" ? null : "from"))}
-              />
-            </div>
-            <div className="edel-sw-box-sub">
-              <span className="edel-sw-box-sub-left">
-                <span>{getTokenDisplayName(fromAsset, assetNames[fromAsset])}</span>
-                {formattedFromUsd && (
-                  <>
-                    <span className="edel-sw-box-sub-sep" aria-hidden="true">
-                      &middot;
-                    </span>
-                    <span className="edel-sw-usd-value" data-testid="from-amount-usd">
-                      {formattedFromUsd}
-                    </span>
-                  </>
-                )}
-              </span>
-              {hasWalletBalance && (
-                <span className="edel-sw-balance-wrap" data-testid="from-asset-balance-wrap">
-                  <span
-                    className="edel-sw-balance"
-                    data-testid="from-asset-balance"
-                    data-insufficient={isInsufficientBalance ? "true" : "false"}
-                  >
-                    Balance: {formattedFromBalance}
-                  </span>
-                  {numericFromBalance > 0 && (
-                    <button
-                      type="button"
-                      className="edel-sw-max-btn"
-                      data-testid="from-amount-max-btn"
-                      aria-label={`Use maximum ${fromAsset} balance`}
-                      onClick={handleMaxAmount}
-                    >
-                      Max
-                    </button>
-                  )}
-                </span>
-              )}
-            </div>
+      {showInProgressView && order ? (
+        <div
+          className="edel-sw-progress-view"
+          data-testid="swap-progress-view"
+          data-progress-stage={showSigningProgressView ? "signing" : activeStatusStr}
+        >
+          <div className="edel-sw-orbital" data-testid="swap-orbital-spinner" aria-hidden="true">
+            <span className="edel-sw-orbital-glow" />
+            <span className="edel-sw-orbital-ring" />
+            <span className="edel-sw-orbital-ring-inner" />
+            <span className="edel-sw-orbital-core">
+              {showSigningProgressView ? <WalletIcon size={17} /> : <EdelBrandMark size={18} />}
+            </span>
           </div>
 
-          {openPicker === "from" && (
-            <TokenDropdown
-              ariaLabel="Select token to send"
-              testId="from-asset-dropdown"
-              value={fromAsset}
-              options={assetSymbols}
-              assetNames={assetNames}
-              logoUrls={logoUrls}
-              onSelect={handleSelectFromAsset}
-              onClose={() => setOpenPicker(null)}
-            />
+          <div className="edel-sw-progress-copy">
+            <h3 className="edel-sw-progress-title" data-testid="swap-progress-title">
+              {showSigningProgressView
+                ? `Confirm in ${walletName}`
+                : `Swapping ${order.fromAmount} ${order.fromAsset} to ${order.toAsset}`}
+            </h3>
+            <p className="edel-sw-progress-sub" data-testid="swap-progress-subtitle">
+              {showSigningProgressView
+                ? `Approve the transfer of ${order.fromAmount} ${order.fromAsset} in your wallet.`
+                : "Settlement is executing on Canton Network."}
+            </p>
+          </div>
+
+          <span className="edel-sw-eta-badge" data-testid="swap-progress-eta">
+            <span className="edel-sw-live-dot" aria-hidden="true" />
+            <span>~{orderEtaSeconds}s</span>
+          </span>
+
+          {!showSigningProgressView && progressSteps.length > 0 && (
+            <ol
+              className="edel-sw-checklist"
+              aria-label="Swap settlement progress"
+              data-testid="swap-progress-checklist"
+            >
+              {progressSteps.map((step) => (
+                <li
+                  key={step.id}
+                  className="edel-sw-check-item"
+                  data-step-id={step.id}
+                  data-step-state={step.state}
+                >
+                  <span className="edel-sw-check-indicator" aria-hidden="true">
+                    {step.state === "done" ? (
+                      <svg
+                        width="11"
+                        height="11"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        xmlns="http://www.w3.org/2000/svg"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        <path
+                          d="M5 13L9.5 17.5L19 7.5"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : step.state === "active" ? (
+                      <span className="edel-sw-check-pulse" />
+                    ) : null}
+                  </span>
+                  <span className="edel-sw-check-label">{step.label}</span>
+                </li>
+              ))}
+            </ol>
           )}
         </div>
-
-        <button
-          type="button"
-          className="edel-sw-flip"
-          aria-label="Flip swap pair"
-          data-testid="flip-pair-btn"
-          data-flip-count={flipCount}
-          onClick={handleFlip}
-        >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            className="edel-sw-flip-icon"
-            style={{ transform: `rotate(${flipCount * 180}deg)` }}
+      ) : showSettledView && order ? (
+        <div className="edel-sw-settled-view" data-testid="swap-settled-view">
+          <div
+            className="edel-sw-success-badge"
+            data-testid="swap-settled-checkmark"
             aria-hidden="true"
-            focusable="false"
           >
-            <path
-              d="M7 4V20M7 4L3.5 7.5M7 4L10.5 7.5M17 20V4M17 20L13.5 16.5M17 20L20.5 16.5"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
+            <span className="edel-sw-success-glow" />
+            <svg
+              className="edel-sw-success-svg"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle className="edel-sw-success-circle" cx="32" cy="32" r="28" />
+              <path className="edel-sw-success-check" d="M20 33.5L28 41.5L44.5 24" />
+            </svg>
+          </div>
 
-        <div className="edel-sw-box-wrap">
-          <div className="edel-sw-box">
-            <div className="edel-sw-label">
-              <span className="edel-sw-label-left">
-                <span>You receive</span>
-                <span
-                  className="edel-sw-recipient-pill"
-                  data-testid="recipient-party-pill"
-                  data-custom={isCustomRecipient ? "true" : "false"}
-                  title={effectiveRecipientPartyId || "Connected wallet recipient"}
-                >
-                  <span className="edel-sw-recipient-text">
-                    {effectiveRecipientPartyId
-                      ? formatPartyId(effectiveRecipientPartyId)
-                      : "Recipient"}
-                  </span>
-                  <button
-                    type="button"
-                    className="edel-sw-recipient-edit-btn"
-                    aria-label="Edit recipient Party ID"
-                    aria-expanded={recipientEditorOpen}
-                    data-testid="edit-recipient-btn"
-                    onClick={handleToggleRecipientEditor}
-                  >
-                    <svg
-                      width="11"
-                      height="11"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path
-                        d="M16.862 3.487a2.25 2.25 0 1 1 3.182 3.182L8.25 18.463 4 19.5l1.037-4.25L16.862 3.487Z"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </span>
+          <h3 className="edel-sw-settled-title" data-testid="swap-settled-title">
+            Swap complete
+          </h3>
+
+          <div className="edel-sw-receipt" data-testid="swap-settled-receipt">
+            <div className="edel-sw-receipt-row">
+              <span>Sent</span>
+              <span className="edel-sw-receipt-value" data-testid="swap-receipt-sent">
+                {order.fromAmount} {order.fromAsset}
               </span>
-              {quote?.estimatedSeconds !== undefined && (
-                <span className="edel-sw-label-meta">~{quote.estimatedSeconds}s</span>
-              )}
             </div>
-            {recipientEditorOpen && (
-              <div
-                className="edel-sw-recipient-editor"
-                data-testid="recipient-editor"
-                data-invalid={recipientError ? "true" : "false"}
+            <div className="edel-sw-receipt-row">
+              <span>Received</span>
+              <span
+                className="edel-sw-receipt-value"
+                data-tone="accent"
+                data-testid="swap-receipt-received"
               >
-                <input
-                  type="text"
-                  aria-label="Recipient Canton Party ID"
-                  data-testid="recipient-party-input"
-                  className="edel-sw-recipient-input"
-                  placeholder="Canton Party ID (hint::1220...)"
-                  value={recipientDraft}
-                  onChange={(e) => {
-                    setRecipientDraft(e.target.value);
-                    if (recipientError) setRecipientError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleApplyRecipient();
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      setRecipientEditorOpen(false);
-                      setRecipientError(null);
-                    }
-                  }}
-                />
-                {recipientError && (
-                  <div
-                    className="edel-sw-recipient-error"
-                    role="alert"
-                    data-testid="recipient-party-error"
-                  >
-                    {recipientError}
-                  </div>
-                )}
-                <div className="edel-sw-recipient-actions">
-                  <button
-                    type="button"
-                    className="edel-sw-recipient-btn edel-sw-recipient-btn-reset"
-                    data-testid="recipient-reset-btn"
-                    onClick={handleResetRecipient}
-                  >
-                    Use wallet
-                  </button>
-                  <button
-                    type="button"
-                    className="edel-sw-recipient-btn edel-sw-recipient-btn-apply"
-                    data-testid="recipient-apply-btn"
-                    onClick={handleApplyRecipient}
-                  >
-                    Apply
-                  </button>
-                </div>
+                {orderReceivedAmount} {order.toAsset}
+              </span>
+            </div>
+            {orderRecipientPartyId && (
+              <div className="edel-sw-receipt-row">
+                <span>Recipient</span>
+                <span
+                  className="edel-sw-receipt-value edel-sw-receipt-mono"
+                  data-testid="swap-receipt-recipient"
+                  title={orderRecipientPartyId}
+                >
+                  {formattedOrderRecipient}
+                </span>
               </div>
             )}
-            <div className="edel-sw-row">
-              <input
-                aria-label="To amount"
-                className="edel-sw-input"
-                data-empty={!quote && !loadingQuote ? "true" : undefined}
-                readOnly
-                value={loadingQuote ? "..." : (quote?.toAmount ?? "0")}
-              />
-              <TokenPickerButton
-                ariaLabel="To asset"
-                testId="to-asset-selector"
-                value={toAsset}
-                open={openPicker === "to"}
-                logoUrls={logoUrls}
-                onToggle={() => setOpenPicker((prev) => (prev === "to" ? null : "to"))}
-              />
-            </div>
-            <div className="edel-sw-box-sub">
-              <span className="edel-sw-box-sub-left">
-                <span>{getTokenDisplayName(toAsset, assetNames[toAsset])}</span>
-                {formattedToUsd && (
-                  <>
-                    <span className="edel-sw-box-sub-sep" aria-hidden="true">
-                      &middot;
-                    </span>
-                    <span className="edel-sw-usd-value" data-testid="to-amount-usd">
-                      {formattedToUsd}
-                    </span>
-                  </>
-                )}
-              </span>
-            </div>
+            {orderSettlementRef && (
+              <div className="edel-sw-receipt-row">
+                <span>Settlement ID</span>
+                <span className="edel-sw-receipt-tx">
+                  <span
+                    className="edel-sw-receipt-mono"
+                    data-testid="swap-receipt-tx"
+                    title={orderSettlementRef}
+                  >
+                    {formatSettlementId(orderSettlementRef)}
+                  </span>
+                  <button
+                    type="button"
+                    className="edel-sw-copy-btn"
+                    data-testid="swap-receipt-copy-btn"
+                    data-copied={copiedTx ? "true" : "false"}
+                    aria-label="Copy settlement ID"
+                    onClick={handleCopySettlementId}
+                  >
+                    {copiedTx ? "Copied" : "Copy"}
+                  </button>
+                </span>
+              </div>
+            )}
           </div>
 
-          {openPicker === "to" && (
-            <TokenDropdown
-              ariaLabel="Select token to receive"
-              testId="to-asset-dropdown"
-              value={toAsset}
-              options={assetSymbols}
-              assetNames={assetNames}
-              logoUrls={logoUrls}
-              onSelect={handleSelectToAsset}
-              onClose={() => setOpenPicker(null)}
-            />
-          )}
-        </div>
-      </div>
-
-      <div className="edel-sw-slippage" data-testid="slippage-selector">
-        <div className="edel-sw-slippage-header">
-          <span>Max slippage</span>
-          <strong>{formatBps(maxSlippageBps)}</strong>
-        </div>
-        <fieldset className="edel-sw-slippage-pills" aria-label="Max slippage presets">
-          {SLIPPAGE_PRESETS_BPS.map((bps) => {
-            const isActive = !customMode && maxSlippageBps === bps;
-            return (
-              <button
-                key={bps}
-                type="button"
-                className="edel-sw-pill"
-                data-slippage-bps={bps}
-                data-active={isActive ? "true" : "false"}
-                aria-pressed={isActive}
-                onClick={() => handleSelectPreset(bps)}
-              >
-                {formatPresetPercent(bps)}
-              </button>
-            );
-          })}
-          <div className="edel-sw-custom-wrap" data-active={customMode ? "true" : "false"}>
-            <input
-              aria-label="Custom slippage percent"
-              className="edel-sw-custom-input"
-              inputMode="decimal"
-              placeholder="Custom"
-              value={customSlippageInput}
-              onFocus={() => setCustomMode(true)}
-              onChange={(e) => handleCustomSlippageChange(e.target.value)}
-            />
-            <span className="edel-sw-custom-suffix">%</span>
-          </div>
-        </fieldset>
-      </div>
-
-      {quote && (
-        <div
-          className="edel-sw-quote"
-          data-testid="quote-fee-breakdown"
-          data-min-amount-out-atoms={quote.minAmountOutAtoms}
-        >
           <button
             type="button"
-            className="edel-sw-quote-toggle"
-            aria-expanded={detailsOpen}
-            data-testid="quote-details-toggle"
-            onClick={() => setDetailsOpen((open) => !open)}
+            className="edel-sw-cta"
+            data-testid="swap-primary-cta"
+            onClick={handleResetSwap}
           >
-            <span className="edel-sw-quote-rate">
-              1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
-            </span>
-            <span className="edel-sw-quote-meta">
-              <span className="edel-sw-quote-gas" data-testid="quote-gas-fee">
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="edel-sw-gas-icon"
-                  data-testid="quote-gas-icon"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <path
-                    d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h15M7 7h5v4H7V7ZM15 11h1.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0v-6.5l-2.5-2.5"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+            Swap again
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="edel-sw-pair" ref={pairRef}>
+            <div className="edel-sw-box-wrap">
+              <div className="edel-sw-box" data-pay="true">
+                <div className="edel-sw-label">
+                  <span>You send</span>
+                  <span className="edel-sw-label-meta">Canton Network</span>
+                </div>
+                <div className="edel-sw-row">
+                  <input
+                    aria-label="From amount"
+                    className="edel-sw-input"
+                    inputMode="decimal"
+                    value={fromAmount}
+                    onChange={(e) => {
+                      setFromAmount(e.target.value);
+                      setWalletError(null);
+                    }}
+                    placeholder="0"
                   />
-                </svg>
-                <span>
-                  {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
-                </span>
-              </span>
-              {showFirmCountdown ? (
-                <span
-                  className="edel-sw-quote-ttl"
-                  data-testid="quote-ttl-countdown"
-                  data-expired={firmQuoteExpired ? "true" : undefined}
-                >
-                  {firmQuoteExpired ? "Expired" : `${remainingSec}s`}
-                </span>
-              ) : (
-                <span className="edel-sw-quote-live" data-testid="quote-live-badge">
-                  <span className="edel-sw-live-dot" aria-hidden="true" />
-                  <span>Live</span>
-                </span>
+                  <TokenPickerButton
+                    ariaLabel="From asset"
+                    testId="from-asset-selector"
+                    value={fromAsset}
+                    open={openPicker === "from"}
+                    logoUrls={logoUrls}
+                    onToggle={() => setOpenPicker((prev) => (prev === "from" ? null : "from"))}
+                  />
+                </div>
+                <div className="edel-sw-box-sub">
+                  <span className="edel-sw-box-sub-left">
+                    <span>{getTokenDisplayName(fromAsset, assetNames[fromAsset])}</span>
+                    {formattedFromUsd && (
+                      <>
+                        <span className="edel-sw-box-sub-sep" aria-hidden="true">
+                          &middot;
+                        </span>
+                        <span className="edel-sw-usd-value" data-testid="from-amount-usd">
+                          {formattedFromUsd}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  {hasWalletBalance && (
+                    <span className="edel-sw-balance-wrap" data-testid="from-asset-balance-wrap">
+                      <span
+                        className="edel-sw-balance"
+                        data-testid="from-asset-balance"
+                        data-insufficient={isInsufficientBalance ? "true" : "false"}
+                      >
+                        Balance: {formattedFromBalance}
+                      </span>
+                      {numericFromBalance > 0 && (
+                        <button
+                          type="button"
+                          className="edel-sw-max-btn"
+                          data-testid="from-amount-max-btn"
+                          aria-label={`Use maximum ${fromAsset} balance`}
+                          onClick={handleMaxAmount}
+                        >
+                          Max
+                        </button>
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {openPicker === "from" && (
+                <TokenDropdown
+                  ariaLabel="Select token to send"
+                  testId="from-asset-dropdown"
+                  value={fromAsset}
+                  options={assetSymbols}
+                  assetNames={assetNames}
+                  logoUrls={logoUrls}
+                  onSelect={handleSelectFromAsset}
+                  onClose={() => setOpenPicker(null)}
+                />
               )}
+            </div>
+
+            <button
+              type="button"
+              className="edel-sw-flip"
+              aria-label="Flip swap pair"
+              data-testid="flip-pair-btn"
+              data-flip-count={flipCount}
+              onClick={handleFlip}
+            >
               <svg
-                width="14"
-                height="14"
-                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
-                className="edel-sw-quote-chevron"
+                className="edel-sw-flip-icon"
+                style={{ transform: `rotate(${flipCount * 180}deg)` }}
                 aria-hidden="true"
                 focusable="false"
               >
                 <path
-                  d="M4 6L8 10L12 6"
+                  d="M7 4V20M7 4L3.5 7.5M7 4L10.5 7.5M17 20V4M17 20L13.5 16.5M17 20L20.5 16.5"
                   stroke="currentColor"
-                  strokeWidth="1.6"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               </svg>
-            </span>
-            {showFirmCountdown && (
-              <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
-                <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
-              </span>
-            )}
-          </button>
+            </button>
 
-          {detailsOpen && (
-            <div className="edel-sw-fees" data-testid="quote-details-panel">
-              <div className="edel-sw-fee-line">
-                <span>Rate</span>
-                <strong>
+            <div className="edel-sw-box-wrap">
+              <div className="edel-sw-box">
+                <div className="edel-sw-label">
+                  <span className="edel-sw-label-left">
+                    <span>You receive</span>
+                    <span
+                      className="edel-sw-recipient-pill"
+                      data-testid="recipient-party-pill"
+                      data-custom={isCustomRecipient ? "true" : "false"}
+                      title={effectiveRecipientPartyId || "Connected wallet recipient"}
+                    >
+                      <span className="edel-sw-recipient-text">
+                        {effectiveRecipientPartyId
+                          ? formatPartyId(effectiveRecipientPartyId)
+                          : "Recipient"}
+                      </span>
+                      <button
+                        type="button"
+                        className="edel-sw-recipient-edit-btn"
+                        aria-label="Edit recipient Party ID"
+                        aria-expanded={recipientEditorOpen}
+                        data-testid="edit-recipient-btn"
+                        onClick={handleToggleRecipientEditor}
+                      >
+                        <svg
+                          width="11"
+                          height="11"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path
+                            d="M16.862 3.487a2.25 2.25 0 1 1 3.182 3.182L8.25 18.463 4 19.5l1.037-4.25L16.862 3.487Z"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    </span>
+                  </span>
+                  {quote?.estimatedSeconds !== undefined && (
+                    <span className="edel-sw-label-meta">~{quote.estimatedSeconds}s</span>
+                  )}
+                </div>
+                {recipientEditorOpen && (
+                  <div
+                    className="edel-sw-recipient-editor"
+                    data-testid="recipient-editor"
+                    data-invalid={recipientError ? "true" : "false"}
+                  >
+                    <input
+                      type="text"
+                      aria-label="Recipient Canton Party ID"
+                      data-testid="recipient-party-input"
+                      className="edel-sw-recipient-input"
+                      placeholder="Canton Party ID (hint::1220...)"
+                      value={recipientDraft}
+                      onChange={(e) => {
+                        setRecipientDraft(e.target.value);
+                        if (recipientError) setRecipientError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleApplyRecipient();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setRecipientEditorOpen(false);
+                          setRecipientError(null);
+                        }
+                      }}
+                    />
+                    {recipientError && (
+                      <div
+                        className="edel-sw-recipient-error"
+                        role="alert"
+                        data-testid="recipient-party-error"
+                      >
+                        {recipientError}
+                      </div>
+                    )}
+                    <div className="edel-sw-recipient-actions">
+                      <button
+                        type="button"
+                        className="edel-sw-recipient-btn edel-sw-recipient-btn-reset"
+                        data-testid="recipient-reset-btn"
+                        onClick={handleResetRecipient}
+                      >
+                        Use wallet
+                      </button>
+                      <button
+                        type="button"
+                        className="edel-sw-recipient-btn edel-sw-recipient-btn-apply"
+                        data-testid="recipient-apply-btn"
+                        onClick={handleApplyRecipient}
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="edel-sw-row">
+                  <input
+                    aria-label="To amount"
+                    className="edel-sw-input"
+                    data-empty={!quote && !loadingQuote ? "true" : undefined}
+                    readOnly
+                    value={loadingQuote ? "..." : (quote?.toAmount ?? "0")}
+                  />
+                  <TokenPickerButton
+                    ariaLabel="To asset"
+                    testId="to-asset-selector"
+                    value={toAsset}
+                    open={openPicker === "to"}
+                    logoUrls={logoUrls}
+                    onToggle={() => setOpenPicker((prev) => (prev === "to" ? null : "to"))}
+                  />
+                </div>
+                <div className="edel-sw-box-sub">
+                  <span className="edel-sw-box-sub-left">
+                    <span>{getTokenDisplayName(toAsset, assetNames[toAsset])}</span>
+                    {formattedToUsd && (
+                      <>
+                        <span className="edel-sw-box-sub-sep" aria-hidden="true">
+                          &middot;
+                        </span>
+                        <span className="edel-sw-usd-value" data-testid="to-amount-usd">
+                          {formattedToUsd}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {openPicker === "to" && (
+                <TokenDropdown
+                  ariaLabel="Select token to receive"
+                  testId="to-asset-dropdown"
+                  value={toAsset}
+                  options={assetSymbols}
+                  assetNames={assetNames}
+                  logoUrls={logoUrls}
+                  onSelect={handleSelectToAsset}
+                  onClose={() => setOpenPicker(null)}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="edel-sw-slippage" data-testid="slippage-selector">
+            <div className="edel-sw-slippage-header">
+              <span>Max slippage</span>
+              <strong>{formatBps(maxSlippageBps)}</strong>
+            </div>
+            <fieldset className="edel-sw-slippage-pills" aria-label="Max slippage presets">
+              {SLIPPAGE_PRESETS_BPS.map((bps) => {
+                const isActive = !customMode && maxSlippageBps === bps;
+                return (
+                  <button
+                    key={bps}
+                    type="button"
+                    className="edel-sw-pill"
+                    data-slippage-bps={bps}
+                    data-active={isActive ? "true" : "false"}
+                    aria-pressed={isActive}
+                    onClick={() => handleSelectPreset(bps)}
+                  >
+                    {formatPresetPercent(bps)}
+                  </button>
+                );
+              })}
+              <div className="edel-sw-custom-wrap" data-active={customMode ? "true" : "false"}>
+                <input
+                  aria-label="Custom slippage percent"
+                  className="edel-sw-custom-input"
+                  inputMode="decimal"
+                  placeholder="Custom"
+                  value={customSlippageInput}
+                  onFocus={() => setCustomMode(true)}
+                  onChange={(e) => handleCustomSlippageChange(e.target.value)}
+                />
+                <span className="edel-sw-custom-suffix">%</span>
+              </div>
+            </fieldset>
+          </div>
+
+          {quote && (
+            <div
+              className="edel-sw-quote"
+              data-testid="quote-fee-breakdown"
+              data-min-amount-out-atoms={quote.minAmountOutAtoms}
+            >
+              <button
+                type="button"
+                className="edel-sw-quote-toggle"
+                aria-expanded={detailsOpen}
+                data-testid="quote-details-toggle"
+                onClick={() => setDetailsOpen((open) => !open)}
+              >
+                <span className="edel-sw-quote-rate">
                   1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
-                </strong>
-              </div>
-              <div className="edel-sw-fee-line">
-                <span>Edel RFQ fee ({formatBps(quote.fees.edelRfqFeeBps)})</span>
-                <strong>
-                  {quote.fees.edelRfqFeeAmount} {quote.toAsset}
-                </strong>
-              </div>
-              <div className="edel-sw-fee-line">
-                <span>Network fee</span>
-                <strong>
-                  {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
-                </strong>
-              </div>
-              <div className="edel-sw-fee-line">
-                <span>Integrator markup ({formatBps(quote.fees.integratorFeeBps)})</span>
-                <strong>
-                  {quote.fees.integratorFeeAmount} {quote.toAsset}
-                </strong>
-              </div>
-              <div className="edel-sw-fee-line">
-                <span>Price impact</span>
-                <strong>{formatBps(quote.priceImpactBps)}</strong>
-              </div>
-              <div className="edel-sw-fee-line">
-                <span>Min received</span>
-                <strong>
-                  {quote.minReceived} {quote.toAsset}
-                </strong>
-              </div>
-              {quote.minAmountOutAtoms !== undefined && (
-                <div className="edel-sw-fee-line">
-                  <span>Min output (atoms)</span>
-                  <strong>{quote.minAmountOutAtoms}</strong>
+                </span>
+                <span className="edel-sw-quote-meta">
+                  <span className="edel-sw-quote-gas" data-testid="quote-gas-fee">
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="edel-sw-gas-icon"
+                      data-testid="quote-gas-icon"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path
+                        d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h15M7 7h5v4H7V7ZM15 11h1.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0v-6.5l-2.5-2.5"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>
+                      {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
+                    </span>
+                  </span>
+                  {showFirmCountdown ? (
+                    <span
+                      className="edel-sw-quote-ttl"
+                      data-testid="quote-ttl-countdown"
+                      data-expired={firmQuoteExpired ? "true" : undefined}
+                    >
+                      {firmQuoteExpired ? "Expired" : `${remainingSec}s`}
+                    </span>
+                  ) : (
+                    <span className="edel-sw-quote-live" data-testid="quote-live-badge">
+                      <span className="edel-sw-live-dot" aria-hidden="true" />
+                      <span>Live</span>
+                    </span>
+                  )}
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="edel-sw-quote-chevron"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      d="M4 6L8 10L12 6"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+                {showFirmCountdown && (
+                  <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
+                    <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
+                  </span>
+                )}
+              </button>
+
+              {detailsOpen && (
+                <div className="edel-sw-fees" data-testid="quote-details-panel">
+                  <div className="edel-sw-fee-line">
+                    <span>Rate</span>
+                    <strong>
+                      1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
+                    </strong>
+                  </div>
+                  <div className="edel-sw-fee-line">
+                    <span>Edel RFQ fee ({formatBps(quote.fees.edelRfqFeeBps)})</span>
+                    <strong>
+                      {quote.fees.edelRfqFeeAmount} {quote.toAsset}
+                    </strong>
+                  </div>
+                  <div className="edel-sw-fee-line">
+                    <span>Network fee</span>
+                    <strong>
+                      {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
+                    </strong>
+                  </div>
+                  <div className="edel-sw-fee-line">
+                    <span>Integrator markup ({formatBps(quote.fees.integratorFeeBps)})</span>
+                    <strong>
+                      {quote.fees.integratorFeeAmount} {quote.toAsset}
+                    </strong>
+                  </div>
+                  <div className="edel-sw-fee-line">
+                    <span>Price impact</span>
+                    <strong>{formatBps(quote.priceImpactBps)}</strong>
+                  </div>
+                  <div className="edel-sw-fee-line">
+                    <span>Min received</span>
+                    <strong>
+                      {quote.minReceived} {quote.toAsset}
+                    </strong>
+                  </div>
+                  {quote.minAmountOutAtoms !== undefined && (
+                    <div className="edel-sw-fee-line">
+                      <span>Min output (atoms)</span>
+                      <strong>{quote.minAmountOutAtoms}</strong>
+                    </div>
+                  )}
+                  {quote.estimatedSeconds !== undefined && (
+                    <div className="edel-sw-fee-line">
+                      <span>Estimated settlement</span>
+                      <strong>~{quote.estimatedSeconds}s</strong>
+                    </div>
+                  )}
+                  <div className="edel-sw-fee-line">
+                    <span>{showFirmCountdown ? "Quote expires in" : "Price feed"}</span>
+                    <strong>
+                      {showFirmCountdown
+                        ? firmQuoteExpired
+                          ? "Expired"
+                          : `${remainingSec}s`
+                        : "Live"}
+                    </strong>
+                  </div>
                 </div>
               )}
-              {quote.estimatedSeconds !== undefined && (
-                <div className="edel-sw-fee-line">
-                  <span>Estimated settlement</span>
-                  <strong>~{quote.estimatedSeconds}s</strong>
-                </div>
-              )}
-              <div className="edel-sw-fee-line">
-                <span>{showFirmCountdown ? "Quote expires in" : "Price feed"}</span>
-                <strong>
-                  {showFirmCountdown ? (firmQuoteExpired ? "Expired" : `${remainingSec}s`) : "Live"}
-                </strong>
-              </div>
             </div>
           )}
-        </div>
-      )}
 
-      {statusCaption && (
-        <div
-          className="edel-sw-status-caption"
-          data-testid="swap-status-caption"
-          data-tone={statusCaption.tone}
-          data-order-status={order?.status}
-        >
-          <span>{statusCaption.text}</span>
-          <strong>{statusCaption.badge}</strong>
-        </div>
-      )}
-
-      {quoteError && !walletSheetOpen && (
-        <div className="edel-sw-error" role="alert" data-testid="quote-error">
-          <span>{quoteError}</span>
-        </div>
-      )}
-
-      {walletError && !walletSheetOpen && (
-        <div className="edel-sw-error" role="alert" data-testid="wallet-error">
-          <span>{walletError.message}</span>
-          {walletError.installUrl && (
-            <>
-              {" "}
-              <a
-                href={walletError.installUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="edel-sw-error-link"
-              >
-                {walletError.installLabel}
-              </a>
-            </>
+          {statusCaption && (
+            <div
+              className="edel-sw-status-caption"
+              data-testid="swap-status-caption"
+              data-tone={statusCaption.tone}
+              data-order-status={order?.status}
+            >
+              <span>{statusCaption.text}</span>
+              <strong>{statusCaption.badge}</strong>
+            </div>
           )}
-        </div>
-      )}
 
-      <button
-        type="button"
-        className="edel-sw-cta"
-        data-testid="swap-primary-cta"
-        disabled={ctaDisabled}
-        onClick={ctaAction}
-      >
-        {showConnectWalletCta && (
-          <WalletIcon size={17} className="edel-sw-cta-icon" testId="cta-wallet-icon" />
-        )}
-        {ctaText}
-      </button>
+          {quoteError && !walletSheetOpen && (
+            <div className="edel-sw-error" role="alert" data-testid="quote-error">
+              <span className="edel-sw-error-body">{quoteError}</span>
+              {errorRetryAction && (
+                <button
+                  type="button"
+                  className="edel-sw-error-action"
+                  data-testid="error-retry-action"
+                  onClick={errorRetryAction.onClick}
+                >
+                  {errorRetryAction.label}
+                </button>
+              )}
+            </div>
+          )}
+
+          {walletError && !walletSheetOpen && (
+            <div className="edel-sw-error" role="alert" data-testid="wallet-error">
+              <span className="edel-sw-error-body">
+                <span>{walletError.message}</span>
+                {walletError.installUrl && (
+                  <>
+                    {" "}
+                    <a
+                      href={walletError.installUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="edel-sw-error-link"
+                    >
+                      {walletError.installLabel}
+                    </a>
+                  </>
+                )}
+              </span>
+              {errorRetryAction && !walletError.installUrl && (
+                <button
+                  type="button"
+                  className="edel-sw-error-action"
+                  data-testid="error-retry-action"
+                  onClick={errorRetryAction.onClick}
+                >
+                  {errorRetryAction.label}
+                </button>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="edel-sw-cta"
+            data-testid="swap-primary-cta"
+            disabled={ctaDisabled}
+            onClick={ctaAction}
+          >
+            {showConnectWalletCta && (
+              <WalletIcon size={17} className="edel-sw-cta-icon" testId="cta-wallet-icon" />
+            )}
+            {ctaText}
+          </button>
+        </>
+      )}
 
       {walletSheetOpen && !isWalletConnected && (
         <div className="edel-sw-wallet-backdrop" data-testid="wallet-connect-backdrop">
@@ -2810,6 +3145,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             <div className="edel-sw-wallet-list">
               {availableAdapters.map((adapter, idx) => {
                 const isConnectingThis = connectingWallet && connectingAdapterName === adapter.name;
+                const adapterIconSrc = resolveWalletAdapterIconSrc(adapter);
                 return (
                   <button
                     key={adapter.name}
@@ -2821,7 +3157,16 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     onClick={() => handleSelectWalletAdapter(adapter)}
                   >
                     <span className="edel-sw-wallet-option-icon" aria-hidden="true">
-                      <WalletIcon size={18} />
+                      {adapterIconSrc ? (
+                        <img
+                          src={adapterIconSrc}
+                          alt=""
+                          className="edel-sw-wallet-option-img"
+                          data-testid={`wallet-option-icon-${idx}`}
+                        />
+                      ) : (
+                        <WalletIcon size={18} />
+                      )}
                     </span>
                     <span className="edel-sw-wallet-option-text">
                       <strong>{adapter.name}</strong>

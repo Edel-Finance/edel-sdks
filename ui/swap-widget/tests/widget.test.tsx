@@ -100,7 +100,7 @@ const SAMPLE_ORDER: SwapOrder = {
 };
 
 describe("@edel-finance/swap-widget", () => {
-  test("renders Alpine Forest II dark and light themes with 1.0% default slippage, presets, hardened quote fields, and status tracker", () => {
+  test("renders Alpine Forest II dark and light themes with 1.0% default slippage, presets, hardened quote fields, and animated progress view", () => {
     const htmlDark = renderToStaticMarkup(
       <EdelSwapWidget
         integratorId="supernova"
@@ -109,7 +109,6 @@ describe("@edel-finance/swap-widget", () => {
         defaultFrom="CC"
         defaultTo="USDCx"
         initialQuote={SAMPLE_QUOTE}
-        initialOrder={SAMPLE_ORDER}
       />,
     );
 
@@ -128,20 +127,34 @@ describe("@edel-finance/swap-widget", () => {
     expect(htmlDark).toContain('data-testid="quote-details-toggle"');
     expect(htmlDark).toContain('aria-expanded="false"');
     expect(htmlDark).toContain('data-testid="quote-gas-icon"');
-    expect(htmlDark).toContain('data-testid="quote-ttl-bar"');
+    expect(htmlDark).toContain('data-testid="quote-live-badge"');
     expect(htmlDark).toContain("1 CC = 0.418 USDCx");
     expect(htmlDark).toContain("0.02 CC");
     expect(htmlDark).toContain('data-min-amount-out-atoms="41382000"');
     expect(htmlDark).not.toContain('data-testid="quote-details-panel"');
     expect(htmlDark).not.toContain("Edel RFQ fee (0.25%)");
     expect(htmlDark).toContain("~8s");
-    expect(htmlDark).toContain("20s");
     expect(htmlDark).toContain("Mainnet");
-    expect(htmlDark).toContain('data-testid="swap-status-caption"');
-    expect(htmlDark).toContain("Order ord_widget_99 locked");
-    expect(htmlDark).toContain(">Settling...</button>");
-    expect(htmlDark).not.toContain('data-testid="swap-status-tracker"');
-    expect(htmlDark).not.toContain('data-testid="submit-swap-order-btn"');
+
+    const htmlSettling = renderToStaticMarkup(
+      <EdelSwapWidget
+        integratorId="supernova"
+        theme="dark"
+        network="mainnet"
+        defaultFrom="CC"
+        defaultTo="USDCx"
+        initialQuote={SAMPLE_QUOTE}
+        initialOrder={SAMPLE_ORDER}
+      />,
+    );
+    expect(htmlSettling).toContain('data-testid="swap-progress-view"');
+    expect(htmlSettling).toContain('data-testid="swap-orbital-spinner"');
+    expect(htmlSettling).toContain("Swapping 100 CC to USDCx");
+    expect(htmlSettling).toContain('data-testid="swap-progress-checklist"');
+    expect(htmlSettling).toContain("Transfer signed");
+    expect(htmlSettling).toContain("Executing on Edel Spot");
+    expect(htmlSettling).not.toContain('data-testid="swap-status-tracker"');
+    expect(htmlSettling).not.toContain('data-testid="submit-swap-order-btn"');
 
     const htmlLight = renderToStaticMarkup(
       <EdelSwapWidget theme="light" network="testnet" defaultFrom="CC" defaultTo="USDCx" />,
@@ -811,34 +824,31 @@ describe("@edel-finance/swap-widget", () => {
       expect(getCta()?.textContent).toBe("Confirm Swap");
       expect(container.querySelector('[data-testid="cta-wallet-icon"]')).toBeNull();
 
-      // Click Confirm Swap -> creates awaiting_lock order -> CTA becomes Sign in Supa Wallet
-      await act(async () => {
-        getCta()?.click();
-      });
-
-      expect(getCta()?.textContent).toBe("Sign in Supa Wallet");
-      expect(container.querySelector('[data-testid="swap-status-caption"]')?.textContent).toContain(
-        "Order ord_widget_99 ready to sign in Supa Wallet",
-      );
-      expect(container.querySelector('[data-testid="swap-status-tracker"]')).toBeNull();
-
-      // Click Sign in Supa Wallet -> signs allocation and settles -> CTA becomes Swap again
+      // Click Confirm Swap -> creates order AND immediately signs + submits in ONE click -> Settled receipt view
       await act(async () => {
         getCta()?.click();
       });
 
       expect(signedSwaps).toBe(1);
-      expect(getCta()?.textContent).toBe("Swap again");
-      expect(container.querySelector('[data-testid="swap-status-caption"]')?.textContent).toContain(
-        "Settled 100 CC to 41.80 USDCx",
+      expect(container.querySelector('[data-testid="swap-settled-view"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-settled-checkmark"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-settled-title"]')?.textContent).toBe(
+        "Swap complete",
       );
+      expect(container.querySelector('[data-testid="swap-receipt-sent"]')?.textContent).toBe(
+        "100 CC",
+      );
+      expect(container.querySelector('[data-testid="swap-receipt-received"]')?.textContent).toBe(
+        "41.80 USDCx",
+      );
+      expect(getCta()?.textContent).toBe("Swap again");
 
       // Click Swap again -> clears settled order back to Confirm Swap
       await act(async () => {
         getCta()?.click();
       });
       expect(getCta()?.textContent).toBe("Confirm Swap");
-      expect(container.querySelector('[data-testid="swap-status-caption"]')).toBeNull();
+      expect(container.querySelector('[data-testid="swap-settled-view"]')).toBeNull();
 
       // Disconnect wallet -> CTA returns to Connect Wallet with wallet icon
       const disconnectBtn = container.querySelector(
@@ -2920,12 +2930,12 @@ describe("@edel-finance/swap-widget", () => {
       const getCta = () =>
         container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
 
-      // 1) Click Confirm Swap -> POST /v2/swaps/orders
+      // Single click on Confirm Swap -> POST /v2/swaps/orders -> signAllocation -> POST /v2/swaps/orders/swap_dom_1/submit
       await act(async () => {
         getCta()?.click();
       });
 
-      expect(posted).toHaveLength(1);
+      expect(posted).toHaveLength(2);
       expect(posted[0].path).toBe("/v2/swaps/orders");
       for (const key of Object.keys(posted[0].body)) {
         expect(allowedCreateKeys.has(key)).toBe(true);
@@ -2936,12 +2946,6 @@ describe("@edel-finance/swap-widget", () => {
       expect(posted[0].body.integratorId).toBe("playground");
       expect(posted[0].headers["Idempotency-Key"]).toBe(posted[0].body.idempotencyKey);
 
-      // 2) Click Sign in Loop -> signAllocation -> POST /v2/swaps/orders/swap_dom_1/submit
-      await act(async () => {
-        getCta()?.click();
-      });
-
-      expect(posted).toHaveLength(2);
       expect(capturedAllocationInstructions?.receiverPartyId).toBe("canton::edel-vault");
       expect(capturedAllocationInstructions?.expiresAtEpochMs).toBe(1_760_000_300_000);
       expect(capturedAllocationInstructions?.memo).toBe("swap_dom_1");
@@ -3091,6 +3095,367 @@ describe("@edel-finance/swap-widget", () => {
       expect(posted).toHaveLength(1);
       expect(posted[0].body.integratorId).toBe("edel-internal");
       expect("businessId" in posted[0].body).toBe(false);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("one-click Swap renders animated signing view, settling checklist, WebSocket settled receipt, and Swap again balance refresh", async () => {
+    const win = new Window({ url: "https://playground.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const partyId = "79f7230a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b57d5e8";
+    let resolveSign!: (val: { contractIds: string[]; expiresAtEpochMs: number }) => void;
+    let signCalls = 0;
+    let submitCalls = 0;
+    let balanceCalls = 0;
+    let wsStatusHandler:
+      | ((event: {
+          orderId: string;
+          status: SwapOrder["status"];
+          settlementTxHash?: string;
+          updatedAtEpochMs: number;
+        }) => void)
+      | null = null;
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId };
+      },
+      async getBalances() {
+        balanceCalls += 1;
+        return { CC: balanceCalls > 1 ? "175" : "200", USDCx: "10" };
+      },
+      signAllocation() {
+        signCalls += 1;
+        return new Promise((resolve) => {
+          resolveSign = resolve;
+        });
+      },
+    };
+
+    const quote25: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fromAmount: "25",
+      toAmount: "0.30796875",
+      minReceived: "0.30488906",
+      estimatedSeconds: 18,
+      quotedAtEpochMs: Date.now(),
+      expiresAtEpochMs: Date.now() + 20_000,
+    };
+
+    const order25: SwapOrder = {
+      ...SAMPLE_ORDER,
+      orderId: "swap_anim_1",
+      swapId: "swap_anim_1",
+      fromAmount: "25",
+      toAmount: "0.30796875",
+      minReceived: "0.30488906",
+      estimatedSeconds: 18,
+      senderPartyId: partyId,
+      receiverPartyId: partyId,
+      status: "awaiting_lock",
+      expiresAtEpochMs: Date.now() + 60_000,
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => quote25,
+      createSwapOrder: async () => order25,
+      submitSwapOrder: async () => {
+        submitCalls += 1;
+        return {
+          ...order25,
+          status: "locked" as const,
+          txHash: "0xlock_anim_1",
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder(
+          _orderId: string,
+          handler: (event: {
+            orderId: string;
+            status: SwapOrder["status"];
+            settlementTxHash?: string;
+            updatedAtEpochMs: number;
+          }) => void,
+        ) {
+          wsStatusHandler = handler;
+          return () => {
+            wsStatusHandler = null;
+          };
+        },
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={partyId}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={quote25}
+          />,
+        );
+      });
+
+      const initialBalanceCalls = balanceCalls;
+      expect(initialBalanceCalls).toBeGreaterThanOrEqual(1);
+
+      // Click Swap once -> creates order AND immediately invokes signAllocation -> shows Confirm in Loop view
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+      await act(async () => {
+        getCta()?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(signCalls).toBe(1);
+      expect(container.querySelector('[data-testid="swap-progress-view"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-orbital-spinner"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-progress-title"]')?.textContent).toBe(
+        "Confirm in Loop",
+      );
+      expect(container.querySelector('[data-testid="swap-progress-subtitle"]')?.textContent).toBe(
+        "Approve the transfer of 25 CC in your wallet.",
+      );
+      expect(container.querySelector('[data-testid="swap-progress-eta"]')?.textContent).toContain(
+        "~18s",
+      );
+
+      // Resolve wallet signature -> submitSwapOrder returns locked -> transitions to live settling checklist
+      await act(async () => {
+        resolveSign({ contractIds: ["cid_anim_1"], expiresAtEpochMs: Date.now() + 300_000 });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(submitCalls).toBe(1);
+      expect(container.querySelector('[data-testid="swap-progress-title"]')?.textContent).toBe(
+        "Swapping 25 CC to USDCx",
+      );
+      const checklist = container.querySelector('[data-testid="swap-progress-checklist"]');
+      expect(checklist).not.toBeNull();
+      expect(checklist?.textContent).toContain("Transfer signed");
+      expect(checklist?.textContent).toContain("Executing on Edel Spot");
+      expect(checklist?.textContent).toContain("Delivering USDCx to 79f7230a...57d5e8");
+      expect(
+        checklist?.querySelector('[data-step-id="signed"]')?.getAttribute("data-step-state"),
+      ).toBe("done");
+      expect(
+        checklist?.querySelector('[data-step-id="executing"]')?.getAttribute("data-step-state"),
+      ).toBe("active");
+
+      // WebSocket transitions order to settled -> renders celebratory Swap complete receipt
+      await act(async () => {
+        wsStatusHandler?.({
+          orderId: "swap_anim_1",
+          status: "settled",
+          settlementTxHash: "0x9a4f7c2e8b1d0f6a3c5e9b2d4f7a8c1e3b5d7f9a2c4e6b8d0f1a3c5e7b9d42a1",
+          updatedAtEpochMs: Date.now(),
+        });
+      });
+
+      expect(container.querySelector('[data-testid="swap-progress-view"]')).toBeNull();
+      expect(container.querySelector('[data-testid="swap-settled-view"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-settled-checkmark"] svg')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-settled-title"]')?.textContent).toBe(
+        "Swap complete",
+      );
+      expect(container.querySelector('[data-testid="swap-receipt-sent"]')?.textContent).toBe(
+        "25 CC",
+      );
+      expect(container.querySelector('[data-testid="swap-receipt-received"]')?.textContent).toBe(
+        "0.30796875 USDCx",
+      );
+      expect(container.querySelector('[data-testid="swap-receipt-recipient"]')?.textContent).toBe(
+        "79f7230a...57d5e8",
+      );
+      expect(container.querySelector('[data-testid="swap-receipt-tx"]')?.textContent).toBe(
+        "0x9a4f7c...9d42a1",
+      );
+      expect(container.querySelector('[data-testid="swap-receipt-copy-btn"]')).not.toBeNull();
+
+      // Click Swap again -> resets to clean Quote view and refreshes balances
+      const callsBeforeReset = balanceCalls;
+      await act(async () => {
+        getCta()?.click();
+      });
+      expect(container.querySelector('[data-testid="swap-settled-view"]')).toBeNull();
+      expect(getCta()?.textContent).toBe("Confirm Swap");
+      expect(balanceCalls).toBeGreaterThan(callsBeforeReset);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("shows clean error banner with Retry Sign when wallet signing fails and renders bundled wallet logos", async () => {
+    const win = new Window({ url: "https://playground.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    let signAttempts = 0;
+    const mockLoopAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId: "canton::retry-party-1234567890" };
+      },
+      async signAllocation() {
+        signAttempts += 1;
+        if (signAttempts === 1) {
+          throw new Error("User rejected transfer in Loop");
+        }
+        return { contractIds: ["cid_retry_ok"], expiresAtEpochMs: Date.now() + 300_000 };
+      },
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => ({
+        ...SAMPLE_QUOTE,
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+      }),
+      createSwapOrder: async () => ({
+        ...SAMPLE_ORDER,
+        status: "awaiting_lock" as const,
+        expiresAtEpochMs: Date.now() + 60_000,
+      }),
+      submitSwapOrder: async () => ({
+        ...SAMPLE_ORDER,
+        status: "settled" as const,
+        settlementTxHash: "0xretry_settled_1",
+      }),
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockLoopAdapter}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      // Open Connect Wallet sheet -> verify bundled Supa Wallet & Loop offline data URI icons
+      await act(async () => {
+        getCta()?.click();
+      });
+      const icon0 = container.querySelector(
+        '[data-testid="wallet-option-icon-0"]',
+      ) as HTMLImageElement | null;
+      const icon1 = container.querySelector(
+        '[data-testid="wallet-option-icon-1"]',
+      ) as HTMLImageElement | null;
+      expect(icon0?.getAttribute("src")).toContain("data:image/svg+xml");
+      expect(icon1?.getAttribute("src")).toContain("data:image/png;base64,");
+
+      // Connect Loop wallet
+      const loopBtn = container.querySelector(
+        '[data-wallet-name="Loop"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        loopBtn?.click();
+      });
+
+      // Click Swap -> signing fails on attempt 1 -> shows error banner + Retry Sign button
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(signAttempts).toBe(1);
+      expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toContain(
+        "User rejected transfer in Loop",
+      );
+      const retryBtn = container.querySelector(
+        '[data-testid="error-retry-action"]',
+      ) as HTMLButtonElement | null;
+      expect(retryBtn?.textContent).toBe("Retry Sign");
+      expect(getCta()?.textContent).toBe("Retry Sign");
+
+      // Click Retry Sign -> succeeds and renders Settled receipt view
+      await act(async () => {
+        retryBtn?.click();
+      });
+
+      expect(signAttempts).toBe(2);
+      expect(container.querySelector('[data-testid="swap-settled-view"]')).not.toBeNull();
     } finally {
       await act(async () => {
         root.unmount();
