@@ -1,6 +1,7 @@
 packages:
   - "sdks/typescript"
   - "ui/swap-widget"
+  - "apps/*"
 
 onlyBuiltDependencies:
   - "@bufbuild/buf"
