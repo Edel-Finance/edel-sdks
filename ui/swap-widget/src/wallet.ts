@@ -21,6 +21,12 @@ export interface SwapWidgetAllocationInstructions {
   toAsset: string;
   minReceived: string;
   recipientAddress?: string;
+  /** Canton Party ID of the swap escrow or vault receiving the user's allocation transfer. */
+  receiverPartyId?: string;
+  /** Epoch milliseconds when the allocation lock expires. */
+  expiresAtEpochMs?: number;
+  /** Optional memo returned by the swap backend. */
+  memo?: string;
 }
 
 export interface SwapWidgetSignedAllocation {

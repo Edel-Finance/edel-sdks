@@ -1951,6 +1951,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       const targetSwapId = order.swapId ?? order.orderId;
       let signedAllocation: SwapWidgetSignedAllocation | null = null;
       if (typeof effectiveAdapter.signAllocation === "function") {
+        const allocationReceiverPartyId =
+          order.allocationInstructions?.receiver?.owner?.trim() ||
+          order.allocationInstructions?.receiver?.id?.trim() ||
+          order.depositAddress?.trim() ||
+          undefined;
+        const allocationExpiresAtEpochMs =
+          order.allocationInstructions?.lockExpiresAtEpochMs ?? order.expiresAtEpochMs;
         signedAllocation = await effectiveAdapter.signAllocation({
           swapId: targetSwapId,
           quoteId: order.quoteId,
@@ -1959,6 +1966,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           toAsset: order.toAsset,
           minReceived: order.minReceived,
           recipientAddress: recipient || activePartyId || undefined,
+          ...(allocationReceiverPartyId ? { receiverPartyId: allocationReceiverPartyId } : {}),
+          ...(typeof allocationExpiresAtEpochMs === "number"
+            ? { expiresAtEpochMs: allocationExpiresAtEpochMs }
+            : {}),
+          ...(order.allocationInstructions?.memo
+            ? { memo: order.allocationInstructions.memo }
+            : {}),
         });
       }
       const userAllocationContractIds = signedAllocation?.contractIds ?? [];

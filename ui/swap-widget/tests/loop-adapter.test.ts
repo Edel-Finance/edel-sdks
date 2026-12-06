@@ -5,6 +5,9 @@ import {
   type LoopSdkInitOptions,
   type LoopSdkProviderLike,
   type LoopSdkTransactionPayload,
+  type LoopSdkTransferInstrument,
+  type LoopSdkTransferOptions,
+  parseSignedAllocationResult,
 } from "../src/adapters/loop.js";
 import { LOOP_WALLET_INSTALL_URL, LoopWalletNotFoundError } from "../src/wallet.js";
 
@@ -290,5 +293,232 @@ describe("createLoopSdkWalletAdapter (@fivenorth/loop-sdk)", () => {
     const err = new LoopWalletNotFoundError();
     expect(err.installUrl).toBe("https://cantonloop.com");
     expect(err.message).toContain("https://cantonloop.com");
+  });
+
+  test("signAllocation falls back to native provider.transfer() with getHolding() instrument resolution", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    const transferCalls: Array<{
+      recipient: string;
+      amount: string | number;
+      instrument?: LoopSdkTransferInstrument;
+      options?: LoopSdkTransferOptions;
+    }> = [];
+
+    const mockProvider: LoopSdkProviderLike = {
+      party_id: "canton::loop-native-1",
+      async getHolding() {
+        return [
+          {
+            instrument_id: { admin: "DSO::1220amulet", id: "Amulet" },
+            symbol: "Amulet",
+            total_unlocked_coin: "250.0",
+          },
+          {
+            instrument_id: { admin: "Circle::1220usdcx", id: "USDCx" },
+            symbol: "USDCx",
+            total_unlocked_coin: "500.0",
+          },
+        ];
+      },
+      async transfer(recipient, amount, instrument, options) {
+        transferCalls.push({ recipient, amount, instrument, options });
+        return {
+          command_id: "cmd_transfer_1",
+          update_id: "upd_transfer_fallback_1",
+          update_data: {
+            events: [
+              {
+                created: {
+                  contract_id: "00other_holding_cid",
+                  template_id: "#splice-amulet:Splice.Amulet:Amulet",
+                },
+              },
+              {
+                created: {
+                  contract_id: "00transfer_instr_cid_1",
+                  template_id:
+                    "#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
+                },
+              },
+            ],
+          },
+        };
+      },
+    };
+
+    const mockLoopClient: LoopSdkClientLike = {
+      init(config) {
+        capturedInit = config;
+      },
+      async connect() {
+        capturedInit?.onAccept?.(mockProvider);
+      },
+    };
+
+    const adapter = createLoopSdkWalletAdapter({
+      appName: "Edel Swap Playground",
+      network: "mainnet",
+      loopClient: mockLoopClient,
+    });
+    await adapter.connect();
+
+    const expiresAtEpochMs = 1_760_000_300_000;
+    const signedCc = await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      receiverPartyId: "canton::edel-vault",
+      expiresAtEpochMs,
+    });
+
+    expect(transferCalls).toHaveLength(1);
+    expect(transferCalls[0].recipient).toBe("canton::edel-vault");
+    expect(transferCalls[0].amount).toBe("100");
+    expect(transferCalls[0].instrument).toEqual({
+      instrument_admin: "DSO::1220amulet",
+      instrument_id: "Amulet",
+    });
+    expect(transferCalls[0].options?.executeBefore).toEqual(new Date(expiresAtEpochMs));
+    expect(transferCalls[0].options?.memo).toBe("edel-swap:swap_loop_1");
+    expect(transferCalls[0].options?.message).toBe("Swap 100 CC to USDCx");
+    expect(transferCalls[0].options?.executionMode).toBe("wait");
+    expect(signedCc).toEqual({
+      contractIds: ["00transfer_instr_cid_1"],
+      expiresAtEpochMs,
+    });
+
+    // USDCx resolves instrument_admin + instrument_id from holdings
+    await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      swapId: "swap_loop_2",
+      fromAsset: "USDCx",
+      fromAmount: "42.5",
+      toAsset: "CC",
+      receiverPartyId: "canton::edel-vault",
+      expiresAtEpochMs,
+      memo: "custom-swap-memo",
+    });
+
+    expect(transferCalls).toHaveLength(2);
+    expect(transferCalls[1].instrument).toEqual({
+      instrument_admin: "Circle::1220usdcx",
+      instrument_id: "USDCx",
+    });
+    expect(transferCalls[1].options?.memo).toBe("custom-swap-memo");
+    expect(transferCalls[1].options?.message).toBe("Swap 42.5 USDCx to CC");
+  });
+
+  test("signAllocation native transfer defaults CC to Amulet when holdings have no match", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    let capturedInstrument: LoopSdkTransferInstrument | undefined;
+
+    const mockProvider: LoopSdkProviderLike = {
+      party_id: "canton::loop-native-cc-default",
+      async getHolding() {
+        return [];
+      },
+      async transfer(_recipient, _amount, instrument) {
+        capturedInstrument = instrument;
+        return { update_id: "upd_cc_default_1" };
+      },
+    };
+
+    const mockLoopClient: LoopSdkClientLike = {
+      init(config) {
+        capturedInit = config;
+      },
+      async connect() {
+        capturedInit?.onAccept?.(mockProvider);
+      },
+    };
+
+    const adapter = createLoopSdkWalletAdapter({
+      appName: "Edel Swap Playground",
+      network: "mainnet",
+      loopClient: mockLoopClient,
+    });
+    await adapter.connect();
+
+    const expiresAtEpochMs = 1_760_000_500_000;
+    const signed = await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      receiverPartyId: "canton::edel-vault",
+      expiresAtEpochMs,
+    });
+
+    expect(capturedInstrument).toEqual({ instrument_id: "Amulet" });
+    expect(signed).toEqual({
+      contractIds: ["upd_cc_default_1"],
+      expiresAtEpochMs,
+    });
+  });
+
+  test("parseSignedAllocationResult prefers TransferInstruction contract IDs over update_id and preserves fallback expiry", () => {
+    const fallbackExpiry = 1_760_000_999_000;
+
+    // Snake-case created event inside update_data.events
+    const fromSnakeCase = parseSignedAllocationResult(
+      {
+        update_id: "upd_ignored_1",
+        update_data: {
+          events: [
+            {
+              created: {
+                contract_id: "00cid_transfer_snake",
+                template_id: "Splice.Api.Token.TransferInstructionV1:TransferInstruction",
+              },
+            },
+          ],
+        },
+      },
+      fallbackExpiry,
+    );
+    expect(fromSnakeCase).toEqual({
+      contractIds: ["00cid_transfer_snake"],
+      expiresAtEpochMs: fallbackExpiry,
+    });
+
+    // CamelCase CreatedEvent inside update_data.events
+    const fromCreatedEvent = parseSignedAllocationResult(
+      {
+        update_id: "upd_ignored_2",
+        update_data: {
+          events: [
+            {
+              CreatedEvent: {
+                contractId: "00cid_transfer_camel",
+                templateId: "Splice.Api.Token.TransferInstructionV1:TransferInstruction",
+              },
+            },
+          ],
+        },
+      },
+      fallbackExpiry,
+    );
+    expect(fromCreatedEvent).toEqual({
+      contractIds: ["00cid_transfer_camel"],
+      expiresAtEpochMs: fallbackExpiry,
+    });
+
+    // Falls back to update_id when no TransferInstruction event is present
+    const fromUpdateId = parseSignedAllocationResult(
+      {
+        update_id: "upd_fallback_3",
+        submission_id: "sub_ignored_3",
+        update_data: {
+          events: [
+            {
+              created: {
+                contract_id: "00cid_non_transfer",
+                template_id: "Splice.Amulet:Amulet",
+              },
+            },
+          ],
+        },
+      },
+      fallbackExpiry,
+    );
+    expect(fromUpdateId).toEqual({
+      contractIds: ["upd_fallback_3"],
+      expiresAtEpochMs: fallbackExpiry,
+    });
   });
 });

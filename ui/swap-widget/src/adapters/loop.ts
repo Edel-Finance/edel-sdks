@@ -52,6 +52,27 @@ export interface LoopSdkHoldingLike {
 }
 
 /**
+ * Instrument specifier accepted by Loop SDK `provider.transfer`.
+ */
+export interface LoopSdkTransferInstrument {
+  readonly instrument_admin?: string;
+  readonly instrument_id: string;
+}
+
+/**
+ * Options accepted by Loop SDK `provider.transfer`.
+ */
+export interface LoopSdkTransferOptions {
+  readonly requestedAt?: string | Date;
+  readonly executeBefore?: string | Date;
+  readonly requestTimeout?: number;
+  readonly memo?: string;
+  readonly message?: string;
+  readonly executionMode?: "async" | "wait";
+  readonly estimateTraffic?: boolean;
+}
+
+/**
  * Structural subset of `@fivenorth/loop-sdk`'s `Provider` returned to `onAccept`.
  */
 export interface LoopSdkProviderLike {
@@ -66,6 +87,12 @@ export interface LoopSdkProviderLike {
   submitAndWaitForTransaction?(
     payload: LoopSdkTransactionPayload,
     options?: LoopSdkSubmitOptions,
+  ): Promise<unknown>;
+  transfer?(
+    recipient: string,
+    amount: string | number,
+    instrument?: LoopSdkTransferInstrument,
+    options?: LoopSdkTransferOptions,
   ): Promise<unknown>;
   signMessage?(message: string): Promise<unknown>;
 }
@@ -153,8 +180,94 @@ function extractAllocationPayloadFromInstructions(
   return payload as LoopSdkTransactionPayload;
 }
 
-function parseSignedAllocationResult(raw: unknown): SwapWidgetSignedAllocation {
-  const defaultExpiry = Date.now() + 60_000;
+function templateIdIncludesTransferInstruction(templateId: unknown): boolean {
+  if (typeof templateId === "string") {
+    return templateId.includes("TransferInstruction");
+  }
+  if (templateId && typeof templateId === "object") {
+    const record = templateId as Record<string, unknown>;
+    const entity = record.entityName ?? record.entity_name;
+    if (typeof entity === "string" && entity.includes("TransferInstruction")) {
+      return true;
+    }
+    const moduleName = record.moduleName ?? record.module_name;
+    if (typeof moduleName === "string" && moduleName.includes("TransferInstruction")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectEventContainers(record: Record<string, unknown>): unknown[] {
+  const candidates: unknown[] = [];
+  const pushSource = (source: unknown) => {
+    if (!source || typeof source !== "object") return;
+    if (Array.isArray(source)) {
+      candidates.push(...source);
+      return;
+    }
+    const obj = source as Record<string, unknown>;
+    if (Array.isArray(obj.events)) {
+      candidates.push(...obj.events);
+    }
+    if (obj.eventsById && typeof obj.eventsById === "object" && !Array.isArray(obj.eventsById)) {
+      candidates.push(...Object.values(obj.eventsById as Record<string, unknown>));
+    }
+    if (
+      obj.events_by_id &&
+      typeof obj.events_by_id === "object" &&
+      !Array.isArray(obj.events_by_id)
+    ) {
+      candidates.push(...Object.values(obj.events_by_id as Record<string, unknown>));
+    }
+    if (obj.transaction && typeof obj.transaction === "object") {
+      pushSource(obj.transaction);
+    }
+    if (obj.update && typeof obj.update === "object") {
+      pushSource(obj.update);
+    }
+  };
+
+  pushSource(record.update_data);
+  if (Array.isArray(record.events)) {
+    candidates.push(...record.events);
+  }
+  return candidates;
+}
+
+function extractTransferInstructionContractIds(record: Record<string, unknown>): string[] {
+  const events = collectEventContainers(record);
+  const seen = new Set<string>();
+  const contractIds: string[] = [];
+
+  for (const rawEvent of events) {
+    if (!rawEvent || typeof rawEvent !== "object") continue;
+    const event = rawEvent as Record<string, unknown>;
+    const createdCandidate = event.created ?? event.CreatedEvent ?? event.createdEvent ?? event;
+    if (!createdCandidate || typeof createdCandidate !== "object") continue;
+    const created = createdCandidate as Record<string, unknown>;
+    const templateId = created.template_id ?? created.templateId;
+    if (!templateIdIncludesTransferInstruction(templateId)) continue;
+    const contractIdRaw = created.contract_id ?? created.contractId;
+    if (typeof contractIdRaw !== "string") continue;
+    const contractId = contractIdRaw.trim();
+    if (contractId.length > 0 && !seen.has(contractId)) {
+      seen.add(contractId);
+      contractIds.push(contractId);
+    }
+  }
+
+  return contractIds;
+}
+
+export function parseSignedAllocationResult(
+  raw: unknown,
+  fallbackExpiresAtEpochMs?: number,
+): SwapWidgetSignedAllocation {
+  const defaultExpiry =
+    typeof fallbackExpiresAtEpochMs === "number" && Number.isFinite(fallbackExpiresAtEpochMs)
+      ? fallbackExpiresAtEpochMs
+      : Date.now() + 60_000;
   if (typeof raw === "string" && raw.trim().length > 0) {
     return {
       contractIds: [raw.trim()],
@@ -163,28 +276,39 @@ function parseSignedAllocationResult(raw: unknown): SwapWidgetSignedAllocation {
   }
   if (raw && typeof raw === "object") {
     const record = raw as Record<string, unknown>;
+    const expiresAtEpochMs =
+      typeof record.expiresAtEpochMs === "number" && Number.isFinite(record.expiresAtEpochMs)
+        ? record.expiresAtEpochMs
+        : defaultExpiry;
     if (Array.isArray(record.contractIds) && record.contractIds.length > 0) {
       return {
         contractIds: record.contractIds.map(String),
-        expiresAtEpochMs:
-          typeof record.expiresAtEpochMs === "number" ? record.expiresAtEpochMs : defaultExpiry,
+        expiresAtEpochMs,
+      };
+    }
+    const transferInstructionIds = extractTransferInstructionContractIds(record);
+    if (transferInstructionIds.length > 0) {
+      return {
+        contractIds: transferInstructionIds,
+        expiresAtEpochMs,
       };
     }
     const idCandidate =
       typeof record.contract_id === "string"
         ? record.contract_id
-        : typeof record.update_id === "string"
-          ? record.update_id
-          : typeof record.submission_id === "string"
-            ? record.submission_id
-            : typeof record.command_id === "string"
-              ? record.command_id
-              : "";
+        : typeof record.contractId === "string"
+          ? record.contractId
+          : typeof record.update_id === "string"
+            ? record.update_id
+            : typeof record.submission_id === "string"
+              ? record.submission_id
+              : typeof record.command_id === "string"
+                ? record.command_id
+                : "";
     if (idCandidate.trim().length > 0) {
       return {
         contractIds: [idCandidate.trim()],
-        expiresAtEpochMs:
-          typeof record.expiresAtEpochMs === "number" ? record.expiresAtEpochMs : defaultExpiry,
+        expiresAtEpochMs,
       };
     }
   }
@@ -265,6 +389,39 @@ function aggregateLoopHoldings(holdings: readonly LoopSdkHoldingLike[]): Record<
     balances[symbol] = formatScaledBigIntToDecimal(total);
   }
   return balances;
+}
+
+async function resolveLoopTransferInstrument(
+  provider: LoopSdkProviderLike,
+  fromAsset: string,
+): Promise<LoopSdkTransferInstrument | undefined> {
+  if (typeof provider.getHolding === "function") {
+    try {
+      const holdings = await provider.getHolding();
+      if (Array.isArray(holdings)) {
+        for (const holding of holdings) {
+          if (!holding || typeof holding !== "object") continue;
+          if (normalizeLoopHoldingSymbol(holding) !== fromAsset) continue;
+          const instrumentId =
+            typeof holding.instrument_id?.id === "string" ? holding.instrument_id.id.trim() : "";
+          if (!instrumentId) continue;
+          const instrumentAdmin =
+            typeof holding.instrument_id?.admin === "string"
+              ? holding.instrument_id.admin.trim()
+              : "";
+          return instrumentAdmin
+            ? { instrument_admin: instrumentAdmin, instrument_id: instrumentId }
+            : { instrument_id: instrumentId };
+        }
+      }
+    } catch {
+      // Fall through to default instrument mapping when getHolding fails.
+    }
+  }
+  if (fromAsset === "CC") {
+    return { instrument_id: "Amulet" };
+  }
+  return undefined;
 }
 
 /**
@@ -388,6 +545,36 @@ export function createLoopSdkWalletAdapter(
           : extractAllocationPayloadFromInstructions(instructions);
 
       if (!payload) {
+        if (typeof activeProvider.transfer === "function") {
+          const receiverPartyId = instructions.receiverPartyId?.trim() || "";
+          if (!receiverPartyId) {
+            throw new Error(
+              "Loop native transfer signing requires a receiverPartyId in allocation instructions.",
+            );
+          }
+          const instrumentSpec = await resolveLoopTransferInstrument(
+            activeProvider,
+            instructions.fromAsset,
+          );
+          const executeBeforeMs =
+            typeof instructions.expiresAtEpochMs === "number" &&
+            Number.isFinite(instructions.expiresAtEpochMs)
+              ? instructions.expiresAtEpochMs
+              : Date.now() + 60_000;
+          const memo = instructions.memo?.trim() || `edel-swap:${instructions.swapId}`;
+          const result = await activeProvider.transfer(
+            receiverPartyId,
+            instructions.fromAmount,
+            instrumentSpec,
+            {
+              executeBefore: new Date(executeBeforeMs),
+              memo,
+              message: `Swap ${instructions.fromAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
+              executionMode: "wait",
+            },
+          );
+          return parseSignedAllocationResult(result, instructions.expiresAtEpochMs);
+        }
         throw new Error(
           "Loop allocation signing requires a Canton DAML transaction payload from the swap backend or a buildAllocationTransaction callback.",
         );
@@ -400,12 +587,12 @@ export function createLoopSdkWalletAdapter(
 
       if (typeof activeProvider.submitAndWaitForTransaction === "function") {
         const result = await activeProvider.submitAndWaitForTransaction(payload, submitOptions);
-        return parseSignedAllocationResult(result);
+        return parseSignedAllocationResult(result, instructions.expiresAtEpochMs);
       }
 
       if (typeof activeProvider.submitTransaction === "function") {
         const result = await activeProvider.submitTransaction(payload, submitOptions);
-        return parseSignedAllocationResult(result);
+        return parseSignedAllocationResult(result, instructions.expiresAtEpochMs);
       }
 
       throw new Error(

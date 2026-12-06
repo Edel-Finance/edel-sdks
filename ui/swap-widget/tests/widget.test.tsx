@@ -2885,12 +2885,14 @@ describe("@edel-finance/swap-widget", () => {
       subscribeSwapOrder: () => () => {},
     })) as unknown as EdelClient["realtime"];
 
+    let capturedAllocationInstructions: Record<string, unknown> | null = null;
     const mockAdapter: SwapWidgetWalletAdapter = {
       name: "Loop",
       async connect() {
         return { partyId: senderParty };
       },
-      async signAllocation() {
+      async signAllocation(instructions) {
+        capturedAllocationInstructions = instructions as unknown as Record<string, unknown>;
         return {
           contractIds: ["cid_dom_alloc_1"],
           expiresAtEpochMs: 1_760_000_300_000,
@@ -2940,6 +2942,9 @@ describe("@edel-finance/swap-widget", () => {
       });
 
       expect(posted).toHaveLength(2);
+      expect(capturedAllocationInstructions?.receiverPartyId).toBe("canton::edel-vault");
+      expect(capturedAllocationInstructions?.expiresAtEpochMs).toBe(1_760_000_300_000);
+      expect(capturedAllocationInstructions?.memo).toBe("swap_dom_1");
       expect(posted[1].path).toBe("/v2/swaps/orders/swap_dom_1/submit");
       for (const key of Object.keys(posted[1].body)) {
         expect(allowedSubmitKeys.has(key)).toBe(true);
