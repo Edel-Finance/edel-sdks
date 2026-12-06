@@ -56,6 +56,7 @@ export const DEFAULT_SWAP_ASSETS = [
 export const SLIPPAGE_PRESETS_BPS = [100, 200, 300] as const;
 export const DEFAULT_WIDGET_SLIPPAGE_BPS = DEFAULT_MAX_SLIPPAGE_BPS;
 export const DEFAULT_WIDGET_QUOTE_TTL_SECONDS = DEFAULT_QUOTE_TTL_SECONDS;
+export const DEFAULT_QUOTE_HOLD_MS = 20_000;
 
 /**
  * Resolve initial slippage in basis points.
@@ -163,6 +164,8 @@ export interface EdelSwapWidgetProps {
   onOrderSubmitted?: (order: SwapOrder) => void;
   /** Callback fired on quote or execution errors. */
   onError?: (error: Error) => void;
+  /** Minimum hold window in milliseconds between live WebSocket quote updates while browsing. Defaults to 20000 (20s). */
+  quoteHoldMs?: number;
   /** Additional inline styles applied to the root container. */
   style?: CSSProperties;
 }
@@ -935,6 +938,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     onSwapComplete,
     onOrderSubmitted,
     onError,
+    quoteHoldMs = DEFAULT_QUOTE_HOLD_MS,
     style,
   } = props;
 
@@ -1158,6 +1162,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       .then((q) => {
         if (cancelled) return;
         baseQuoteRef.current = q;
+        lastQuoteAppliedAtRef.current = Date.now();
         setQuote(q);
         const fallbackTtl = q.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
         const secs = Math.max(0, Math.ceil((q.expiresAtEpochMs - Date.now()) / 1000));
@@ -1204,6 +1209,22 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const fromAmountRef = useRef(fromAmount);
   fromAmountRef.current = fromAmount;
   const baseQuoteRef = useRef<SwapQuote | null>(initialQuote);
+  const lastQuoteAppliedAtRef = useRef<number>(0);
+  const latestWsFrameRef = useRef<unknown>(null);
+  const effectiveQuoteHoldMs =
+    Number.isFinite(quoteHoldMs) && quoteHoldMs >= 0 ? quoteHoldMs : DEFAULT_QUOTE_HOLD_MS;
+  const quoteHoldMsRef = useRef(effectiveQuoteHoldMs);
+  quoteHoldMsRef.current = effectiveQuoteHoldMs;
+
+  // Reset the quote hold window whenever pair, amount, or slippage changes
+  useEffect(() => {
+    void fromAsset;
+    void toAsset;
+    void fromAmount;
+    void maxSlippageBps;
+    lastQuoteAppliedAtRef.current = 0;
+    latestWsFrameRef.current = null;
+  }, [fromAsset, toAsset, fromAmount, maxSlippageBps]);
 
   // Subscribe to live WebSocket market ticks while browsing (zero REST polling)
   useEffect(() => {
@@ -1232,6 +1253,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : undefined,
           );
           if (!tick) return;
+
+          latestWsFrameRef.current = frame;
+
+          const now = Date.now();
+          const holdMs = quoteHoldMsRef.current;
+          if (now - lastQuoteAppliedAtRef.current < holdMs) {
+            return;
+          }
+
+          lastQuoteAppliedAtRef.current = now;
+
           if (tick.insufficientLiquidity) {
             setQuote(null);
             setQuoteError("Insufficient orderbook liquidity for this amount");
@@ -1241,12 +1273,16 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           setQuote((prev) => {
             const base = prev ?? baseQuoteRef.current;
             if (!base) return null;
-            return recalculateQuoteWithLiveRate(
+            const next = recalculateQuoteWithLiveRate(
               base,
               tick.rate,
               maxSlippageBpsRef.current,
               tick.priceImpactBps,
             );
+            return {
+              ...next,
+              expiresAtEpochMs: now + Math.max(holdMs, DEFAULT_QUOTE_HOLD_MS),
+            };
           });
         }),
       );

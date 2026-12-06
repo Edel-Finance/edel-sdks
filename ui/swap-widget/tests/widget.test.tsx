@@ -12,6 +12,7 @@ import {
   CantonChainBadge,
   createSupaSdkWalletAdapter,
   createSupaWalletAdapter,
+  DEFAULT_QUOTE_HOLD_MS,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
@@ -1247,6 +1248,8 @@ describe("@edel-finance/swap-widget", () => {
       }),
     } as unknown as EdelClient;
 
+    expect(DEFAULT_QUOTE_HOLD_MS).toBe(20_000);
+
     try {
       await act(async () => {
         root.render(
@@ -1256,6 +1259,7 @@ describe("@edel-finance/swap-widget", () => {
             defaultFrom="CC"
             defaultTo="USDCx"
             initialQuote={SAMPLE_QUOTE}
+            quoteHoldMs={60}
           />,
         );
       });
@@ -1276,7 +1280,33 @@ describe("@edel-finance/swap-widget", () => {
         container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
       expect(getToInput()?.value).toBe("41.80");
 
-      // Emit a live WebSocket market.book tick over edel-realtime
+      // Emit a live WebSocket market.book tick BEFORE quoteHoldMs elapses -> must NOT jitter displayed quote
+      await act(async () => {
+        for (const listener of messageListeners) {
+          listener({
+            version: "realtime-stream/v1",
+            type: "data",
+            channel: "market.book",
+            marketId: "CC-USDCx",
+            payload: {
+              bids: [{ price: "0.0500", size: "1934.25" }],
+              asks: [{ price: "0.0510", size: "1711.08" }],
+            },
+          });
+        }
+      });
+
+      expect(quoteRestCalls).toBe(1);
+      expect(getToInput()?.value).toBe("41.80");
+      expect(
+        container.querySelector('[data-testid="quote-details-toggle"]')?.textContent,
+      ).toContain("1 CC = 0.418 USDCx");
+
+      // Wait for quoteHoldMs to elapse, then emit a live WebSocket market.book tick -> smoothly updates quote
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      });
+
       await act(async () => {
         for (const listener of messageListeners) {
           listener({
@@ -1299,6 +1329,25 @@ describe("@edel-finance/swap-widget", () => {
       expect(
         container.querySelector('[data-testid="quote-details-toggle"]')?.textContent,
       ).toContain("1 CC = 0.0696 USDCx");
+
+      // Another tick immediately after stays held for the next quoteHoldMs window
+      await act(async () => {
+        for (const listener of messageListeners) {
+          listener({
+            version: "realtime-stream/v1",
+            type: "data",
+            channel: "market.book",
+            marketId: "CC-USDCx",
+            payload: {
+              bids: [{ price: "0.0900", size: "1934.25" }],
+              asks: [{ price: "0.0910", size: "1711.08" }],
+            },
+          });
+        }
+      });
+
+      expect(quoteRestCalls).toBe(1);
+      expect(getToInput()?.value).toBe("6.9342");
 
       // Click Swap -> enters firm Review step with expired firm quote -> cleanly prompts refresh
       const getCta = () =>
