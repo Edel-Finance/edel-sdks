@@ -77,6 +77,8 @@ export interface SwapPair {
   maxFromAmount: string;
   /** Minimum base quantity in atomic units (1e8 scale) from /v2/swaps/pairs. */
   minQuantityAtoms?: string;
+  /** Base asset lot size increment in atomic units (1e8 scale) from /v2/swaps/pairs. */
+  lotSizeAtoms?: string;
   /** Flat network fee in atomic units (1e8 scale, denominated in networkFeeAsset / quoteAsset). */
   networkFeeAtoms?: string;
   /** Asset symbol in which networkFeeAtoms is denominated (defaults to quoteAsset, e.g. USDCx). */
@@ -205,4 +207,334 @@ export interface SwapEarningsResponse {
   swapCount?: number;
   assets?: SwapEarningsAssetEntry[];
   [key: string]: unknown;
+}
+
+const USD_STABLECOIN_SYMBOLS = new Set(["USDCX", "USDC", "USDT", "USD"]);
+
+/**
+ * Return true when `symbol` is a USD-pegged stablecoin (e.g. USDCx, USDC, USDT, USD).
+ */
+export function isUsdStablecoin(symbol: string): boolean {
+  return USD_STABLECOIN_SYMBOLS.has(symbol.trim().toUpperCase());
+}
+
+const USD_AMOUNT_FORMATTER = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/**
+ * Format a positive approximate USD value for display (e.g. `~$0.71`, `~$128.02`, `<$0.01`).
+ * Returns `null` when the value is non-finite or non-positive.
+ */
+export function formatApproximateUsd(usdValue: number): string | null {
+  if (!Number.isFinite(usdValue) || usdValue <= 0) return null;
+  if (usdValue < 0.01) return "<$0.01";
+  return `~$${USD_AMOUNT_FORMATTER.format(usdValue)}`;
+}
+
+function parseDecimalToBigIntAtoms(raw: string, decimals: number): bigint | null {
+  const trimmed = raw.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return null;
+  const safeDecimals =
+    Number.isInteger(decimals) && decimals >= 0 ? decimals : DEFAULT_SWAP_ATOM_DECIMALS;
+  const [intRaw = "0", fracRaw = ""] = trimmed.split(".");
+  const intPart = intRaw.length > 0 ? intRaw : "0";
+  const fracPart = fracRaw.slice(0, safeDecimals).padEnd(safeDecimals, "0");
+  try {
+    return BigInt(intPart) * 10n ** BigInt(safeDecimals) + (fracPart ? BigInt(fracPart) : 0n);
+  } catch {
+    return null;
+  }
+}
+
+export interface MatchedSwapPair {
+  pair: SwapPair;
+  /** True when `fromAsset` is the pair's base (`fromAsset`) and `toAsset` is the quote (`toAsset`). */
+  isDirect: boolean;
+}
+
+/**
+ * Find the active `SwapPair` matching `(fromAsset, toAsset)` in either direction.
+ */
+export function findMatchingSwapPair(
+  pairs: readonly SwapPair[],
+  fromAsset: string,
+  toAsset: string,
+): MatchedSwapPair | null {
+  const fromUpper = fromAsset.trim().toUpperCase();
+  const toUpper = toAsset.trim().toUpperCase();
+  if (!fromUpper || !toUpper || fromUpper === toUpper) return null;
+
+  for (const pair of pairs) {
+    if (!pair.active) continue;
+    const pairFrom = pair.fromAsset.symbol.trim().toUpperCase();
+    const pairTo = pair.toAsset.symbol.trim().toUpperCase();
+    if (pairFrom === fromUpper && pairTo === toUpper) {
+      return { pair, isDirect: true };
+    }
+    if (pairFrom === toUpper && pairTo === fromUpper) {
+      return { pair, isDirect: false };
+    }
+  }
+  return null;
+}
+
+/**
+ * Floor a human-readable decimal amount down to the nearest valid multiple of
+ * `lotSizeAtoms` (in 10^decimals atomic units) using exact integer arithmetic.
+ * Returns the trimmed input unchanged when `lotSizeAtoms` is absent, zero, or invalid.
+ */
+export function floorAmountToLotSize(
+  amount: string,
+  lotSizeAtoms?: string,
+  decimals = DEFAULT_SWAP_ATOM_DECIMALS,
+): string {
+  const trimmed = amount.trim();
+  if (!trimmed || !lotSizeAtoms || !/^\d+$/.test(lotSizeAtoms)) {
+    return trimmed;
+  }
+  const lotAtoms = BigInt(lotSizeAtoms);
+  if (lotAtoms <= 0n) {
+    return trimmed;
+  }
+  const safeDecimals =
+    Number.isInteger(decimals) && decimals >= 0 ? decimals : DEFAULT_SWAP_ATOM_DECIMALS;
+  const amountAtoms = parseDecimalToBigIntAtoms(trimmed, safeDecimals);
+  if (amountAtoms === null) {
+    return trimmed;
+  }
+  const flooredAtoms = (amountAtoms / lotAtoms) * lotAtoms;
+  return atomsToDecimal(flooredAtoms.toString(), safeDecimals);
+}
+
+/**
+ * Floor a wallet balance down to the nearest valid `lotSizeAtoms` multiple for
+ * a base-input swap pair (e.g. `57.46 CC` -> `57` when `lotSizeAtoms = 100000000`).
+ */
+export function floorMaxAmountForPair(
+  pairs: readonly SwapPair[],
+  fromAsset: string,
+  toAsset: string,
+  balanceAmount: string,
+): string {
+  const matched = findMatchingSwapPair(pairs, fromAsset, toAsset);
+  if (!matched?.isDirect || !matched.pair.lotSizeAtoms) {
+    return balanceAmount.trim();
+  }
+  return floorAmountToLotSize(
+    balanceAmount,
+    matched.pair.lotSizeAtoms,
+    matched.pair.fromAsset.decimals,
+  );
+}
+
+export interface ValidateSwapAmountOptions {
+  /** Live price of 1 `fromAsset` denominated in the pair's `networkFeeAsset` (e.g. USDCx per 1 CC). */
+  fromAssetPriceInFeeAsset?: number | null;
+}
+
+function resolvePairNetworkFee(pair: SwapPair): {
+  feeAtoms: bigint;
+  feeAsset: string;
+  feeDecimals: number;
+} | null {
+  if (!pair.networkFeeAtoms || !/^\d+$/.test(pair.networkFeeAtoms)) return null;
+  const feeAtoms = BigInt(pair.networkFeeAtoms);
+  if (feeAtoms <= 0n) return null;
+
+  const feeAsset =
+    pair.networkFeeAsset?.trim() ||
+    (isUsdStablecoin(pair.toAsset.symbol) ? pair.toAsset.symbol.trim() : "");
+  if (!feeAsset) return null;
+
+  const feeUpper = feeAsset.toUpperCase();
+  const feeDecimals =
+    feeUpper === pair.toAsset.symbol.trim().toUpperCase()
+      ? pair.toAsset.decimals
+      : feeUpper === pair.fromAsset.symbol.trim().toUpperCase()
+        ? pair.fromAsset.decimals
+        : DEFAULT_SWAP_ATOM_DECIMALS;
+
+  return { feeAtoms, feeAsset, feeDecimals };
+}
+
+function formatFeeDisplay(feeAtoms: bigint, decimals: number): string {
+  const dec = atomsToDecimal(feeAtoms.toString(), decimals);
+  const num = Number(dec);
+  if (!Number.isFinite(num) || num <= 0) return dec;
+  if (num >= 0.01) return num.toFixed(2);
+  return dec;
+}
+
+function formatMinUnitsDisplay(rawMinUnits: number, lotSizeDecimal: number | null): string {
+  if (lotSizeDecimal !== null && lotSizeDecimal > 0) {
+    const steps = Math.floor(rawMinUnits / lotSizeDecimal) + 1;
+    const value = steps * lotSizeDecimal;
+    return Number(value.toPrecision(6)).toString();
+  }
+  if (rawMinUnits >= 1) {
+    return String(Math.floor(rawMinUnits) + 1);
+  }
+  const factor = 10 ** Math.max(2, Math.ceil(-Math.log10(rawMinUnits)) + 1);
+  const value = Math.ceil(rawMinUnits * factor) / factor;
+  return Number(value.toPrecision(4)).toString();
+}
+
+/**
+ * Format a clear, human-friendly minimum network-fee error message for a swap pair,
+ * optionally computing the minimum base units required when live price is known.
+ */
+export function formatMinimumNetworkFeeError(
+  pair: SwapPair,
+  fromAsset: string,
+  fromAssetPriceInFeeAsset?: number | null,
+): string | null {
+  const fee = resolvePairNetworkFee(pair);
+  if (!fee) return null;
+
+  const formattedFee = formatFeeDisplay(fee.feeAtoms, fee.feeDecimals);
+  const feeNum = Number(atomsToDecimal(fee.feeAtoms.toString(), fee.feeDecimals));
+  if (
+    typeof fromAssetPriceInFeeAsset === "number" &&
+    Number.isFinite(fromAssetPriceInFeeAsset) &&
+    fromAssetPriceInFeeAsset > 0 &&
+    Number.isFinite(feeNum) &&
+    feeNum > 0
+  ) {
+    const rawMinUnits = feeNum / fromAssetPriceInFeeAsset;
+    const isDirect = fromAsset.trim().toUpperCase() === pair.fromAsset.symbol.trim().toUpperCase();
+    let lotSizeDecimal: number | null = null;
+    if (isDirect && pair.lotSizeAtoms && /^\d+$/.test(pair.lotSizeAtoms)) {
+      const parsedLot = Number(atomsToDecimal(pair.lotSizeAtoms, pair.fromAsset.decimals));
+      if (Number.isFinite(parsedLot) && parsedLot > 0) {
+        lotSizeDecimal = parsedLot;
+      }
+    }
+    const minUnitsStr = formatMinUnitsDisplay(rawMinUnits, lotSizeDecimal);
+    return `Minimum swap amount must exceed the ~${formattedFee} ${fee.feeAsset} network fee (at least ~${minUnitsStr} ${fromAsset}).`;
+  }
+
+  return `Minimum swap amount must exceed the ~${formattedFee} ${fee.feeAsset} network fee.`;
+}
+
+/**
+ * Client-side pre-validation against loaded `/v2/swaps/pairs` metadata to avoid
+ * avoidable 400 Bad Request quote calls for sub-minimum, invalid lot-size, or sub-fee amounts.
+ */
+export function validateSwapAmountForPair(
+  pairs: readonly SwapPair[],
+  fromAsset: string,
+  toAsset: string,
+  fromAmount: string,
+  options?: ValidateSwapAmountOptions,
+): string | null {
+  const matched = findMatchingSwapPair(pairs, fromAsset, toAsset);
+  if (!matched) return null;
+
+  const { pair: matchedPair, isDirect } = matched;
+  const fromUpper = fromAsset.trim().toUpperCase();
+  const fromDecimals = isDirect ? matchedPair.fromAsset.decimals : matchedPair.toAsset.decimals;
+  const fromAmountAtoms = parseDecimalToBigIntAtoms(fromAmount, fromDecimals);
+  if (fromAmountAtoms === null) return null;
+
+  // Check flat network fee when sending the fee-denominated asset directly (e.g. USDCx)
+  const fee = resolvePairNetworkFee(matchedPair);
+  if (fee && fee.feeAsset.toUpperCase() === fromUpper) {
+    if (fromAmountAtoms <= fee.feeAtoms) {
+      const formattedFee = atomsToDecimal(fee.feeAtoms.toString(), fromDecimals);
+      return `Amount must be greater than the ${formattedFee} ${fee.feeAsset} network fee.`;
+    }
+  }
+
+  // Check minimum base swap quantity and lot size increment when sending the pair's base asset
+  if (isDirect) {
+    let minAtoms: bigint | null = null;
+    if (matchedPair.minQuantityAtoms && /^\d+$/.test(matchedPair.minQuantityAtoms)) {
+      minAtoms = BigInt(matchedPair.minQuantityAtoms);
+    } else if (matchedPair.minFromAmount) {
+      minAtoms = parseDecimalToBigIntAtoms(matchedPair.minFromAmount, fromDecimals);
+    }
+    if (minAtoms !== null && minAtoms > 0n && fromAmountAtoms < minAtoms) {
+      return "Amount is below the minimum swap size for this pair.";
+    }
+
+    if (matchedPair.lotSizeAtoms && /^\d+$/.test(matchedPair.lotSizeAtoms)) {
+      const lotSizeAtoms = BigInt(matchedPair.lotSizeAtoms);
+      if (lotSizeAtoms > 0n && fromAmountAtoms % lotSizeAtoms !== 0n) {
+        const formattedLotSize = atomsToDecimal(lotSizeAtoms.toString(), fromDecimals);
+        return `Amount must be a multiple of ${formattedLotSize} ${matchedPair.fromAsset.symbol}.`;
+      }
+    }
+  }
+
+  // Check whether estimated value in the fee asset covers the flat network fee
+  if (
+    fee &&
+    fee.feeAsset.toUpperCase() !== fromUpper &&
+    typeof options?.fromAssetPriceInFeeAsset === "number" &&
+    Number.isFinite(options.fromAssetPriceInFeeAsset) &&
+    options.fromAssetPriceInFeeAsset > 0
+  ) {
+    const parsedFrom = Number(fromAmount);
+    const feeNum = Number(atomsToDecimal(fee.feeAtoms.toString(), fee.feeDecimals));
+    if (
+      Number.isFinite(parsedFrom) &&
+      parsedFrom > 0 &&
+      Number.isFinite(feeNum) &&
+      feeNum > 0 &&
+      parsedFrom * options.fromAssetPriceInFeeAsset <= feeNum
+    ) {
+      return formatMinimumNetworkFeeError(matchedPair, fromAsset, options.fromAssetPriceInFeeAsset);
+    }
+  }
+
+  return null;
+}
+
+const GENERIC_INVALID_AMOUNT_PATTERN =
+  /does not satisfy pair lot size, minimum size, or fee requirements/i;
+
+/**
+ * Translate generic backend `swap_invalid_amount` errors into clear, actionable
+ * human-friendly messages using pair metadata and live price when available.
+ */
+export function formatSwapQuoteError(
+  error: unknown,
+  pairs: readonly SwapPair[],
+  fromAsset: string,
+  toAsset: string,
+  fromAmount: string,
+  options?: ValidateSwapAmountOptions,
+): string {
+  const fallbackMessage = error instanceof Error ? error.message : String(error);
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
+  const isInvalidAmount =
+    code === "swap_invalid_amount" || GENERIC_INVALID_AMOUNT_PATTERN.test(fallbackMessage);
+
+  if (!isInvalidAmount) {
+    return fallbackMessage;
+  }
+
+  const localValidation = validateSwapAmountForPair(pairs, fromAsset, toAsset, fromAmount, options);
+  if (localValidation) {
+    return localValidation;
+  }
+
+  const matched = findMatchingSwapPair(pairs, fromAsset, toAsset);
+  if (matched) {
+    const minFeeMsg = formatMinimumNetworkFeeError(
+      matched.pair,
+      fromAsset,
+      options?.fromAssetPriceInFeeAsset,
+    );
+    if (minFeeMsg) {
+      return minFeeMsg;
+    }
+  }
+
+  return fallbackMessage;
 }

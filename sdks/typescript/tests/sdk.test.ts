@@ -6,6 +6,10 @@ import {
   EdelApiError,
   EdelClient,
   EdelRealtimeClient,
+  floorAmountToLotSize,
+  floorMaxAmountForPair,
+  formatApproximateUsd,
+  formatSwapQuoteError,
   generateUuidV4,
   NETWORK_ENDPOINTS,
   proto,
@@ -13,6 +17,7 @@ import {
   type SwapPair,
   type SwapQuote,
   validateMaxSlippageBps,
+  validateSwapAmountForPair,
 } from "../src/index.js";
 
 function mockJsonResponse(body: unknown, status = 200): Response {
@@ -665,5 +670,68 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(bodies[0].receiverPartyId).toBe(partyId);
     expect("receiverPartyId" in bodies[1]).toBe(false);
     expect("receiverPartyId" in bodies[2]).toBe(false);
+  });
+
+  test("preserves lotSizeAtoms in normalizeSwapPair and exposes reusable USD/lot-size/min-fee helpers", async () => {
+    const fakeFetch: typeof fetch = (async () =>
+      mockJsonResponse({
+        pairs: [
+          {
+            pairId: "CC/USDCx",
+            baseAsset: "CC",
+            quoteAsset: "USDCx",
+            active: true,
+            halted: false,
+            minQuantityAtoms: "100000000",
+            lotSizeAtoms: "100000000",
+            maxSellBaseAtoms: "364342700000000",
+            networkFeeAtoms: "150000000",
+          },
+        ],
+      })) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+    const pairs = await client.getSwapPairs();
+    expect(pairs[0].lotSizeAtoms).toBe("100000000");
+    expect(pairs[0].networkFeeAtoms).toBe("150000000");
+
+    // USD formatting
+    expect(formatApproximateUsd(0.71)).toBe("~$0.71");
+    expect(formatApproximateUsd(128.02)).toBe("~$128.02");
+    expect(formatApproximateUsd(0.002)).toBe("<$0.01");
+    expect(formatApproximateUsd(0)).toBeNull();
+
+    // Lot-size flooring
+    expect(floorAmountToLotSize("57.46", "100000000", 8)).toBe("57");
+    expect(floorMaxAmountForPair(pairs, "CC", "USDCx", "57.46")).toBe("57");
+    expect(floorMaxAmountForPair(pairs, "USDCx", "CC", "57.46")).toBe("57.46");
+
+    // Lot-size validation
+    expect(
+      validateSwapAmountForPair(pairs, "CC", "USDCx", "10.5", { fromAssetPriceInFeeAsset: 0.071 }),
+    ).toBe("Amount must be a multiple of 1 CC.");
+
+    // Minimum network-fee validation with live price
+    expect(
+      validateSwapAmountForPair(pairs, "CC", "USDCx", "10", { fromAssetPriceInFeeAsset: 0.071 }),
+    ).toBe("Minimum swap amount must exceed the ~1.50 USDCx network fee (at least ~22 CC).");
+    expect(
+      validateSwapAmountForPair(pairs, "CC", "USDCx", "22", { fromAssetPriceInFeeAsset: 0.071 }),
+    ).toBeNull();
+
+    // Translating generic backend swap_invalid_amount error with and without live price
+    const genericApiErr = new EdelApiError(
+      400,
+      "swap_invalid_amount",
+      "Swap amount does not satisfy pair lot size, minimum size, or fee requirements.",
+    );
+    expect(formatSwapQuoteError(genericApiErr, pairs, "CC", "USDCx", "10")).toBe(
+      "Minimum swap amount must exceed the ~1.50 USDCx network fee.",
+    );
+    expect(
+      formatSwapQuoteError(genericApiErr, pairs, "CC", "USDCx", "10", {
+        fromAssetPriceInFeeAsset: 0.071,
+      }),
+    ).toBe("Minimum swap amount must exceed the ~1.50 USDCx network fee (at least ~22 CC).");
   });
 });

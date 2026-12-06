@@ -4,6 +4,12 @@ import {
   DEFAULT_QUOTE_TTL_SECONDS,
   EdelClient,
   type EdelNetwork,
+  floorAmountToLotSize,
+  floorMaxAmountForPair,
+  formatApproximateUsd,
+  formatMinimumNetworkFeeError,
+  formatSwapQuoteError,
+  isUsdStablecoin,
   MAX_SLIPPAGE_BPS,
   type MarketSummary,
   MIN_SLIPPAGE_BPS,
@@ -11,7 +17,20 @@ import {
   type SwapOrderStatus,
   type SwapPair,
   type SwapQuote,
+  type ValidateSwapAmountOptions,
+  validateSwapAmountForPair,
 } from "@edel-finance/sdk";
+
+export {
+  floorAmountToLotSize,
+  floorMaxAmountForPair,
+  formatApproximateUsd,
+  formatMinimumNetworkFeeError,
+  formatSwapQuoteError,
+  type ValidateSwapAmountOptions,
+  validateSwapAmountForPair,
+};
+
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -303,99 +322,73 @@ export function findValidCounterpartAsset(
   return counterparts[0] ?? null;
 }
 
-function decimalStringToAtoms(raw: string, decimals: number): bigint | null {
-  const trimmed = raw.trim();
-  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return null;
-  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 ? decimals : 8;
-  const [intRaw = "0", fracRaw = ""] = trimmed.split(".");
-  const intPart = intRaw.length > 0 ? intRaw : "0";
-  const fracPart = fracRaw.slice(0, safeDecimals).padEnd(safeDecimals, "0");
-  try {
-    return BigInt(intPart) * 10n ** BigInt(safeDecimals) + (fracPart ? BigInt(fracPart) : 0n);
-  } catch {
-    return null;
-  }
-}
-
-function formatAtomsToDecimal(atoms: bigint, decimals: number): string {
-  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 ? decimals : 8;
-  if (safeDecimals === 0) return atoms.toString();
-  const scale = 10n ** BigInt(safeDecimals);
-  const whole = atoms / scale;
-  const frac = (atoms % scale).toString().padStart(safeDecimals, "0").replace(/0+$/, "");
-  return frac ? `${whole.toString()}.${frac}` : whole.toString();
-}
-
 /**
- * Client-side pre-validation against loaded /v2/swaps/pairs metadata to avoid
- * avoidable 400 Bad Request quote calls for obvious sub-minimum or sub-fee amounts.
+ * Extract a baseAsset (uppercase) -> USD price map from `/v2/markets` summaries
+ * for markets quoted in a USD stablecoin (USDCx, USDC, USDT, USD).
  */
-export function validateSwapAmountForPair(
-  pairs: readonly SwapPair[],
-  fromAsset: string,
-  toAsset: string,
-  fromAmount: string,
-): string | null {
-  const fromUpper = fromAsset.trim().toUpperCase();
-  const toUpper = toAsset.trim().toUpperCase();
-  if (!fromUpper || !toUpper || fromUpper === toUpper) return null;
+export function extractMarketUsdPrices(markets: readonly MarketSummary[]): Record<string, number> {
+  const prices: Record<string, number> = {};
+  const fromSpot = new Set<string>();
 
-  let matchedPair: SwapPair | null = null;
-  let isDirect = false;
-  for (const pair of pairs) {
-    if (!pair.active) continue;
-    const pairFrom = pair.fromAsset.symbol.trim().toUpperCase();
-    const pairTo = pair.toAsset.symbol.trim().toUpperCase();
-    if (pairFrom === fromUpper && pairTo === toUpper) {
-      matchedPair = pair;
-      isDirect = true;
-      break;
-    }
-    if (pairFrom === toUpper && pairTo === fromUpper) {
-      matchedPair = pair;
-      isDirect = false;
-      break;
-    }
-  }
-  if (!matchedPair) return null;
+  for (const market of markets) {
+    const info =
+      market && typeof market.info === "object" && market.info !== null
+        ? (market.info as Record<string, unknown>)
+        : null;
+    const baseRaw =
+      (typeof market.base === "string" && market.base.trim()) ||
+      (info && typeof info.baseAsset === "string" && info.baseAsset.trim()) ||
+      "";
+    const quoteRaw =
+      (typeof market.quote === "string" && market.quote.trim()) ||
+      (info && typeof info.quoteAsset === "string" && info.quoteAsset.trim()) ||
+      "";
+    if (!baseRaw || !quoteRaw || !isUsdStablecoin(quoteRaw)) continue;
 
-  const fromDecimals = isDirect ? matchedPair.fromAsset.decimals : matchedPair.toAsset.decimals;
-  const fromAmountAtoms = decimalStringToAtoms(fromAmount, fromDecimals);
-  if (fromAmountAtoms === null) return null;
+    const baseUpper = baseRaw.toUpperCase();
+    const bid =
+      parsePositiveNumber(market.bid ?? market.bestBid ?? info?.bid ?? info?.bestBid) ?? null;
+    const ask =
+      parsePositiveNumber(market.ask ?? market.bestAsk ?? info?.ask ?? info?.bestAsk) ?? null;
+    const midFromBook = bid !== null && ask !== null ? (bid + ask) / 2 : null;
+    const price =
+      parsePositiveNumber(
+        market.mid ??
+          market.midPrice ??
+          market.last ??
+          market.lastPrice ??
+          market.markPrice ??
+          market.price ??
+          market.indexPrice ??
+          info?.mid ??
+          info?.midPrice ??
+          info?.last ??
+          info?.lastPrice ??
+          info?.markPrice ??
+          info?.price ??
+          info?.indexPrice ??
+          info?.referencePrice,
+      ) ??
+      midFromBook ??
+      bid ??
+      ask;
 
-  // Check flat network fee when sending the fee-denominated asset (e.g. USDCx)
-  const feeAsset =
-    matchedPair.networkFeeAsset?.trim() ||
-    (matchedPair.toAsset.symbol.trim().toUpperCase() === "USDCX"
-      ? matchedPair.toAsset.symbol.trim()
-      : "");
-  if (
-    matchedPair.networkFeeAtoms &&
-    /^\d+$/.test(matchedPair.networkFeeAtoms) &&
-    feeAsset &&
-    feeAsset.toUpperCase() === fromUpper
-  ) {
-    const networkFeeAtoms = BigInt(matchedPair.networkFeeAtoms);
-    if (networkFeeAtoms > 0n && fromAmountAtoms <= networkFeeAtoms) {
-      const formattedFee = formatAtomsToDecimal(networkFeeAtoms, fromDecimals);
-      return `Amount must be greater than the ${formattedFee} ${feeAsset} network fee.`;
-    }
-  }
+    if (price === null) continue;
 
-  // Check minimum base swap quantity when sending the pair's base asset
-  if (isDirect) {
-    let minAtoms: bigint | null = null;
-    if (matchedPair.minQuantityAtoms && /^\d+$/.test(matchedPair.minQuantityAtoms)) {
-      minAtoms = BigInt(matchedPair.minQuantityAtoms);
-    } else if (matchedPair.minFromAmount) {
-      minAtoms = decimalStringToAtoms(matchedPair.minFromAmount, fromDecimals);
-    }
-    if (minAtoms !== null && minAtoms > 0n && fromAmountAtoms < minAtoms) {
-      return "Amount is below the minimum swap size for this pair.";
+    const marketId =
+      typeof market.id === "string" && market.id.trim().length > 0
+        ? market.id.trim()
+        : market.symbol;
+    const isSpot =
+      market.spot === true || market.type === "spot" || marketId.toUpperCase().endsWith("-SPOT");
+
+    if (isSpot || !fromSpot.has(baseUpper)) {
+      prices[baseUpper] = price;
+      if (isSpot) fromSpot.add(baseUpper);
     }
   }
 
-  return null;
+  return prices;
 }
 
 /**
@@ -750,6 +743,62 @@ export function extractLivePriceFromFrame(
     return null;
   }
   return tick.rate;
+}
+
+/**
+ * Extract a live mid / reference rate (`toAsset` per 1 `fromAsset`) from an
+ * `edel-realtime` WebSocket frame for USD valuation display, independent of
+ * orderbook depth or minimum swap size.
+ */
+export function extractLiveMidPriceFromFrame(
+  frame: unknown,
+  fromAsset: string,
+  toAsset: string,
+  marketId: string,
+  inverted: boolean,
+): number | null {
+  if (!frame || typeof frame !== "object") return null;
+  const record = frame as Record<string, unknown>;
+  const channel = typeof record.channel === "string" ? record.channel : undefined;
+  if (channel && !LIVE_PRICE_CHANNELS.has(channel)) {
+    return null;
+  }
+
+  const payload =
+    record.payload && typeof record.payload === "object"
+      ? (record.payload as Record<string, unknown>)
+      : record.data && typeof record.data === "object"
+        ? (record.data as Record<string, unknown>)
+        : record;
+
+  const expectedKey = normalizeMarketKey(marketId);
+  const frameMarketRaw =
+    (typeof record.market_id === "string" && record.market_id) ||
+    (typeof record.marketId === "string" && record.marketId) ||
+    (typeof payload.market_id === "string" && payload.market_id) ||
+    (typeof payload.marketId === "string" && payload.marketId) ||
+    (typeof payload.symbol === "string" && payload.symbol) ||
+    "";
+  if (frameMarketRaw && normalizeMarketKey(frameMarketRaw) !== expectedKey) {
+    return null;
+  }
+
+  if (Array.isArray(payload.bids) || Array.isArray(payload.asks)) {
+    const bestBid = extractBookTopPrice(payload.bids);
+    const bestAsk = extractBookTopPrice(payload.asks);
+    const mid =
+      bestBid !== null && bestAsk !== null
+        ? (bestBid + bestAsk) / 2
+        : inverted
+          ? (bestAsk ?? bestBid)
+          : (bestBid ?? bestAsk);
+    if (mid !== null && Number.isFinite(mid) && mid > 0) {
+      const rate = inverted ? 1 / mid : mid;
+      return Number.isFinite(rate) && rate > 0 ? rate : null;
+    }
+  }
+
+  return extractLivePriceFromFrame(frame, fromAsset, toAsset, marketId, inverted);
 }
 
 /**
@@ -1151,6 +1200,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [selectedAdapter, setSelectedAdapter] = useState<SwapWidgetWalletAdapter | null>(null);
   const [walletBalances, setWalletBalances] = useState<Record<string, string> | null>(null);
   const [balanceRefreshNonce, setBalanceRefreshNonce] = useState<number>(0);
+  const [livePairMidRate, setLivePairMidRate] = useState<number | null>(null);
+  const [cachedUsdPrices, setCachedUsdPrices] = useState<Record<string, number>>({});
 
   const defaultSupaAdapter = useMemo(() => createSupaWalletAdapter(), []);
   const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
@@ -1361,6 +1412,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       fromAsset,
       toAsset,
       debouncedFromAmount,
+      { fromAssetPriceInFeeAsset: fromAssetPriceInFeeAssetRef.current },
     );
     if (validationError) {
       baseQuoteRef.current = null;
@@ -1395,6 +1447,19 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         quoteWindowMsRef.current = hold.windowMs;
         loadingQuoteRef.current = false;
         setQuote(q);
+        const quoteRateNum = parsePositiveNumber(q.rate);
+        if (quoteRateNum !== null) {
+          if (isUsdStablecoin(q.toAsset)) {
+            const key = q.fromAsset.trim().toUpperCase();
+            setCachedUsdPrices((prev) =>
+              prev[key] === quoteRateNum ? prev : { ...prev, [key]: quoteRateNum },
+            );
+          } else if (isUsdStablecoin(q.fromAsset)) {
+            const key = q.toAsset.trim().toUpperCase();
+            const inv = 1 / quoteRateNum;
+            setCachedUsdPrices((prev) => (prev[key] === inv ? prev : { ...prev, [key]: inv }));
+          }
+        }
         const fallbackTtl = q.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
         const secs = Math.max(0, Math.ceil((q.expiresAtEpochMs - Date.now()) / 1000));
         setRemainingSec(secs || fallbackTtl);
@@ -1407,7 +1472,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         quoteExpiresAtRef.current = 0;
         loadingQuoteRef.current = false;
         setQuote(null);
-        setQuoteError(e.message);
+        setQuoteError(
+          formatSwapQuoteError(err, pairsRef.current, fromAsset, toAsset, debouncedFromAmount, {
+            fromAssetPriceInFeeAsset: fromAssetPriceInFeeAssetRef.current,
+          }),
+        );
         onError?.(e);
       })
       .finally(() => {
@@ -1442,6 +1511,60 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     () => resolveSpotMarketForPair(fromAsset, toAsset, markets),
     [fromAsset, toAsset, markets],
   );
+  const marketUsdPrices = useMemo(() => extractMarketUsdPrices(markets), [markets]);
+  const fromUpper = fromAsset.trim().toUpperCase();
+  const toUpper = toAsset.trim().toUpperCase();
+  const quoteMatchesPair =
+    quote !== null &&
+    quote.fromAsset.trim().toUpperCase() === fromUpper &&
+    quote.toAsset.trim().toUpperCase() === toUpper;
+  const activeQuoteRate = quoteMatchesPair ? parsePositiveNumber(quote.rate) : null;
+
+  const toAssetUsdPrice = useMemo<number | null>(() => {
+    if (isUsdStablecoin(toAsset)) return 1;
+    if (isUsdStablecoin(fromAsset)) {
+      if (livePairMidRate !== null && livePairMidRate > 0) return 1 / livePairMidRate;
+      if (activeQuoteRate !== null && activeQuoteRate > 0) return 1 / activeQuoteRate;
+    }
+    return marketUsdPrices[toUpper] ?? cachedUsdPrices[toUpper] ?? null;
+  }, [
+    toAsset,
+    fromAsset,
+    toUpper,
+    livePairMidRate,
+    activeQuoteRate,
+    marketUsdPrices,
+    cachedUsdPrices,
+  ]);
+
+  const fromAssetUsdPrice = useMemo<number | null>(() => {
+    if (isUsdStablecoin(fromAsset)) return 1;
+    if (isUsdStablecoin(toAsset)) {
+      return (
+        livePairMidRate ??
+        activeQuoteRate ??
+        marketUsdPrices[fromUpper] ??
+        cachedUsdPrices[fromUpper] ??
+        null
+      );
+    }
+    if (livePairMidRate !== null && toAssetUsdPrice !== null) {
+      return livePairMidRate * toAssetUsdPrice;
+    }
+    return marketUsdPrices[fromUpper] ?? cachedUsdPrices[fromUpper] ?? null;
+  }, [
+    fromAsset,
+    toAsset,
+    fromUpper,
+    livePairMidRate,
+    activeQuoteRate,
+    marketUsdPrices,
+    cachedUsdPrices,
+    toAssetUsdPrice,
+  ]);
+
+  const fromAssetPriceInFeeAssetRef = useRef<number | null>(fromAssetUsdPrice);
+  fromAssetPriceInFeeAssetRef.current = fromAssetUsdPrice;
   const pairsRef = useRef<SwapPair[]>(pairs);
   pairsRef.current = pairs;
   const loadingQuoteRef = useRef<boolean>(loadingQuote);
@@ -1466,6 +1589,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       : FALLBACK_QUOTE_WINDOW_MS,
   );
   const latestWsFrameRef = useRef<unknown>(null);
+
+  // Clear pair-specific WS mid price when switching assets
+  useEffect(() => {
+    void fromAsset;
+    void toAsset;
+    setLivePairMidRate(null);
+  }, [fromAsset, toAsset]);
 
   // Reset the quote hold window whenever pair, amount, or slippage changes
   useEffect(() => {
@@ -1494,6 +1624,27 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     if (typeof rt.onMessage === "function") {
       unsubs.push(
         rt.onMessage((frame) => {
+          const midRate = extractLiveMidPriceFromFrame(
+            frame,
+            fromAsset,
+            toAsset,
+            spotMarketId,
+            spotMarketInverted,
+          );
+          if (midRate !== null) {
+            setLivePairMidRate((prev) => (prev === midRate ? prev : midRate));
+            if (isUsdStablecoin(toAsset)) {
+              const key = fromAsset.trim().toUpperCase();
+              setCachedUsdPrices((prev) =>
+                prev[key] === midRate ? prev : { ...prev, [key]: midRate },
+              );
+            } else if (isUsdStablecoin(fromAsset)) {
+              const key = toAsset.trim().toUpperCase();
+              const inv = 1 / midRate;
+              setCachedUsdPrices((prev) => (prev[key] === inv ? prev : { ...prev, [key]: inv }));
+            }
+          }
+
           const parsedAmount = Number(fromAmountRef.current);
           const tick = extractLiveBookQuoteFromFrame(
             frame,
@@ -1899,10 +2050,31 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const isInsufficientBalance =
     hasWalletBalance && hasPositiveAmount && parsedFromAmount > numericFromBalance;
 
+  const formattedFromUsd =
+    hasPositiveAmount && fromAssetUsdPrice !== null
+      ? formatApproximateUsd(parsedFromAmount * fromAssetUsdPrice)
+      : null;
+  const parsedQuoteToAmount = quote && !loadingQuote ? Number(quote.toAmount) : Number.NaN;
+  const formattedToUsd =
+    quote !== null &&
+    !loadingQuote &&
+    Number.isFinite(parsedQuoteToAmount) &&
+    parsedQuoteToAmount > 0 &&
+    toAssetUsdPrice !== null
+      ? formatApproximateUsd(parsedQuoteToAmount * toAssetUsdPrice)
+      : null;
+
   const handleMaxAmount = () => {
     if (!hasWalletBalance || numericFromBalance <= 0) return;
-    setFromAmount(formattedFromBalance);
-    setDebouncedFromAmount(formattedFromBalance);
+    const floored = floorMaxAmountForPair(
+      pairsRef.current,
+      fromAsset,
+      toAsset,
+      formattedFromBalance,
+    );
+    const nextAmount = Number(floored) > 0 ? floored : formattedFromBalance;
+    setFromAmount(nextAmount);
+    setDebouncedFromAmount(nextAmount);
     setWalletError(null);
   };
 
@@ -2116,7 +2288,19 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               />
             </div>
             <div className="edel-sw-box-sub">
-              <span>{getTokenDisplayName(fromAsset, assetNames[fromAsset])}</span>
+              <span className="edel-sw-box-sub-left">
+                <span>{getTokenDisplayName(fromAsset, assetNames[fromAsset])}</span>
+                {formattedFromUsd && (
+                  <>
+                    <span className="edel-sw-box-sub-sep" aria-hidden="true">
+                      &middot;
+                    </span>
+                    <span className="edel-sw-usd-value" data-testid="from-amount-usd">
+                      {formattedFromUsd}
+                    </span>
+                  </>
+                )}
+              </span>
               {hasWalletBalance && (
                 <span className="edel-sw-balance-wrap" data-testid="from-asset-balance-wrap">
                   <span
@@ -2308,7 +2492,19 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               />
             </div>
             <div className="edel-sw-box-sub">
-              <span>{getTokenDisplayName(toAsset, assetNames[toAsset])}</span>
+              <span className="edel-sw-box-sub-left">
+                <span>{getTokenDisplayName(toAsset, assetNames[toAsset])}</span>
+                {formattedToUsd && (
+                  <>
+                    <span className="edel-sw-box-sub-sep" aria-hidden="true">
+                      &middot;
+                    </span>
+                    <span className="edel-sw-usd-value" data-testid="to-amount-usd">
+                      {formattedToUsd}
+                    </span>
+                  </>
+                )}
+              </span>
             </div>
           </div>
 

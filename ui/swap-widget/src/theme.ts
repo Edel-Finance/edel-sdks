@@ -508,6 +508,22 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.edel-sw-box-sub-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edel-sw-box-sub-sep {
+  opacity: 0.6;
+}
+.edel-sw-usd-value {
+  color: ${t.text2};
+  font-variant-numeric: tabular-nums;
+}
 .edel-sw-balance-wrap {
   display: inline-flex;
   align-items: center;
