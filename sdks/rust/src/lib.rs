@@ -551,9 +551,8 @@ impl EdelClient {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RealtimeSubscribeFrame {
-    #[serde(rename = "type")]
-    pub frame_type: &'static str,
     pub version: &'static str,
     pub request_id: String,
     pub channel: String,
@@ -570,8 +569,7 @@ impl RealtimeSubscribeFrame {
         account_id: Option<String>,
     ) -> Self {
         Self {
-            frame_type: "subscribe",
-            version: "realtime-contract/v1",
+            version: "realtime-subscribe/v1",
             request_id: Uuid::new_v4().to_string(),
             channel: channel.into(),
             market_id,

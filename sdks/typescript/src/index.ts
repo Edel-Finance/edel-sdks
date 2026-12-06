@@ -543,17 +543,16 @@ export class EdelRealtimeClient {
     const key = subscriptionKey(sub);
     this.activeSubscriptions.delete(key);
     if (this.isConnected && this.ws) {
-      this.ws.send(
-        JSON.stringify({
-          type: "unsubscribe",
-          version: "realtime-contract/v1",
-          request_id: generateUuidV4(),
-          channel: sub.channel,
-          market_id: sub.marketId,
-          account_id: sub.accountId,
-          order_id: sub.orderId,
-        }),
-      );
+      const payload: Record<string, unknown> = {
+        type: "unsubscribe",
+        version: "realtime-subscribe/v1",
+        requestId: generateUuidV4(),
+        channel: sub.channel,
+      };
+      if (sub.marketId !== undefined) payload.marketId = sub.marketId;
+      if (sub.accountId !== undefined) payload.accountId = sub.accountId;
+      if (sub.orderId !== undefined) payload.orderId = sub.orderId;
+      this.ws.send(JSON.stringify(payload));
     }
   }
 
@@ -642,17 +641,15 @@ export class EdelRealtimeClient {
 
   private sendSubscribeFrame(sub: RealtimeSubscription): void {
     if (!this.ws || this.ws.readyState !== this.webSocketImpl.OPEN) return;
-    this.ws.send(
-      JSON.stringify({
-        type: "subscribe",
-        version: "realtime-contract/v1",
-        request_id: generateUuidV4(),
-        channel: sub.channel,
-        market_id: sub.marketId,
-        account_id: sub.accountId,
-        order_id: sub.orderId,
-      }),
-    );
+    const payload: Record<string, unknown> = {
+      version: "realtime-subscribe/v1",
+      requestId: generateUuidV4(),
+      channel: sub.channel,
+    };
+    if (sub.marketId !== undefined) payload.marketId = sub.marketId;
+    if (sub.accountId !== undefined) payload.accountId = sub.accountId;
+    if (sub.orderId !== undefined) payload.orderId = sub.orderId;
+    this.ws.send(JSON.stringify(payload));
   }
 
   private startHeartbeat(): void {

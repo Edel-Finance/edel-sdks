@@ -16,6 +16,7 @@ import {
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
   EdelSwapWidget,
+  extractLiveBookQuoteFromFrame,
   extractLivePriceFromFrame,
   extractMarketLogoUrls,
   filterTokenOptions,
@@ -1055,17 +1056,134 @@ describe("@edel-finance/swap-widget", () => {
     ).toBe(0.452);
     expect(
       extractLivePriceFromFrame(
-        { channel: "spot.orderbook", market_id: "CC-USDCx", payload: { asks: [["0.50", "100"]] } },
+        {
+          version: "realtime-stream/v1",
+          type: "data",
+          channel: "market.book",
+          marketId: "CC-USDCx-SPOT",
+          payload: {
+            bids: [{ price: "0.0696", size: "1934.25" }],
+            asks: [{ price: "0.0706", size: "1711.08" }],
+          },
+        },
+        "CC",
+        "USDCx",
+        "CC-USDCx-SPOT",
+        false,
+        100,
+      ),
+    ).toBeCloseTo(0.0696, 8);
+    expect(
+      extractLivePriceFromFrame(
+        {
+          version: "realtime-stream/v1",
+          type: "data",
+          channel: "market.book",
+          marketId: "CC-USDCx-SPOT",
+          payload: {
+            bids: [{ price: "0.0696", size: "1934.25" }],
+            asks: [{ price: "0.0706", size: "1711.08" }],
+          },
+        },
         "USDCx",
         "CC",
-        "CC-USDCx",
+        "CC-USDCx-SPOT",
         true,
+        10,
       ),
-    ).toBe(2);
+    ).toBeCloseTo(1 / 0.0706, 8);
 
-    const recalculated = recalculateQuoteWithLiveRate(SAMPLE_QUOTE, 0.455, 100);
+    // Multi-level market.book depth walk (selling base -> quote across 2 bid levels)
+    const multiBidTick = extractLiveBookQuoteFromFrame(
+      {
+        version: "realtime-stream/v1",
+        type: "data",
+        channel: "market.book",
+        marketId: "CC-USDCx-SPOT",
+        payload: {
+          bids: [
+            { price: "0.0700", size: "100" },
+            { price: "0.0680", size: "200" },
+          ],
+          asks: [{ price: "0.0706", size: "1711.08" }],
+        },
+      },
+      "CC",
+      "USDCx",
+      "CC-USDCx-SPOT",
+      false,
+      200,
+    );
+    expect(multiBidTick).not.toBeNull();
+    expect(multiBidTick?.insufficientLiquidity).toBe(false);
+    expect(multiBidTick?.rate).toBeCloseTo(0.069, 8);
+    expect(multiBidTick?.priceImpactBps).toBe(143);
+
+    // Multi-level market.book depth walk (buying base with quote across 2 ask levels)
+    const multiAskTick = extractLiveBookQuoteFromFrame(
+      {
+        version: "realtime-stream/v1",
+        type: "data",
+        channel: "market.book",
+        marketId: "CC-USDCx-SPOT",
+        payload: {
+          bids: [{ price: "0.0696", size: "1934.25" }],
+          asks: [
+            { price: "0.0700", size: "100" },
+            { price: "0.0720", size: "200" },
+          ],
+        },
+      },
+      "USDCx",
+      "CC",
+      "CC-USDCx-SPOT",
+      true,
+      14.2,
+    );
+    expect(multiAskTick).not.toBeNull();
+    expect(multiAskTick?.insufficientLiquidity).toBe(false);
+    expect(multiAskTick?.rate).toBeCloseTo(200 / 14.2, 8);
+    expect(multiAskTick?.priceImpactBps).toBe(143);
+
+    // Insufficient depth must NOT return a fake top-of-book price
+    const insufficientTick = extractLiveBookQuoteFromFrame(
+      {
+        version: "realtime-stream/v1",
+        type: "data",
+        channel: "market.book",
+        marketId: "CC-USDCx-SPOT",
+        payload: {
+          bids: [{ price: "0.0696", size: "50" }],
+          asks: [{ price: "0.0706", size: "50" }],
+        },
+      },
+      "CC",
+      "USDCx",
+      "CC-USDCx-SPOT",
+      false,
+      100,
+    );
+    expect(insufficientTick).toEqual({ rate: 0, insufficientLiquidity: true });
+
+    // Fee deduction: 100 CC * 0.455 = 45.5 gross; minus 25bps (0.11375) - 10bps (0.0455) - 0.02 CC*0.455 (0.0091) = 45.33165
+    const recalculated = recalculateQuoteWithLiveRate(SAMPLE_QUOTE, 0.455, 100, 143);
     expect(recalculated.rate).toBe("0.455");
-    expect(recalculated.toAmount).toBe("45.5");
+    expect(recalculated.toAmount).toBe("45.3317");
+    expect(recalculated.priceImpactBps).toBe(143);
+
+    // Fee deduction with networkFeeAsset in USDCx (quote asset)
+    const usdcxFeeQuote: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fees: {
+        ...SAMPLE_QUOTE.fees,
+        networkFeeAmount: "0.02",
+        networkFeeAsset: "USDCx",
+      },
+    };
+    // 100 CC * 0.0696 = 6.96 gross; minus 25bps (0.0174) - 10bps (0.00696) - 0.02 USDCx = 6.91564
+    const recalcUsdcx = recalculateQuoteWithLiveRate(usdcxFeeQuote, 0.0696, 100, 0);
+    expect(recalcUsdcx.rate).toBe("0.0696");
+    expect(recalcUsdcx.toAmount).toBe("6.9156");
 
     const win = new Window({ url: "https://app.edel.finance/" });
     const prevGlobals = {
@@ -1146,8 +1264,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(quoteRestCalls).toBe(1);
       expect(subscribedChannels.map((s) => `${s.channel}:${s.marketId}`)).toEqual([
         "market.ticker:CC-USDCx",
-        "spot.orderbook:CC-USDCx",
-        "swap.quote:CC-USDCx",
+        "market.book:CC-USDCx",
       ]);
 
       // Live emerald badge is shown; no dead 0s countdown or progress bar during browsing
@@ -1159,23 +1276,29 @@ describe("@edel-finance/swap-widget", () => {
         container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
       expect(getToInput()?.value).toBe("41.80");
 
-      // Emit a live WebSocket ticker tick over edel-realtime
+      // Emit a live WebSocket market.book tick over edel-realtime
       await act(async () => {
         for (const listener of messageListeners) {
           listener({
-            channel: "market.ticker",
-            market_id: "CC-USDCx",
-            payload: { bid: "0.465", ask: "0.467" },
+            version: "realtime-stream/v1",
+            type: "data",
+            channel: "market.book",
+            marketId: "CC-USDCx",
+            payload: {
+              bids: [{ price: "0.0696", size: "1934.25" }],
+              asks: [{ price: "0.0706", size: "1711.08" }],
+            },
           });
         }
       });
 
-      // Displayed rate and You receive recalculate live with zero additional REST calls
+      // Displayed rate and fee-adjusted You receive recalculate live with zero additional REST calls
+      // 100 * 0.0696 = 6.96 gross; - 25bps (0.0174) - 10bps (0.00696) - 0.02*0.0696 (0.001392) = 6.934248 -> 6.9342
       expect(quoteRestCalls).toBe(1);
-      expect(getToInput()?.value).toBe("46.5");
+      expect(getToInput()?.value).toBe("6.9342");
       expect(
         container.querySelector('[data-testid="quote-details-toggle"]')?.textContent,
-      ).toContain("1 CC = 0.465 USDCx");
+      ).toContain("1 CC = 0.0696 USDCx");
 
       // Click Swap -> enters firm Review step with expired firm quote -> cleanly prompts refresh
       const getCta = () =>

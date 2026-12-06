@@ -217,7 +217,7 @@ describe("100% OpenAPI and AsyncAPI contract coverage (TypeScript SDK)", () => {
 
     const subscribedChannels = new Set(
       sentFrames
-        .filter((f) => f.type === "subscribe" && f.version === "realtime-contract/v1")
+        .filter((f) => f.type === undefined && f.version === "realtime-subscribe/v1")
         .map((f) => String(f.channel)),
     );
 
