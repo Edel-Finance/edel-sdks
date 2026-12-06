@@ -530,9 +530,13 @@ describe("EdelRealtimeClient", () => {
     firstWs.triggerOpen();
     expect(firstWs.sent).toHaveLength(1);
     const subFrame = JSON.parse(firstWs.sent[0]);
-    expect(subFrame.type).toBe("subscribe");
+    expect(subFrame.version).toBe("realtime-subscribe/v1");
+    expect(subFrame.type).toBeUndefined();
+    expect(typeof subFrame.requestId).toBe("string");
     expect(subFrame.channel).toBe("swap.order");
-    expect(subFrame.order_id).toBe("ord_99");
+    expect(subFrame.orderId).toBe("ord_99");
+    expect(subFrame.request_id).toBeUndefined();
+    expect(subFrame.order_id).toBeUndefined();
 
     firstWs.triggerMessage({
       type: "data",
@@ -548,7 +552,22 @@ describe("EdelRealtimeClient", () => {
     const secondWs = FakeWebSocket.instances[1];
     secondWs.triggerOpen();
     expect(secondWs.sent).toHaveLength(1);
-    expect(JSON.parse(secondWs.sent[0]).order_id).toBe("ord_99");
+    const resubFrame = JSON.parse(secondWs.sent[0]);
+    expect(resubFrame.version).toBe("realtime-subscribe/v1");
+    expect(resubFrame.orderId).toBe("ord_99");
+
+    // Verify real market.book subscribe wire payload
+    const bookUnsub = rt.subscribe({ channel: "market.book", marketId: "CC-USDCx-SPOT" });
+    const bookFrame = JSON.parse(secondWs.sent[1]);
+    expect(bookFrame.version).toBe("realtime-subscribe/v1");
+    expect(bookFrame.type).toBeUndefined();
+    expect(typeof bookFrame.requestId).toBe("string");
+    expect(bookFrame.channel).toBe("market.book");
+    expect(bookFrame.marketId).toBe("CC-USDCx-SPOT");
+    expect(bookFrame.market_id).toBeUndefined();
+    expect(bookFrame.accountId).toBeUndefined();
+    expect(bookFrame.orderId).toBeUndefined();
+    bookUnsub();
 
     rt.close();
   });

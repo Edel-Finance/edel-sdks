@@ -213,8 +213,11 @@ async def test_realtime_client_covers_and_mock_subscribes_all_asyncapi_channels(
     subscribed = [
         frame["channel"]
         for frame in sent_frames
-        if frame.get("type") == "subscribe"
-        and frame.get("version") == "realtime-contract/v1"
+        if "type" not in frame
+        and frame.get("version") == "realtime-subscribe/v1"
+        and "requestId" in frame
+        and frame.get("marketId") == "BTC-USD"
+        and frame.get("accountId") == "acc_test"
     ]
     assert subscribed == spec_channels
 

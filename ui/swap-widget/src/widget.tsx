@@ -306,6 +306,32 @@ function parsePositiveNumber(value: unknown): number | null {
   return null;
 }
 
+interface BookLevel {
+  price: number;
+  size: number;
+}
+
+function parseBookLevels(side: unknown): BookLevel[] {
+  if (!Array.isArray(side) || side.length === 0) return [];
+  const levels: BookLevel[] = [];
+  for (const entry of side) {
+    let price: number | null = null;
+    let size: number | null = null;
+    if (Array.isArray(entry) && entry.length >= 2) {
+      price = parsePositiveNumber(entry[0]);
+      size = parsePositiveNumber(entry[1]);
+    } else if (entry && typeof entry === "object") {
+      const rec = entry as Record<string, unknown>;
+      price = parsePositiveNumber(rec.price ?? rec.px ?? rec.p);
+      size = parsePositiveNumber(rec.size ?? rec.qty ?? rec.quantity ?? rec.amount ?? rec.s);
+    }
+    if (price !== null && size !== null) {
+      levels.push({ price, size });
+    }
+  }
+  return levels;
+}
+
 function extractBookTopPrice(side: unknown): number | null {
   if (!Array.isArray(side) || side.length === 0) return null;
   const first = side[0];
@@ -317,6 +343,64 @@ function extractBookTopPrice(side: unknown): number | null {
     return parsePositiveNumber(rec.price ?? rec.px ?? rec.p);
   }
   return null;
+}
+
+function walkOrderBook(
+  levels: readonly BookLevel[],
+  fromAmount: number,
+  inverted: boolean,
+):
+  | { insufficientLiquidity: true }
+  | { insufficientLiquidity: false; rate: number; priceImpactBps: number } {
+  if (levels.length === 0 || !Number.isFinite(fromAmount) || fromAmount <= 0) {
+    return { insufficientLiquidity: true };
+  }
+  const topPrice = levels[0].price;
+
+  if (!inverted) {
+    let remainingBase = fromAmount;
+    let grossQuote = 0;
+    for (const level of levels) {
+      const take = Math.min(remainingBase, level.size);
+      grossQuote += take * level.price;
+      remainingBase -= take;
+      if (remainingBase <= 1e-12) break;
+    }
+    if (remainingBase > 1e-12) {
+      return { insufficientLiquidity: true };
+    }
+    const vwapPrice = grossQuote / fromAmount;
+    const priceImpactBps = Math.max(0, Math.round(((topPrice - vwapPrice) / topPrice) * 10_000));
+    return {
+      insufficientLiquidity: false,
+      rate: vwapPrice,
+      priceImpactBps,
+    };
+  }
+
+  let remainingQuote = fromAmount;
+  let filledBase = 0;
+  for (const level of levels) {
+    const levelQuote = level.price * level.size;
+    if (remainingQuote <= levelQuote) {
+      filledBase += remainingQuote / level.price;
+      remainingQuote = 0;
+      break;
+    }
+    filledBase += level.size;
+    remainingQuote -= levelQuote;
+  }
+  if (remainingQuote > 1e-12 || filledBase <= 0) {
+    return { insufficientLiquidity: true };
+  }
+  const vwapRate = filledBase / fromAmount;
+  const avgAskPrice = fromAmount / filledBase;
+  const priceImpactBps = Math.max(0, Math.round(((avgAskPrice - topPrice) / topPrice) * 10_000));
+  return {
+    insufficientLiquidity: false,
+    rate: vwapRate,
+    priceImpactBps,
+  };
 }
 
 function formatLiveDecimal(value: number): string {
@@ -344,6 +428,7 @@ export function resolveSpotMarketForPair(
   const fromUpper = fromAsset.trim().toUpperCase();
   const toUpper = toAsset.trim().toUpperCase();
 
+  let fallbackMatch: ResolvedSpotMarket | null = null;
   for (const market of markets) {
     const base = typeof market.base === "string" ? market.base.trim().toUpperCase() : "";
     const quote = typeof market.quote === "string" ? market.quote.trim().toUpperCase() : "";
@@ -351,13 +436,19 @@ export function resolveSpotMarketForPair(
       typeof market.id === "string" && market.id.trim().length > 0
         ? market.id.trim()
         : market.symbol.replace(/\//g, "-");
+    const isSpot =
+      market.spot === true || market.type === "spot" || marketId.toUpperCase().endsWith("-SPOT");
+
     if (base === fromUpper && quote === toUpper) {
-      return { marketId, inverted: false };
+      if (isSpot) return { marketId, inverted: false };
+      if (!fallbackMatch) fallbackMatch = { marketId, inverted: false };
     }
     if (base === toUpper && quote === fromUpper) {
-      return { marketId, inverted: true };
+      if (isSpot) return { marketId, inverted: true };
+      if (!fallbackMatch) fallbackMatch = { marketId, inverted: true };
     }
   }
+  if (fallbackMatch) return fallbackMatch;
 
   if (fromUpper === "USDCX") {
     return { marketId: `${toAsset}-${fromAsset}`, inverted: true };
@@ -367,25 +458,32 @@ export function resolveSpotMarketForPair(
 
 const LIVE_PRICE_CHANNELS = new Set([
   "market.ticker",
-  "spot.orderbook",
-  "market.orderbook",
   "market.book",
+  "market.orderbook",
   "market.price",
   "markets.prices",
   "swap.quote",
 ]);
 
+export interface LiveMarketTick {
+  rate: number;
+  priceImpactBps?: number;
+  insufficientLiquidity?: boolean;
+}
+
 /**
- * Extract a live execution rate (`toAsset` per 1 `fromAsset`) from an
- * `edel-realtime` WebSocket frame (`market.ticker`, `spot.orderbook`, or `swap.quote`).
+ * Extract a live execution tick (`toAsset` per 1 `fromAsset`, plus depth-weighted
+ * `priceImpactBps` when `fromAmount` is provided on `market.book` frames) from an
+ * `edel-realtime` WebSocket frame (`market.book`, `market.ticker`, or `swap.quote`).
  */
-export function extractLivePriceFromFrame(
+export function extractLiveBookQuoteFromFrame(
   frame: unknown,
   fromAsset: string,
   toAsset: string,
   marketId: string,
   inverted: boolean,
-): number | null {
+  fromAmount?: number,
+): LiveMarketTick | null {
   if (!frame || typeof frame !== "object") return null;
   const record = frame as Record<string, unknown>;
   const channel = typeof record.channel === "string" ? record.channel : undefined;
@@ -409,7 +507,7 @@ export function extractLivePriceFromFrame(
       (!frameTo || frameTo === toAsset.toUpperCase())
     ) {
       const directRate = parsePositiveNumber(payload.rate);
-      if (directRate !== null) return directRate;
+      if (directRate !== null) return { rate: directRate };
     }
   }
 
@@ -424,6 +522,28 @@ export function extractLivePriceFromFrame(
     "";
   if (frameMarketRaw && normalizeMarketKey(frameMarketRaw) !== expectedKey) {
     return null;
+  }
+
+  // Depth-weighted orderbook walk for market.book / market.orderbook frames
+  const hasBookArrays = Array.isArray(payload.bids) || Array.isArray(payload.asks);
+  if (hasBookArrays || channel === "market.book" || channel === "market.orderbook") {
+    const sideRaw = inverted ? payload.asks : payload.bids;
+    const levels = parseBookLevels(sideRaw);
+    if (fromAmount !== undefined && Number.isFinite(fromAmount) && fromAmount > 0) {
+      const walked = walkOrderBook(levels, fromAmount, inverted);
+      if (walked.insufficientLiquidity) {
+        return { rate: 0, insufficientLiquidity: true };
+      }
+      return {
+        rate: walked.rate,
+        priceImpactBps: walked.priceImpactBps,
+        insufficientLiquidity: false,
+      };
+    }
+    const topPrice = levels[0]?.price ?? extractBookTopPrice(sideRaw);
+    if (topPrice === null) return null;
+    const rate = inverted ? 1 / topPrice : topPrice;
+    return Number.isFinite(rate) && rate > 0 ? { rate, priceImpactBps: 0 } : null;
   }
 
   const bestBid =
@@ -445,26 +565,77 @@ export function extractLivePriceFromFrame(
   if (spotPrice === null) return null;
 
   const rate = inverted ? 1 / spotPrice : spotPrice;
-  return Number.isFinite(rate) && rate > 0 ? rate : null;
+  return Number.isFinite(rate) && rate > 0 ? { rate } : null;
 }
 
 /**
- * Recalculate a browsing `SwapQuote` in place when a live WebSocket price tick arrives.
+ * Extract a live execution rate (`toAsset` per 1 `fromAsset`) from an
+ * `edel-realtime` WebSocket frame (`market.book`, `market.ticker`, or `swap.quote`).
+ */
+export function extractLivePriceFromFrame(
+  frame: unknown,
+  fromAsset: string,
+  toAsset: string,
+  marketId: string,
+  inverted: boolean,
+  fromAmount?: number,
+): number | null {
+  const tick = extractLiveBookQuoteFromFrame(
+    frame,
+    fromAsset,
+    toAsset,
+    marketId,
+    inverted,
+    fromAmount,
+  );
+  if (!tick || tick.insufficientLiquidity || !Number.isFinite(tick.rate) || tick.rate <= 0) {
+    return null;
+  }
+  return tick.rate;
+}
+
+/**
+ * Recalculate a browsing `SwapQuote` in place when a live WebSocket price tick arrives,
+ * deducting RFQ fee, integrator fee, and network fee accurately.
  */
 export function recalculateQuoteWithLiveRate(
   quote: SwapQuote,
   liveRate: number,
   maxSlippageBps: number,
+  livePriceImpactBps?: number,
 ): SwapQuote {
   const fromNum = Number(quote.fromAmount);
   if (!Number.isFinite(liveRate) || liveRate <= 0 || !Number.isFinite(fromNum) || fromNum <= 0) {
     return quote;
   }
 
-  const prevRate = Number(quote.rate);
-  const scale = Number.isFinite(prevRate) && prevRate > 0 ? liveRate / prevRate : null;
-  const toAmountNum = fromNum * liveRate;
-  const minReceivedNum = toAmountNum * (1 - maxSlippageBps / 10_000);
+  const grossOut = fromNum * liveRate;
+  const edelRfqFeeNum =
+    quote.fees.edelRfqFeeBps > 0 ? grossOut * (quote.fees.edelRfqFeeBps / 10_000) : 0;
+  const integratorFeeNum =
+    quote.fees.integratorFeeBps > 0 ? grossOut * (quote.fees.integratorFeeBps / 10_000) : 0;
+
+  const rawNetworkFee = Number(quote.fees.networkFeeAmount);
+  const networkFeeAsset = quote.fees.networkFeeAsset?.trim().toUpperCase() ?? "";
+  const toAssetUpper = quote.toAsset.trim().toUpperCase();
+  const fromAssetUpper = quote.fromAsset.trim().toUpperCase();
+  let networkFeeInToAsset = 0;
+  if (Number.isFinite(rawNetworkFee) && rawNetworkFee > 0) {
+    if (networkFeeAsset === toAssetUpper) {
+      networkFeeInToAsset = rawNetworkFee;
+    } else if (networkFeeAsset === fromAssetUpper) {
+      networkFeeInToAsset = rawNetworkFee * liveRate;
+    }
+  }
+
+  const netOut = Math.max(0, grossOut - edelRfqFeeNum - integratorFeeNum - networkFeeInToAsset);
+  const minReceivedNum = netOut * (1 - maxSlippageBps / 10_000);
+
+  const prevMinReceived = Number(quote.minReceived);
+  const scale =
+    Number.isFinite(prevMinReceived) && prevMinReceived > 0
+      ? minReceivedNum / prevMinReceived
+      : null;
 
   let nextMinAmountOutAtoms = quote.minAmountOutAtoms;
   if (scale !== null && quote.minAmountOutAtoms && /^\d+$/.test(quote.minAmountOutAtoms)) {
@@ -475,20 +646,19 @@ export function recalculateQuoteWithLiveRate(
   }
 
   const edelRfqFeeAmount =
-    quote.fees.edelRfqFeeBps > 0
-      ? formatLiveDecimal(toAmountNum * (quote.fees.edelRfqFeeBps / 10_000))
-      : quote.fees.edelRfqFeeAmount;
+    quote.fees.edelRfqFeeBps > 0 ? formatLiveDecimal(edelRfqFeeNum) : quote.fees.edelRfqFeeAmount;
   const integratorFeeAmount =
     quote.fees.integratorFeeBps > 0
-      ? formatLiveDecimal(toAmountNum * (quote.fees.integratorFeeBps / 10_000))
+      ? formatLiveDecimal(integratorFeeNum)
       : quote.fees.integratorFeeAmount;
 
   return {
     ...quote,
     rate: formatLiveDecimal(liveRate),
-    toAmount: formatLiveDecimal(toAmountNum),
+    toAmount: formatLiveDecimal(netOut),
     minReceived: formatLiveDecimal(minReceivedNum),
     minAmountOutAtoms: nextMinAmountOutAtoms,
+    priceImpactBps: livePriceImpactBps !== undefined ? livePriceImpactBps : quote.priceImpactBps,
     fees: {
       ...quote.fees,
       edelRfqFeeAmount,
@@ -987,6 +1157,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       })
       .then((q) => {
         if (cancelled) return;
+        baseQuoteRef.current = q;
         setQuote(q);
         const fallbackTtl = q.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
         const secs = Math.max(0, Math.ceil((q.expiresAtEpochMs - Date.now()) / 1000));
@@ -1030,6 +1201,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   );
   const maxSlippageBpsRef = useRef(maxSlippageBps);
   maxSlippageBpsRef.current = maxSlippageBps;
+  const fromAmountRef = useRef(fromAmount);
+  fromAmountRef.current = fromAmount;
+  const baseQuoteRef = useRef<SwapQuote | null>(initialQuote);
 
   // Subscribe to live WebSocket market ticks while browsing (zero REST polling)
   useEffect(() => {
@@ -1042,24 +1216,38 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
     if (typeof rt.subscribe === "function") {
       unsubs.push(rt.subscribe({ channel: "market.ticker", marketId: spotMarketId }));
-      unsubs.push(rt.subscribe({ channel: "spot.orderbook", marketId: spotMarketId }));
-      unsubs.push(rt.subscribe({ channel: "swap.quote", marketId: spotMarketId }));
+      unsubs.push(rt.subscribe({ channel: "market.book", marketId: spotMarketId }));
     }
 
     if (typeof rt.onMessage === "function") {
       unsubs.push(
         rt.onMessage((frame) => {
-          const liveRate = extractLivePriceFromFrame(
+          const parsedAmount = Number(fromAmountRef.current);
+          const tick = extractLiveBookQuoteFromFrame(
             frame,
             fromAsset,
             toAsset,
             spotMarketId,
             spotMarketInverted,
+            Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : undefined,
           );
-          if (liveRate === null) return;
-          setQuote((prev) =>
-            prev ? recalculateQuoteWithLiveRate(prev, liveRate, maxSlippageBpsRef.current) : prev,
-          );
+          if (!tick) return;
+          if (tick.insufficientLiquidity) {
+            setQuote(null);
+            setQuoteError("Insufficient orderbook liquidity for this amount");
+            return;
+          }
+          setQuoteError(null);
+          setQuote((prev) => {
+            const base = prev ?? baseQuoteRef.current;
+            if (!base) return null;
+            return recalculateQuoteWithLiveRate(
+              base,
+              tick.rate,
+              maxSlippageBpsRef.current,
+              tick.priceImpactBps,
+            );
+          });
         }),
       );
     }

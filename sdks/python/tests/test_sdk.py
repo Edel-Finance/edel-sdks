@@ -143,8 +143,11 @@ async def test_realtime_client_connect_subscribe_and_receive() -> None:
 
     assert len(sent) == 1
     frame = json.loads(sent[0])
-    assert frame["type"] == "subscribe"
-    assert frame["market_id"] == "CC-USDCx"
+    assert frame["version"] == "realtime-subscribe/v1"
+    assert "type" not in frame
+    assert "requestId" in frame
+    assert frame["channel"] == "market.book"
+    assert frame["marketId"] == "CC-USDCx"
     assert msg["sequence"] == 7
 
 
@@ -182,7 +185,10 @@ def test_generated_rest_and_proto_models() -> None:
     assert proto_models.OrderSides.ORDER_SIDES_BUY == 1
 
     frame = json.loads(build_subscribe_frame("market.ticker", market_id="CC-USDCx"))
-    assert frame["version"] == "realtime-contract/v1"
+    assert frame["version"] == "realtime-subscribe/v1"
+    assert "type" not in frame
+    assert "requestId" in frame
+    assert frame["marketId"] == "CC-USDCx"
 
 
 @pytest.mark.asyncio

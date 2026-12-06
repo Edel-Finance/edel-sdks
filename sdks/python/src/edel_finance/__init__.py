@@ -648,17 +648,16 @@ def build_subscribe_frame(
     market_id: str | None = None,
     account_id: str | None = None,
 ) -> str:
-    """Build a realtime-contract/v1 WebSocket subscribe frame."""
+    """Build a realtime-subscribe/v1 WebSocket subscribe frame."""
     frame: dict[str, Any] = {
-        "type": "subscribe",
-        "version": "realtime-contract/v1",
-        "request_id": str(uuid.uuid4()),
+        "version": "realtime-subscribe/v1",
+        "requestId": str(uuid.uuid4()),
         "channel": channel,
     }
     if market_id is not None:
-        frame["market_id"] = market_id
+        frame["marketId"] = market_id
     if account_id is not None:
-        frame["account_id"] = account_id
+        frame["accountId"] = account_id
     return json.dumps(frame)
 
 

@@ -199,8 +199,11 @@ async fn covers_and_mock_subscribes_all_asyncapi_channels() {
                 panic!("unexpected ws close before all subscriptions received");
             };
             let frame: Value = serde_json::from_str(&txt).expect("parse subscribe frame");
-            assert_eq!(frame["type"], "subscribe");
-            assert_eq!(frame["version"], "realtime-contract/v1");
+            assert!(frame.get("type").is_none());
+            assert_eq!(frame["version"], "realtime-subscribe/v1");
+            assert!(frame["requestId"].is_string());
+            assert_eq!(frame["marketId"], "BTC-USD");
+            assert_eq!(frame["accountId"], "acc_test");
             let ch = frame["channel"].as_str().expect("channel").to_string();
             let reply = json!({
                 "channel": ch,
