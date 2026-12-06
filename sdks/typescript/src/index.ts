@@ -22,10 +22,13 @@ import {
   type CreateSwapOrderRequest,
   DEFAULT_QUOTE_TTL_SECONDS,
   decimalToAtoms,
+  type PrepareSwapPreapprovalRequest,
+  type PrepareSwapPreapprovalResponse,
   type SubmitSwapOrderRequest,
   type SwapEarningsQuery,
   type SwapEarningsResponse,
   type SwapFeeBreakdown,
+  type SwapInstrumentId,
   type SwapOrder,
   type SwapOrderStatus,
   type SwapOrderStatusEvent,
@@ -460,6 +463,30 @@ export class EdelClient {
       },
     );
     return unwrapSwapOrder(raw);
+  }
+
+  async prepareSwapPreapproval(
+    body: PrepareSwapPreapprovalRequest,
+    idempotencyKey?: string,
+  ): Promise<PrepareSwapPreapprovalResponse> {
+    const payload: Record<string, unknown> = {
+      partyId: body.partyId.trim(),
+      asset: body.asset.trim(),
+    };
+    const resolvedIntegratorId =
+      typeof body.businessId === "string" && body.businessId.trim().length > 0
+        ? body.businessId.trim()
+        : typeof body.integratorId === "string" && body.integratorId.trim().length > 0
+          ? body.integratorId.trim()
+          : undefined;
+    if (resolvedIntegratorId) {
+      payload.integratorId = resolvedIntegratorId;
+    }
+    return this.request<PrepareSwapPreapprovalResponse>("/v2/swaps/preapprovals/prepare", {
+      method: "POST",
+      body: payload,
+      idempotencyKey,
+    });
   }
 
   getSwapEarnings(query?: SwapEarningsQuery): Promise<SwapEarningsResponse> {
@@ -946,6 +973,54 @@ function normalizeSwapFeeBreakdown(raw: unknown, fallbackAsset: string): SwapFee
   };
 }
 
+function normalizeInstrumentId(raw: unknown): SwapInstrumentId | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+  const adminRaw =
+    typeof record.admin === "string"
+      ? record.admin
+      : typeof record.instrument_admin === "string"
+        ? record.instrument_admin
+        : "";
+  const idRaw =
+    typeof record.id === "string"
+      ? record.id
+      : typeof record.instrument_id === "string"
+        ? record.instrument_id
+        : "";
+  const admin = adminRaw.trim();
+  const id = idRaw.trim();
+  if (!admin || !id) return undefined;
+  return { admin, id };
+}
+
+function normalizeAllocationInstructions(raw: unknown): SwapV2AllocationInstruction | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+  const base = raw as SwapV2AllocationInstruction;
+  const instrumentId = normalizeInstrumentId(record.instrumentId ?? record.instrument_id);
+  const decimals =
+    typeof record.decimals === "number" && Number.isFinite(record.decimals)
+      ? record.decimals
+      : undefined;
+  const amountDecimal =
+    typeof record.amountDecimal === "string" && record.amountDecimal.trim().length > 0
+      ? record.amountDecimal.trim()
+      : undefined;
+  const synchronizerId =
+    typeof record.synchronizerId === "string" && record.synchronizerId.trim().length > 0
+      ? record.synchronizerId.trim()
+      : undefined;
+
+  return {
+    ...base,
+    ...(instrumentId ? { instrumentId } : {}),
+    ...(decimals !== undefined ? { decimals } : {}),
+    ...(amountDecimal ? { amountDecimal } : {}),
+    ...(synchronizerId ? { synchronizerId } : {}),
+  };
+}
+
 function unwrapSwapOrder(raw: unknown): SwapOrder {
   const envelope = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const hasOrderEnvelope =
@@ -953,10 +1028,9 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
   const unwrapped = (hasOrderEnvelope ? envelope.order : envelope) as Record<string, unknown>;
   const topLevelSettlementTxId =
     typeof envelope.settlementTxId === "string" ? envelope.settlementTxId : undefined;
-  const topLevelAllocationInstructions =
-    envelope.allocationInstructions && typeof envelope.allocationInstructions === "object"
-      ? (envelope.allocationInstructions as SwapV2AllocationInstruction)
-      : undefined;
+  const topLevelAllocationInstructions = normalizeAllocationInstructions(
+    envelope.allocationInstructions,
+  );
 
   const orderId =
     typeof unwrapped.orderId === "string" && unwrapped.orderId.length > 0
@@ -970,9 +1044,8 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
       : orderId || undefined;
 
   const allocationInstructions =
-    unwrapped.allocationInstructions && typeof unwrapped.allocationInstructions === "object"
-      ? (unwrapped.allocationInstructions as SwapV2AllocationInstruction)
-      : topLevelAllocationInstructions;
+    normalizeAllocationInstructions(unwrapped.allocationInstructions) ??
+    topLevelAllocationInstructions;
 
   // Already normalized SwapOrder shape (e.g. unit tests / mocks)
   if (

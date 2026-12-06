@@ -3,6 +3,8 @@ import {
   LOOP_WALLET_LOGO_DATA_URI,
   type SwapWidgetAllocationInstructions,
   type SwapWidgetSignedAllocation,
+  type SwapWidgetSubmitTransactionOptions,
+  type SwapWidgetTransactionPayload,
   type SwapWidgetWalletAccount,
   type SwapWidgetWalletAdapter,
 } from "../wallet.js";
@@ -147,6 +149,8 @@ export interface CreateLoopSdkWalletAdapterOptions {
   readonly secondaryWalletUrl?: string;
   /** Optional Loop backend API URL override. */
   readonly apiUrl?: string;
+  /** Optional custom fetch implementation used for Loop provider status diagnostics. */
+  readonly fetchImpl?: typeof fetch;
   /** Optional Loop UI presentation options (popup vs tab, redirect URL). */
   readonly sdkOptions?: LoopSdkInitOptions["options"];
   /**
@@ -428,6 +432,76 @@ async function resolveLoopTransferInstrument(
 }
 
 const LOOP_MIN_EXECUTE_BEFORE_WINDOW_MS = 5 * 60_000;
+const LOOP_PROVIDER_STATUS_TIMEOUT_MS = 3_000;
+
+function resolveLoopApiUrl(network: LoopSdkNetwork, customApiUrl?: string): string {
+  if (typeof customApiUrl === "string" && customApiUrl.trim().length > 0) {
+    return customApiUrl.trim().replace(/\/$/, "");
+  }
+  switch (network) {
+    case "local":
+      return "http://localhost:8080";
+    case "devnet":
+    case "dev":
+      return "https://devnet.cantonloop.com";
+    case "testnet":
+    case "test":
+      return "https://testnet.cantonloop.com";
+    default:
+      return "https://cantonloop.com";
+  }
+}
+
+function isLoopTransferPrepareOrServerError(detail: string, err: unknown): boolean {
+  const lower = detail.toLowerCase();
+  if (
+    lower.includes("failed to prepare transfer") ||
+    /\b500\b/.test(lower) ||
+    lower.includes("internal server error")
+  ) {
+    return true;
+  }
+  if (err && typeof err === "object") {
+    const rec = err as Record<string, unknown>;
+    if (rec.status === 500 || rec.statusCode === 500) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function checkLoopProviderOfflineMessage(
+  apiUrl: string,
+  fetchImpl?: typeof fetch,
+): Promise<string | null> {
+  const fetcher = fetchImpl ?? (typeof globalThis.fetch === "function" ? globalThis.fetch : null);
+  if (!fetcher) return null;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = setTimeout(() => {
+    controller?.abort();
+  }, LOOP_PROVIDER_STATUS_TIMEOUT_MS);
+  try {
+    const response = await fetcher(`${apiUrl}/api/v1/.connect/provider/status`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as Record<string, unknown> | null;
+    if (data && typeof data === "object" && data.is_network_connected === false) {
+      const reason =
+        typeof data.network_reason === "string" && data.network_reason.trim().length > 0
+          ? data.network_reason.trim()
+          : "network disconnected";
+      return `Loop Ledger API is temporarily unavailable (${reason}). Please try again shortly.`;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function formatLoopErrorDetail(err: unknown): string {
   if (err instanceof Error) {
@@ -482,6 +556,7 @@ export function createLoopSdkWalletAdapter(
     options.loopClient ?? (defaultLoopClient as unknown as LoopSdkClientLike);
   const name = options.name?.trim() || "Loop";
   const subtitle = options.subtitle?.trim() || "Five North Canton Wallet";
+  const resolvedApiUrl = resolveLoopApiUrl(options.network, options.apiUrl);
 
   let activeProvider: LoopSdkProviderLike | null = null;
 
@@ -597,10 +672,16 @@ export function createLoopSdkWalletAdapter(
               "Loop native transfer signing requires a receiverPartyId in allocation instructions.",
             );
           }
-          const instrumentSpec = await resolveLoopTransferInstrument(
-            activeProvider,
-            instructions.fromAsset,
-          );
+          const explicitInstrumentAdmin = instructions.instrumentId?.admin?.trim() || "";
+          const explicitInstrumentId = instructions.instrumentId?.id?.trim() || "";
+          const instrumentSpec =
+            explicitInstrumentAdmin && explicitInstrumentId
+              ? {
+                  instrument_admin: explicitInstrumentAdmin,
+                  instrument_id: explicitInstrumentId,
+                }
+              : await resolveLoopTransferInstrument(activeProvider, instructions.fromAsset);
+          const transferAmount = instructions.amountDecimal?.trim() || instructions.fromAmount;
           const nowMs = Date.now();
           const minExecuteBeforeMs = nowMs + LOOP_MIN_EXECUTE_BEFORE_WINDOW_MS;
           const rawExpiresAtMs =
@@ -614,12 +695,12 @@ export function createLoopSdkWalletAdapter(
           try {
             const result = await activeProvider.transfer(
               receiverPartyId,
-              instructions.fromAmount,
+              transferAmount,
               instrumentSpec,
               {
                 executeBefore,
                 memo,
-                message: `Swap ${instructions.fromAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
+                message: `Swap ${transferAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
                 executionMode: "wait",
               },
             );
@@ -628,10 +709,19 @@ export function createLoopSdkWalletAdapter(
             const detail = formatLoopErrorDetail(err);
             console.warn("[EdelSwapWidget][Loop] provider.transfer failed", {
               recipient: receiverPartyId,
-              amount: instructions.fromAmount,
+              amount: transferAmount,
               instrumentSpec,
               executeBefore: executeBefore.toISOString(),
             });
+            if (isLoopTransferPrepareOrServerError(detail, err)) {
+              const offlineMessage = await checkLoopProviderOfflineMessage(
+                resolvedApiUrl,
+                options.fetchImpl,
+              );
+              if (offlineMessage) {
+                throw new Error(offlineMessage);
+              }
+            }
             throw new Error(detail);
           }
         }
@@ -655,6 +745,44 @@ export function createLoopSdkWalletAdapter(
         return parseSignedAllocationResult(result, instructions.expiresAtEpochMs);
       }
 
+      throw new Error(
+        "Connected Loop wallet provider does not expose a transaction submission method.",
+      );
+    },
+
+    async submitTransaction(
+      payload: SwapWidgetTransactionPayload,
+      submitOptions?: SwapWidgetSubmitTransactionOptions,
+    ): Promise<unknown> {
+      if (!activeProvider) {
+        throw new Error(
+          "Loop wallet is not connected. Connect Loop before submitting a transaction.",
+        );
+      }
+      const loopPayload: LoopSdkTransactionPayload = {
+        commands: [...payload.commands],
+        disclosedContracts: [...payload.disclosedContracts],
+        ...(payload.commandId ? { commandId: payload.commandId } : {}),
+        ...(payload.actAs ? { actAs: [...payload.actAs] } : {}),
+        ...(payload.readAs ? { readAs: [...payload.readAs] } : {}),
+        ...(payload.synchronizerId ? { synchronizerId: payload.synchronizerId } : {}),
+        ...(payload.packageIdSelectionPreference
+          ? { packageIdSelectionPreference: [...payload.packageIdSelectionPreference] }
+          : {}),
+      };
+      const loopSubmitOptions: LoopSdkSubmitOptions | undefined = submitOptions
+        ? {
+            ...(submitOptions.message ? { message: submitOptions.message } : {}),
+            ...(submitOptions.requestLabel ? { requestLabel: submitOptions.requestLabel } : {}),
+          }
+        : undefined;
+
+      if (typeof activeProvider.submitAndWaitForTransaction === "function") {
+        return activeProvider.submitAndWaitForTransaction(loopPayload, loopSubmitOptions);
+      }
+      if (typeof activeProvider.submitTransaction === "function") {
+        return activeProvider.submitTransaction(loopPayload, loopSubmitOptions);
+      }
       throw new Error(
         "Connected Loop wallet provider does not expose a transaction submission method.",
       );

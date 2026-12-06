@@ -144,6 +144,21 @@ export interface SwapV2Account {
   id: string;
 }
 
+export interface SwapInstrumentId {
+  readonly admin: string;
+  readonly id: string;
+}
+
+export interface SwapTransactionPayload {
+  readonly commandId?: string;
+  readonly commands: readonly Record<string, unknown>[];
+  readonly disclosedContracts: readonly unknown[];
+  readonly packageIdSelectionPreference?: readonly string[];
+  readonly actAs?: readonly string[];
+  readonly readAs?: readonly string[];
+  readonly synchronizerId?: string;
+}
+
 export interface SwapV2AllocationInstruction {
   standardVersion: "v2";
   interfaceId: string;
@@ -153,6 +168,43 @@ export interface SwapV2AllocationInstruction {
   amountAtoms: string;
   lockExpiresAtEpochMs: number;
   memo: string;
+  /** Canonical Canton CIP-56 instrument identifier for the input asset. */
+  instrumentId?: SwapInstrumentId;
+  /** Decimal precision of the input asset on Canton. */
+  decimals?: number;
+  /** Canonical decimal amount string formatted for Canton transfer signing. */
+  amountDecimal?: string;
+  /** Optional Canton synchronizer ID associated with the allocation. */
+  synchronizerId?: string;
+}
+
+/** Alias for `SwapV2AllocationInstruction`. */
+export type SwapAllocationInstructions = SwapV2AllocationInstruction;
+
+export interface PrepareSwapPreapprovalRequest {
+  /** Canton Party ID to pre-approve receiving `asset`. */
+  partyId: string;
+  /** Asset symbol to pre-approve (e.g. "USDCx", "CC"). */
+  asset: string;
+  /** Optional business / integrator identifier. */
+  businessId?: string;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
+  integratorId?: string;
+}
+
+export interface PrepareSwapPreapprovalResponse {
+  /** Whether 1-click TransferPreapproval creation is supported for this asset and network. */
+  supported: boolean;
+  /** True when the party already has an active TransferPreapproval for the asset. */
+  alreadyPreapproved?: boolean;
+  /** Canton DAML transaction payload to submit via the user's wallet when supported. */
+  transactionPayload?: SwapTransactionPayload | null;
+  /** Human-readable fallback instructions when 1-click submission is not supported. */
+  instructions?: string | null;
+  /** Optional asset symbol echoed by the backend. */
+  asset?: string;
+  /** Optional party ID echoed by the backend. */
+  partyId?: string;
 }
 
 export interface CreateSwapOrderRequest {

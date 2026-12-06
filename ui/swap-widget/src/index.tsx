@@ -1,5 +1,6 @@
 export {
   createSupaSdkWalletAdapter,
+  type SupaCip103Provider,
   type SupaSdkAuthState,
   type SupaSdkBridgeInput,
   type SupaSdkCantonState,
@@ -47,9 +48,11 @@ export {
   type SwapWidgetTheme,
 } from "./theme.js";
 export {
+  type Cip103RequestArgs,
   createLoopWalletAdapter,
   createSupaWalletAdapter,
   formatPartyId,
+  type InjectedCantonProvider,
   LOOP_WALLET_INSTALL_URL,
   LOOP_WALLET_LOGO_DATA_URI,
   LoopWalletNotFoundError,
@@ -57,7 +60,10 @@ export {
   SUPA_WALLET_LOGO_DATA_URI,
   SupaWalletNotFoundError,
   type SwapWidgetAllocationInstructions,
+  type SwapWidgetInstrumentId,
   type SwapWidgetSignedAllocation,
+  type SwapWidgetSubmitTransactionOptions,
+  type SwapWidgetTransactionPayload,
   type SwapWidgetWalletAccount,
   type SwapWidgetWalletAdapter,
 } from "./wallet.js";

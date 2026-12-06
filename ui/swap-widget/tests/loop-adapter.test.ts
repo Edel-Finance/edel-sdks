@@ -9,7 +9,9 @@ import {
   type LoopSdkTransferOptions,
   parseSignedAllocationResult,
 } from "../src/adapters/loop.js";
+import { createSupaSdkWalletAdapter } from "../src/adapters/supa.js";
 import {
+  createSupaWalletAdapter,
   LOOP_WALLET_INSTALL_URL,
   LOOP_WALLET_LOGO_DATA_URI,
   LoopWalletNotFoundError,
@@ -639,6 +641,322 @@ describe("createLoopSdkWalletAdapter (@fivenorth/loop-sdk)", () => {
       expect(typeof loggedMeta.executeBefore).toBe("string");
     } finally {
       console.warn = origWarn;
+    }
+  });
+
+  test("prefers instructions.instrumentId and amountDecimal directly over getHolding in signAllocation", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    let getHoldingCalls = 0;
+    let capturedAmount: string | number | null = null;
+    let capturedInstrument: LoopSdkTransferInstrument | undefined;
+
+    const mockProvider: LoopSdkProviderLike = {
+      party_id: "canton::loop-inst-1",
+      async getHolding() {
+        getHoldingCalls += 1;
+        return [
+          {
+            instrument_id: { admin: "WrongAdmin::1220xxx", id: "WrongId" },
+            symbol: "USDCx",
+            total_unlocked_coin: "50",
+          },
+        ];
+      },
+      async transfer(_recipient, amount, instrument) {
+        capturedAmount = amount;
+        capturedInstrument = instrument;
+        return { update_id: "upd_inst_direct_1" };
+      },
+    };
+
+    const mockLoopClient: LoopSdkClientLike = {
+      init(config) {
+        capturedInit = config;
+      },
+      async connect() {
+        capturedInit?.onAccept?.(mockProvider);
+      },
+    };
+
+    const adapter = createLoopSdkWalletAdapter({
+      appName: "Edel Swap",
+      network: "mainnet",
+      loopClient: mockLoopClient,
+    });
+    await adapter.connect();
+
+    const signed = await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      fromAsset: "USDCx",
+      fromAmount: "25",
+      amountDecimal: "25.000000",
+      decimals: 6,
+      receiverPartyId: "canton::edel-vault",
+      instrumentId: {
+        admin: "Circle::1220canonical",
+        id: "USDCx",
+      },
+      synchronizerId: "global-domain::1220sync",
+      expiresAtEpochMs: Date.now() + 10 * 60_000,
+    });
+
+    expect(getHoldingCalls).toBe(0);
+    expect(capturedAmount).toBe("25.000000");
+    expect(capturedInstrument).toEqual({
+      instrument_admin: "Circle::1220canonical",
+      instrument_id: "USDCx",
+    });
+    expect(signed?.contractIds).toEqual(["upd_inst_direct_1"]);
+  });
+
+  test("submitTransaction delegates to submitAndWaitForTransaction or submitTransaction on Loop provider", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    let waitPayload: LoopSdkTransactionPayload | null = null;
+    let waitOptions: unknown = null;
+
+    const mockProviderWait: LoopSdkProviderLike = {
+      party_id: "canton::loop-preapproval-1",
+      async submitAndWaitForTransaction(payload, opts) {
+        waitPayload = payload;
+        waitOptions = opts;
+        return { update_id: "upd_preapproval_1" };
+      },
+    };
+
+    const mockLoopClient: LoopSdkClientLike = {
+      init(config) {
+        capturedInit = config;
+      },
+      async connect() {
+        capturedInit?.onAccept?.(mockProviderWait);
+      },
+    };
+
+    const adapter = createLoopSdkWalletAdapter({
+      appName: "Edel Swap",
+      network: "mainnet",
+      loopClient: mockLoopClient,
+    });
+
+    await expect(
+      adapter.submitTransaction?.({
+        commands: [{ CreateCommand: { templateId: "Splice:TransferPreapproval" } }],
+        disclosedContracts: [],
+      }),
+    ).rejects.toThrow("Loop wallet is not connected.");
+
+    await adapter.connect();
+    const res = await adapter.submitTransaction?.(
+      {
+        commands: [{ CreateCommand: { templateId: "Splice:TransferPreapproval" } }],
+        disclosedContracts: [{ contractId: "00disc" }],
+        actAs: ["canton::loop-preapproval-1"],
+        synchronizerId: "global-domain::1220sync",
+      },
+      {
+        requestLabel: "Enable USDCx Pre-approval",
+        message: "Approve receiving USDCx directly from Edel Swaps",
+      },
+    );
+
+    expect(res).toEqual({ update_id: "upd_preapproval_1" });
+    expect(waitPayload?.commands).toHaveLength(1);
+    expect(waitPayload?.synchronizerId).toBe("global-domain::1220sync");
+    expect(waitOptions).toEqual({
+      requestLabel: "Enable USDCx Pre-approval",
+      message: "Approve receiving USDCx directly from Edel Swaps",
+    });
+  });
+
+  test("checks Loop provider/status on 500 or prepare transfer failure and throws clear offline message", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    const statusUrls: string[] = [];
+    const origWarn = console.warn;
+    console.warn = () => {};
+
+    try {
+      const mockProvider: LoopSdkProviderLike = {
+        party_id: "canton::loop-offline-1",
+        async transfer() {
+          throw new Error("HTTP 500: failed to prepare transfer");
+        },
+      };
+
+      const mockLoopClient: LoopSdkClientLike = {
+        init(config) {
+          capturedInit = config;
+        },
+        async connect() {
+          capturedInit?.onAccept?.(mockProvider);
+        },
+      };
+
+      const offlineFetch = (async (input: RequestInfo | URL) => {
+        statusUrls.push(String(input));
+        return new Response(
+          JSON.stringify({
+            is_network_connected: false,
+            network_reason: "Canton participant sync stalled",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      const adapter = createLoopSdkWalletAdapter({
+        appName: "Edel Swap",
+        network: "mainnet",
+        loopClient: mockLoopClient,
+        fetchImpl: offlineFetch,
+      });
+      await adapter.connect();
+
+      await expect(
+        adapter.signAllocation?.({
+          ...SAMPLE_INSTRUCTIONS,
+          receiverPartyId: "canton::edel-vault",
+          instrumentId: { admin: "DSO::1220amulet", id: "Amulet" },
+        }),
+      ).rejects.toThrow(
+        "Loop Ledger API is temporarily unavailable (Canton participant sync stalled). Please try again shortly.",
+      );
+
+      expect(statusUrls).toEqual(["https://cantonloop.com/api/v1/.connect/provider/status"]);
+
+      // When provider/status reports connected, rethrows original detail
+      const onlineFetch = (async () =>
+        new Response(JSON.stringify({ is_network_connected: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as typeof fetch;
+
+      const onlineAdapter = createLoopSdkWalletAdapter({
+        appName: "Edel Swap",
+        network: "testnet",
+        loopClient: mockLoopClient,
+        fetchImpl: onlineFetch,
+      });
+      await onlineAdapter.connect();
+
+      await expect(
+        onlineAdapter.signAllocation?.({
+          ...SAMPLE_INSTRUCTIONS,
+          receiverPartyId: "canton::edel-vault",
+          instrumentId: { admin: "DSO::1220amulet", id: "Amulet" },
+        }),
+      ).rejects.toThrow("HTTP 500: failed to prepare transfer");
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+});
+
+describe("Supa Wallet CIP-103 & host-bridge adapter", () => {
+  test("createSupaSdkWalletAdapter supports CIP-103 request(connect -> status) and prepareExecute submitTransaction", async () => {
+    const rpcCalls: Array<{ method: string; params?: unknown }> = [];
+    const cip103Provider = {
+      async request(args: {
+        method: string;
+        params?: Record<string, unknown> | readonly unknown[];
+      }) {
+        rpcCalls.push(args);
+        if (args.method === "connect") {
+          return { isConnected: true };
+        }
+        if (args.method === "status") {
+          return {
+            connection: { isConnected: true },
+            primaryParty: "supa::1220cip103party",
+          };
+        }
+        if (args.method === "prepareExecute") {
+          return { updateId: "upd_cip103_preapproval_1" };
+        }
+        return {};
+      },
+    };
+
+    const adapter = createSupaSdkWalletAdapter({ provider: cip103Provider });
+    const account = await adapter.connect();
+    expect(account).toEqual({ partyId: "supa::1220cip103party", address: undefined });
+
+    const submitRes = await adapter.submitTransaction?.(
+      {
+        commands: [{ CreateCommand: { templateId: "Splice:TransferPreapproval" } }],
+        disclosedContracts: [],
+        actAs: ["supa::1220cip103party"],
+        synchronizerId: "global-domain::1220sync",
+      },
+      {
+        requestLabel: "Enable USDCx Pre-approval",
+        message: "Approve receiving USDCx directly from Edel Swaps",
+      },
+    );
+
+    expect(submitRes).toEqual({ updateId: "upd_cip103_preapproval_1" });
+    expect(rpcCalls.map((c) => c.method)).toEqual(["connect", "status", "prepareExecute"]);
+    expect(rpcCalls[2].params).toEqual({
+      commands: [{ CreateCommand: { templateId: "Splice:TransferPreapproval" } }],
+      disclosedContracts: [],
+      actAs: ["supa::1220cip103party"],
+      synchronizerId: "global-domain::1220sync",
+      requestLabel: "Enable USDCx Pre-approval",
+      message: "Approve receiving USDCx directly from Edel Swaps",
+    });
+  });
+
+  test("createSupaSdkWalletAdapter supports embedded host bridge submitTransaction", async () => {
+    let submittedByBridge = false;
+    const adapter = createSupaSdkWalletAdapter({
+      auth: { ready: true, authenticated: true, login() {} },
+      canton: { cantonUser: { partyId: "supa::1220bridgeparty" } },
+      async submitTransaction(payload) {
+        submittedByBridge = payload.commands.length === 1;
+        return { updateId: "upd_bridge_1" };
+      },
+    });
+
+    const account = await adapter.connect();
+    expect(account.partyId).toBe("supa::1220bridgeparty");
+    const res = await adapter.submitTransaction?.({
+      commands: [{ CreateCommand: { templateId: "Splice:TransferPreapproval" } }],
+      disclosedContracts: [],
+    });
+    expect(submittedByBridge).toBe(true);
+    expect(res).toEqual({ updateId: "upd_bridge_1" });
+  });
+
+  test("built-in createSupaWalletAdapter connects and executes prepareExecute via window.canton CIP-103", async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const calls: string[] = [];
+    (globalThis as { window?: unknown }).window = {
+      canton: {
+        async request(args: { method: string; params?: unknown }) {
+          calls.push(args.method);
+          if (args.method === "connect") return { isConnected: true };
+          if (args.method === "status") return {};
+          if (args.method === "listAccounts") {
+            return [{ partyId: "supa::1220windowcanton", primary: true }];
+          }
+          if (args.method === "prepareExecute") {
+            return { commandId: "cmd_canton_exec_1" };
+          }
+          return {};
+        },
+      },
+    };
+
+    try {
+      const adapter = createSupaWalletAdapter();
+      const account = await adapter.connect();
+      expect(account.partyId).toBe("supa::1220windowcanton");
+      const res = await adapter.submitTransaction?.({
+        commands: [{ CreateCommand: { templateId: "Splice:TransferPreapproval" } }],
+        disclosedContracts: [],
+      });
+      expect(res).toEqual({ commandId: "cmd_canton_exec_1" });
+      expect(calls).toEqual(["connect", "status", "listAccounts", "prepareExecute"]);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
     }
   });
 });

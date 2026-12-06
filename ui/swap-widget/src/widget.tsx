@@ -163,6 +163,16 @@ function formatSettlementId(value: string): string {
   return `${trimmed.slice(0, 8)}...${trimmed.slice(-6)}`;
 }
 
+function isRecipientPreapprovalRequiredError(err: unknown): boolean {
+  if (err && typeof err === "object" && "code" in err) {
+    if (String((err as { code?: unknown }).code ?? "") === "recipient_preapproval_required") {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return /TransferPreapproval/i.test(message);
+}
+
 export interface EdelSwapWidgetProps {
   /** Business / partner identifier for fee attribution (SuperNova, Loop, etc.). */
   businessId?: string;
@@ -1220,6 +1230,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submittingSigned, setSubmittingSigned] = useState<boolean>(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [preapprovalRequiredAsset, setPreapprovalRequiredAsset] = useState<string | null>(null);
+  const [enablingPreapproval, setEnablingPreapproval] = useState<boolean>(false);
   const [walletError, setWalletError] = useState<{
     message: string;
     installUrl: string | null;
@@ -1815,11 +1827,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setFlipCount((c) => c + 1);
     setOpenPicker(null);
     setQuoteError(null);
+    setPreapprovalRequiredAsset(null);
     setWalletError(null);
   };
 
   const handleSelectFromAsset = (nextFrom: string) => {
     setQuoteError(null);
+    setPreapprovalRequiredAsset(null);
     setWalletError(null);
     if (nextFrom === toAsset) {
       setToAsset(fromAsset);
@@ -1834,6 +1848,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
   const handleSelectToAsset = (nextTo: string) => {
     setQuoteError(null);
+    setPreapprovalRequiredAsset(null);
     setWalletError(null);
     if (nextTo === fromAsset) {
       setFromAsset(toAsset);
@@ -1916,6 +1931,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
   const handleDisconnectWallet = async () => {
     setWalletError(null);
+    setPreapprovalRequiredAsset(null);
     try {
       await effectiveAdapter.disconnect?.();
     } catch {
@@ -1931,18 +1947,20 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const submitOrderForSigning = async (targetOrder: SwapOrder) => {
     setSubmittingSigned(true);
     setQuoteError(null);
+    setPreapprovalRequiredAsset(null);
     setWalletError(null);
     try {
       const targetSwapId = targetOrder.swapId ?? targetOrder.orderId;
       let signedAllocation: SwapWidgetSignedAllocation | null = null;
       if (typeof effectiveAdapter.signAllocation === "function") {
+        const alloc = targetOrder.allocationInstructions;
         const allocationReceiverPartyId =
-          targetOrder.allocationInstructions?.receiver?.owner?.trim() ||
-          targetOrder.allocationInstructions?.receiver?.id?.trim() ||
+          alloc?.receiver?.owner?.trim() ||
+          alloc?.receiver?.id?.trim() ||
           targetOrder.depositAddress?.trim() ||
           undefined;
         const allocationExpiresAtEpochMs =
-          targetOrder.allocationInstructions?.lockExpiresAtEpochMs ?? targetOrder.expiresAtEpochMs;
+          alloc?.lockExpiresAtEpochMs ?? targetOrder.expiresAtEpochMs;
         signedAllocation = await effectiveAdapter.signAllocation({
           swapId: targetSwapId,
           quoteId: targetOrder.quoteId,
@@ -1955,9 +1973,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           ...(typeof allocationExpiresAtEpochMs === "number"
             ? { expiresAtEpochMs: allocationExpiresAtEpochMs }
             : {}),
-          ...(targetOrder.allocationInstructions?.memo
-            ? { memo: targetOrder.allocationInstructions.memo }
-            : {}),
+          ...(alloc?.memo ? { memo: alloc.memo } : {}),
+          ...(alloc?.instrumentId ? { instrumentId: alloc.instrumentId } : {}),
+          ...(typeof alloc?.decimals === "number" ? { decimals: alloc.decimals } : {}),
+          ...(alloc?.amountDecimal ? { amountDecimal: alloc.amountDecimal } : {}),
+          ...(alloc?.synchronizerId ? { synchronizerId: alloc.synchronizerId } : {}),
         });
       }
       const userAllocationContractIds = signedAllocation?.contractIds ?? [];
@@ -2009,6 +2029,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     if (!quote || submitting || submittingSigned || isInsufficientBalance) return;
     setSubmitting(true);
     setQuoteError(null);
+    setPreapprovalRequiredAsset(null);
     setWalletError(null);
     let createdOrder: SwapOrder | null = null;
     try {
@@ -2060,6 +2081,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
       setQuoteError(e.message);
+      if (isRecipientPreapprovalRequiredError(err)) {
+        setPreapprovalRequiredAsset(toAsset);
+      } else {
+        setPreapprovalRequiredAsset(null);
+      }
       onError?.(e);
     } finally {
       setSubmitting(false);
@@ -2079,6 +2105,57 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     }
   };
 
+  const handleEnablePreapproval = async () => {
+    if (
+      enablingPreapproval ||
+      !preapprovalRequiredAsset ||
+      !activePartyId ||
+      isCustomRecipient ||
+      typeof effectiveAdapter.submitTransaction !== "function"
+    ) {
+      return;
+    }
+    const targetAsset = preapprovalRequiredAsset;
+    setEnablingPreapproval(true);
+    setWalletError(null);
+    let shouldRetrySwap = false;
+    try {
+      const res = await client.prepareSwapPreapproval({
+        partyId: activePartyId,
+        asset: targetAsset,
+        ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}),
+      });
+      if (res.supported && res.transactionPayload) {
+        await effectiveAdapter.submitTransaction(res.transactionPayload, {
+          requestLabel: `Enable ${targetAsset} Pre-approval`,
+          message: `Approve receiving ${targetAsset} directly from Edel Swaps`,
+        });
+        setPreapprovalRequiredAsset(null);
+        setQuoteError(null);
+        shouldRetrySwap = true;
+      } else if (res.alreadyPreapproved) {
+        setPreapprovalRequiredAsset(null);
+        setQuoteError(null);
+        shouldRetrySwap = true;
+      } else {
+        setPreapprovalRequiredAsset(null);
+        setQuoteError(
+          res.instructions?.trim() ||
+            `Pre-approval for ${targetAsset} must be enabled manually in your Canton wallet.`,
+        );
+      }
+    } catch (err: unknown) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      setQuoteError(e.message);
+      onError?.(e);
+    } finally {
+      setEnablingPreapproval(false);
+    }
+    if (shouldRetrySwap) {
+      await handleSwap();
+    }
+  };
+
   const handleSubmitOrder = async () => {
     if (!order || submittingSigned) return;
     await submitOrderForSigning(order);
@@ -2087,6 +2164,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const handleResetSwap = () => {
     setOrder(null);
     setQuoteError(null);
+    setPreapprovalRequiredAsset(null);
     setWalletError(null);
     setCopiedTx(false);
     setBalanceRefreshNonce((n) => n + 1);
@@ -2315,6 +2393,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       };
     }
   }
+
+  const canEnablePreapproval = Boolean(
+    preapprovalRequiredAsset &&
+      activePartyId &&
+      !isCustomRecipient &&
+      typeof effectiveAdapter.submitTransaction === "function",
+  );
 
   const errorRetryAction: { label: string; onClick: () => void } | null =
     orderNeedsSignature && !firmQuoteExpired
@@ -3054,15 +3139,29 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           {quoteError && !walletSheetOpen && (
             <div className="edel-sw-error" role="alert" data-testid="quote-error">
               <span className="edel-sw-error-body">{quoteError}</span>
-              {errorRetryAction && (
+              {canEnablePreapproval ? (
                 <button
                   type="button"
                   className="edel-sw-error-action"
-                  data-testid="error-retry-action"
-                  onClick={errorRetryAction.onClick}
+                  data-testid="enable-preapproval-action"
+                  disabled={enablingPreapproval}
+                  onClick={handleEnablePreapproval}
                 >
-                  {errorRetryAction.label}
+                  {enablingPreapproval
+                    ? `Enabling ${preapprovalRequiredAsset}...`
+                    : `Enable ${preapprovalRequiredAsset} Pre-approval`}
                 </button>
+              ) : (
+                errorRetryAction && (
+                  <button
+                    type="button"
+                    className="edel-sw-error-action"
+                    data-testid="error-retry-action"
+                    onClick={errorRetryAction.onClick}
+                  >
+                    {errorRetryAction.label}
+                  </button>
+                )
               )}
             </div>
           )}

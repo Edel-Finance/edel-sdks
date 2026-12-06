@@ -1,10 +1,21 @@
 import {
+  type Cip103RequestArgs,
+  connectCip103Provider,
+  getInjectedSupaProvider,
+  type InjectedCantonProvider,
   SUPA_WALLET_LOGO_DATA_URI,
+  SupaWalletNotFoundError,
   type SwapWidgetAllocationInstructions,
   type SwapWidgetSignedAllocation,
+  type SwapWidgetSubmitTransactionOptions,
+  type SwapWidgetTransactionPayload,
   type SwapWidgetWalletAccount,
   type SwapWidgetWalletAdapter,
+  signCip103Allocation,
+  submitCip103Transaction,
 } from "../wallet.js";
+
+export type { Cip103RequestArgs, InjectedCantonProvider as SupaCip103Provider };
 
 /**
  * Duck-typed subset of `@supanovaapp/sdk` auth hook state (e.g. `useAuth()` / Privy).
@@ -54,20 +65,26 @@ export type SupaSdkSignRawHashResult =
     };
 
 /**
- * Bridge input connecting `@supanovaapp/sdk` hooks into `EdelSwapWidget`.
+ * Bridge input connecting `@supanovaapp/sdk` hooks or a CIP-103 dApp provider
+ * (`window.supa` / `window.canton`) into `EdelSwapWidget`.
  *
- * Pass either the latest hook objects (`auth`, `canton`) or getter functions
- * so `connect()` can read freshly populated `cantonUser.partyId` after `login()`.
+ * Pass either the latest hook objects (`auth`, `canton`), getter functions so
+ * `connect()` can read freshly populated `cantonUser.partyId` after `login()`,
+ * or omit them to auto-detect a standard CIP-103 provider.
  */
 export interface SupaSdkBridgeInput {
   /** Optional display name for the widget CTA. Defaults to "Supa Wallet". */
   readonly name?: string;
-  /** Auth hook state from `@supanovaapp/sdk` (`ready`, `authenticated`, `login`, `logout`). */
-  readonly auth: SupaSdkAuthState | (() => SupaSdkAuthState);
-  /** Canton hook state from `@supanovaapp/sdk` (`cantonUser: { partyId, publicKey }`). */
-  readonly canton: SupaSdkCantonState | (() => SupaSdkCantonState);
+  /** Optional auth hook state from `@supanovaapp/sdk` (`ready`, `authenticated`, `login`, `logout`). */
+  readonly auth?: SupaSdkAuthState | (() => SupaSdkAuthState);
+  /** Optional Canton hook state from `@supanovaapp/sdk` (`cantonUser: { partyId, publicKey }`). */
+  readonly canton?: SupaSdkCantonState | (() => SupaSdkCantonState);
+  /** Optional explicit CIP-103 provider override (defaults to `window.supa ?? window.canton`). */
+  readonly provider?: InjectedCantonProvider;
   /** Optional async resolver invoked if `cantonUser.partyId` is not yet populated right after `login()`. */
   resolvePartyId?(): Promise<string | null | undefined>;
+  /** Optional host balance lookup returning unlocked balances keyed by asset symbol. */
+  getBalances?(): Promise<Record<string, string>>;
   /** Optional raw-hash signer from `@supanovaapp/sdk` or Privy embedded wallet. */
   signRawHash?(
     input: SupaSdkSignRawHashInput,
@@ -76,13 +93,22 @@ export interface SupaSdkBridgeInput {
   signAllocation?(
     instructions: SwapWidgetAllocationInstructions,
   ): Promise<SwapWidgetSignedAllocation>;
+  /** Optional host DAML transaction submission callback (e.g. 1-click TransferPreapproval). */
+  submitTransaction?(
+    payload: SwapWidgetTransactionPayload,
+    options?: SwapWidgetSubmitTransactionOptions,
+  ): Promise<unknown>;
 }
 
-function readAuth(input: SupaSdkBridgeInput["auth"]): SupaSdkAuthState {
+function readAuth(input?: SupaSdkBridgeInput["auth"]): SupaSdkAuthState | null {
+  if (!input) return null;
   return typeof input === "function" ? input() : input;
 }
 
-function readCantonUser(input: SupaSdkBridgeInput["canton"]): SupaSdkCantonUser | null | undefined {
+function readCantonUser(
+  input?: SupaSdkBridgeInput["canton"],
+): SupaSdkCantonUser | null | undefined {
+  if (!input) return null;
   const state = typeof input === "function" ? input() : input;
   return state?.cantonUser;
 }
@@ -101,11 +127,16 @@ function buildAllocationHashPayload(instructions: SwapWidgetAllocationInstructio
 }
 
 /**
- * Create a `SwapWidgetWalletAdapter` bridged to `@supanovaapp/sdk` hooks without
- * adding `@supanovaapp/sdk` or `@privy-io/react-auth` as runtime dependencies.
+ * Create a `SwapWidgetWalletAdapter` that works in both:
+ * 1. Embedded host bridge mode (`@supanovaapp/sdk` hooks or host callbacks inside `app.supanova.app`).
+ * 2. Standard CIP-103 dApp provider mode (`window.supa` / `window.canton` `request(...)`).
  */
-export function createSupaSdkWalletAdapter(bridge: SupaSdkBridgeInput): SwapWidgetWalletAdapter {
+export function createSupaSdkWalletAdapter(
+  bridge: SupaSdkBridgeInput = {},
+): SwapWidgetWalletAdapter {
   const name = bridge.name?.trim() || "Supa Wallet";
+  const resolveProvider = (): InjectedCantonProvider | null =>
+    bridge.provider ?? getInjectedSupaProvider();
 
   return {
     name,
@@ -113,43 +144,71 @@ export function createSupaSdkWalletAdapter(bridge: SupaSdkBridgeInput): SwapWidg
     icon: SUPA_WALLET_LOGO_DATA_URI,
     async connect(): Promise<SwapWidgetWalletAccount> {
       const auth = readAuth(bridge.auth);
-      if (auth.ready === false) {
-        throw new Error("Supa SDK is still initializing. Please try again in a moment.");
+      if (auth) {
+        if (auth.ready === false) {
+          throw new Error("Supa SDK is still initializing. Please try again in a moment.");
+        }
+
+        if (!auth.authenticated) {
+          await auth.login();
+        }
+
+        const cantonUser = readCantonUser(bridge.canton);
+        let partyId = typeof cantonUser?.partyId === "string" ? cantonUser.partyId.trim() : "";
+
+        if (!partyId && typeof bridge.resolvePartyId === "function") {
+          const resolved = await bridge.resolvePartyId();
+          partyId = typeof resolved === "string" ? resolved.trim() : "";
+        }
+
+        if (!partyId) {
+          throw new Error("Supa SDK connected without an active Canton party ID.");
+        }
+
+        const publicKey =
+          typeof cantonUser?.publicKey === "string" && cantonUser.publicKey.trim().length > 0
+            ? cantonUser.publicKey.trim()
+            : undefined;
+
+        return {
+          partyId,
+          address: publicKey,
+        };
       }
 
-      if (!auth.authenticated) {
-        await auth.login();
+      const provider = resolveProvider();
+      if (!provider) {
+        throw new SupaWalletNotFoundError();
       }
-
-      const cantonUser = readCantonUser(bridge.canton);
-      let partyId = typeof cantonUser?.partyId === "string" ? cantonUser.partyId.trim() : "";
-
-      if (!partyId && typeof bridge.resolvePartyId === "function") {
-        const resolved = await bridge.resolvePartyId();
-        partyId = typeof resolved === "string" ? resolved.trim() : "";
-      }
-
-      if (!partyId) {
-        throw new Error("Supa SDK connected without an active Canton party ID.");
-      }
-
-      const publicKey =
-        typeof cantonUser?.publicKey === "string" && cantonUser.publicKey.trim().length > 0
-          ? cantonUser.publicKey.trim()
-          : undefined;
-
-      return {
-        partyId,
-        address: publicKey,
-      };
+      return connectCip103Provider(provider, name);
     },
 
     async disconnect(): Promise<void> {
       const auth = readAuth(bridge.auth);
-      if (typeof auth.logout === "function") {
+      if (auth && typeof auth.logout === "function") {
         await auth.logout();
+        return;
+      }
+      const provider = resolveProvider();
+      if (!provider) return;
+      if (typeof provider.disconnect === "function") {
+        await provider.disconnect();
+      } else if (typeof provider.request === "function") {
+        try {
+          await provider.request({ method: "disconnect" });
+        } catch {
+          // Ignore unsupported disconnect RPC
+        }
       }
     },
+
+    ...(typeof bridge.getBalances === "function"
+      ? {
+          async getBalances(): Promise<Record<string, string>> {
+            return bridge.getBalances ? bridge.getBalances() : {};
+          },
+        }
+      : {}),
 
     async signAllocation(
       instructions: SwapWidgetAllocationInstructions,
@@ -174,7 +233,7 @@ export function createSupaSdkWalletAdapter(bridge: SupaSdkBridgeInput): SwapWidg
         if (typeof signed === "string" && signed.trim().length > 0) {
           return {
             contractIds: [signed.trim()],
-            expiresAtEpochMs: Date.now() + 60_000,
+            expiresAtEpochMs: instructions.expiresAtEpochMs ?? Date.now() + 60_000,
           };
         }
 
@@ -187,7 +246,7 @@ export function createSupaSdkWalletAdapter(bridge: SupaSdkBridgeInput): SwapWidg
           const expiresAtEpochMs =
             typeof signed.expiresAtEpochMs === "number"
               ? signed.expiresAtEpochMs
-              : Date.now() + 60_000;
+              : (instructions.expiresAtEpochMs ?? Date.now() + 60_000);
           return {
             contractIds,
             expiresAtEpochMs,
@@ -195,10 +254,31 @@ export function createSupaSdkWalletAdapter(bridge: SupaSdkBridgeInput): SwapWidg
         }
       }
 
+      const provider = resolveProvider();
+      if (provider) {
+        return signCip103Allocation(provider, instructions);
+      }
+
       return {
         contractIds: [],
-        expiresAtEpochMs: Date.now() + 60_000,
+        expiresAtEpochMs: instructions.expiresAtEpochMs ?? Date.now() + 60_000,
       };
+    },
+
+    async submitTransaction(
+      payload: SwapWidgetTransactionPayload,
+      options?: SwapWidgetSubmitTransactionOptions,
+    ): Promise<unknown> {
+      if (typeof bridge.submitTransaction === "function") {
+        return bridge.submitTransaction(payload, options);
+      }
+      const provider = resolveProvider();
+      if (provider) {
+        return submitCip103Transaction(provider, payload, options);
+      }
+      throw new Error(
+        `${name} does not support transaction submission in the current environment.`,
+      );
     },
   };
 }

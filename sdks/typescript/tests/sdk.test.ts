@@ -1046,4 +1046,108 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
       "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=edel-internal&asset=USDCx",
     );
   });
+
+  test("unwrapSwapOrder forwards instrumentId, decimals, amountDecimal, and synchronizerId and prepareSwapPreapproval calls POST /v2/swaps/preapprovals/prepare", async () => {
+    const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body =
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
+      requests.push({ url, method, body });
+
+      if (url.endsWith("/v2/swaps/orders")) {
+        return mockJsonResponse({
+          order: {
+            swapId: "swap_inst_1",
+            quoteId: "q_inst_1",
+            status: "awaiting_lock",
+            fromAsset: "USDCx",
+            toAsset: "CC",
+            fromAmountAtoms: "2500000000",
+            toAmountAtoms: "15000000000",
+            minAmountOutAtoms: "14850000000",
+            feeBreakdown: {
+              spotTakerFeeBps: 10,
+              spotTakerFeeAtoms: "15000000",
+              rfqFeeBps: 0,
+              rfqFeeAtoms: "0",
+              networkFeeAtoms: "0",
+              feeAsset: "CC",
+            },
+            createdAtEpochMs: 1_760_000_000_000,
+            updatedAtEpochMs: 1_760_000_000_000,
+            expiresAtEpochMs: 1_760_000_020_000,
+          },
+          allocationInstructions: {
+            standardVersion: "v2",
+            interfaceId: "Splice.Api.Token.TransferInstructionV1:TransferFactory",
+            sender: { owner: "alice::1220aaa", provider: null, id: "alice::1220aaa" },
+            receiver: { owner: "vault::1220bbb", provider: null, id: "vault::1220bbb" },
+            asset: "USDCx",
+            amountAtoms: "2500000000",
+            lockExpiresAtEpochMs: 1_760_000_300_000,
+            memo: "edel-swap:swap_inst_1",
+            instrumentId: {
+              admin: "Circle::1220usdcxadmin",
+              id: "USDCx",
+            },
+            decimals: 6,
+            amountDecimal: "25.000000",
+            synchronizerId: "global-domain::1220sync",
+          },
+        });
+      }
+
+      if (url.endsWith("/v2/swaps/preapprovals/prepare")) {
+        return mockJsonResponse({
+          supported: true,
+          alreadyPreapproved: false,
+          asset: "USDCx",
+          partyId: "alice::1220aaa",
+          transactionPayload: {
+            commands: [{ CreateCommand: { templateId: "Splice.AmuletRules:TransferPreapproval" } }],
+            disclosedContracts: [{ contractId: "00disc1" }],
+            actAs: ["alice::1220aaa"],
+            synchronizerId: "global-domain::1220sync",
+          },
+          instructions: null,
+        });
+      }
+
+      return mockJsonResponse({});
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    const order = await client.createSwapOrder({
+      quoteId: "q_inst_1",
+      senderPartyId: "alice::1220aaa",
+    });
+    expect(order.allocationInstructions?.instrumentId).toEqual({
+      admin: "Circle::1220usdcxadmin",
+      id: "USDCx",
+    });
+    expect(order.allocationInstructions?.decimals).toBe(6);
+    expect(order.allocationInstructions?.amountDecimal).toBe("25.000000");
+    expect(order.allocationInstructions?.synchronizerId).toBe("global-domain::1220sync");
+
+    const preapproval = await client.prepareSwapPreapproval({
+      partyId: "alice::1220aaa",
+      asset: "USDCx",
+      businessId: "edel-internal",
+    });
+    expect(requests[1].url).toBe("https://mainnet.edel-api.xyz/v2/swaps/preapprovals/prepare");
+    expect(requests[1].method).toBe("POST");
+    expect(requests[1].body).toEqual({
+      partyId: "alice::1220aaa",
+      asset: "USDCx",
+      integratorId: "edel-internal",
+    });
+    expect(preapproval.supported).toBe(true);
+    expect(preapproval.transactionPayload?.commands).toHaveLength(1);
+    expect(preapproval.transactionPayload?.synchronizerId).toBe("global-domain::1220sync");
+  });
 });
