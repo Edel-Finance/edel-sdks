@@ -1,0 +1,311 @@
+import { loop as defaultLoopClient } from "@fivenorth/loop-sdk";
+import type {
+  SwapWidgetAllocationInstructions,
+  SwapWidgetSignedAllocation,
+  SwapWidgetWalletAccount,
+  SwapWidgetWalletAdapter,
+} from "../wallet.js";
+
+/**
+ * Supported Canton network identifiers accepted by `@fivenorth/loop-sdk`.
+ */
+export type LoopSdkNetwork = "devnet" | "testnet" | "mainnet" | "local" | "dev" | "test" | "main";
+
+/**
+ * DAML transaction payload shape accepted by Loop SDK `provider.submitTransaction`.
+ */
+export interface LoopSdkTransactionPayload {
+  readonly commandId?: string;
+  readonly commands: unknown[];
+  readonly disclosedContracts: unknown[];
+  readonly packageIdSelectionPreference?: string[];
+  readonly actAs?: string[];
+  readonly readAs?: string[];
+  readonly synchronizerId?: string;
+}
+
+/**
+ * Options accepted by Loop SDK `provider.submitTransaction` / `submitAndWaitForTransaction`.
+ */
+export interface LoopSdkSubmitOptions {
+  readonly requestTimeout?: number;
+  readonly message?: string;
+  readonly requestLabel?: string;
+  readonly estimateTraffic?: boolean;
+  readonly executionMode?: "async" | "wait";
+}
+
+/**
+ * Structural subset of `@fivenorth/loop-sdk`'s `Provider` returned to `onAccept`.
+ */
+export interface LoopSdkProviderLike {
+  readonly party_id: string;
+  readonly public_key?: string;
+  readonly email?: string;
+  submitTransaction?(
+    payload: LoopSdkTransactionPayload,
+    options?: LoopSdkSubmitOptions,
+  ): Promise<unknown>;
+  submitAndWaitForTransaction?(
+    payload: LoopSdkTransactionPayload,
+    options?: LoopSdkSubmitOptions,
+  ): Promise<unknown>;
+  signMessage?(message: string): Promise<unknown>;
+}
+
+/**
+ * Configuration object accepted by `@fivenorth/loop-sdk`'s `loop.init(...)`.
+ */
+export interface LoopSdkInitOptions {
+  readonly appName: string;
+  readonly network?: LoopSdkNetwork;
+  readonly walletUrl?: string;
+  readonly secondaryWalletUrl?: string;
+  readonly apiUrl?: string;
+  readonly onAccept?: (provider: LoopSdkProviderLike) => void;
+  readonly onReject?: () => void;
+  readonly options?: {
+    readonly openMode?: "popup" | "tab";
+    readonly requestSigningMode?: "popup" | "tab";
+    readonly redirectUrl?: string;
+  };
+}
+
+/**
+ * Structural subset of `@fivenorth/loop-sdk`'s `loop` client singleton.
+ */
+export interface LoopSdkClientLike {
+  init(config: LoopSdkInitOptions): void;
+  connect(): Promise<void> | void;
+  logout?(): Promise<void> | void;
+}
+
+/**
+ * Options for `createLoopSdkWalletAdapter`.
+ */
+export interface CreateLoopSdkWalletAdapterOptions {
+  /** Application name displayed inside the Loop wallet approval prompt. */
+  readonly appName: string;
+  /** Target Canton network ("mainnet", "testnet", "devnet", or "local"). */
+  readonly network: LoopSdkNetwork;
+  /** Optional display name in the widget wallet picker. Defaults to "Loop". */
+  readonly name?: string;
+  /** Optional subtitle in the widget wallet picker. Defaults to "Five North Canton Wallet". */
+  readonly subtitle?: string;
+  /** Optional Loop SDK client override (defaults to `loop` from `@fivenorth/loop-sdk`). */
+  readonly loopClient?: LoopSdkClientLike;
+  /** Optional custom Loop wallet URL override. */
+  readonly walletUrl?: string;
+  /** Optional secondary Loop wallet URL override. */
+  readonly secondaryWalletUrl?: string;
+  /** Optional Loop backend API URL override. */
+  readonly apiUrl?: string;
+  /** Optional Loop UI presentation options (popup vs tab, redirect URL). */
+  readonly sdkOptions?: LoopSdkInitOptions["options"];
+  /**
+   * Optional builder that converts swap allocation instructions into a Canton DAML
+   * `TransactionPayload` for `provider.submitAndWaitForTransaction` / `provider.submitTransaction`.
+   */
+  buildAllocationTransaction?(
+    instructions: SwapWidgetAllocationInstructions,
+    provider: LoopSdkProviderLike,
+  ):
+    | Promise<LoopSdkTransactionPayload | null | undefined>
+    | LoopSdkTransactionPayload
+    | null
+    | undefined;
+  /** Optional full allocation signer override. */
+  signAllocation?(
+    instructions: SwapWidgetAllocationInstructions,
+    provider: LoopSdkProviderLike,
+  ): Promise<SwapWidgetSignedAllocation>;
+}
+
+function extractAllocationPayloadFromInstructions(
+  instructions: SwapWidgetAllocationInstructions,
+): LoopSdkTransactionPayload | null {
+  const record = instructions as unknown as Record<string, unknown>;
+  const candidate = record.transactionPayload ?? record.damlTransactionPayload;
+  if (!candidate || typeof candidate !== "object") {
+    return null;
+  }
+  const payload = candidate as Partial<LoopSdkTransactionPayload>;
+  if (!Array.isArray(payload.commands) || !Array.isArray(payload.disclosedContracts)) {
+    return null;
+  }
+  return payload as LoopSdkTransactionPayload;
+}
+
+function parseSignedAllocationResult(raw: unknown): SwapWidgetSignedAllocation {
+  const defaultExpiry = Date.now() + 60_000;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return {
+      contractIds: [raw.trim()],
+      expiresAtEpochMs: defaultExpiry,
+    };
+  }
+  if (raw && typeof raw === "object") {
+    const record = raw as Record<string, unknown>;
+    if (Array.isArray(record.contractIds) && record.contractIds.length > 0) {
+      return {
+        contractIds: record.contractIds.map(String),
+        expiresAtEpochMs:
+          typeof record.expiresAtEpochMs === "number" ? record.expiresAtEpochMs : defaultExpiry,
+      };
+    }
+    const idCandidate =
+      typeof record.contract_id === "string"
+        ? record.contract_id
+        : typeof record.update_id === "string"
+          ? record.update_id
+          : typeof record.submission_id === "string"
+            ? record.submission_id
+            : typeof record.command_id === "string"
+              ? record.command_id
+              : "";
+    if (idCandidate.trim().length > 0) {
+      return {
+        contractIds: [idCandidate.trim()],
+        expiresAtEpochMs:
+          typeof record.expiresAtEpochMs === "number" ? record.expiresAtEpochMs : defaultExpiry,
+      };
+    }
+  }
+  return {
+    contractIds: [],
+    expiresAtEpochMs: defaultExpiry,
+  };
+}
+
+/**
+ * Create a `SwapWidgetWalletAdapter` backed by the official `@fivenorth/loop-sdk`
+ * popup and QR wallet connection flow (`cantonloop.com`).
+ *
+ * Exported from the optional `@edel-finance/swap-widget/loop` subpath so integrators
+ * who do not use Loop do not bundle `@fivenorth/loop-sdk`.
+ */
+export function createLoopSdkWalletAdapter(
+  options: CreateLoopSdkWalletAdapterOptions,
+): SwapWidgetWalletAdapter {
+  const client: LoopSdkClientLike =
+    options.loopClient ?? (defaultLoopClient as unknown as LoopSdkClientLike);
+  const name = options.name?.trim() || "Loop";
+  const subtitle = options.subtitle?.trim() || "Five North Canton Wallet";
+
+  let activeProvider: LoopSdkProviderLike | null = null;
+
+  return {
+    name,
+    subtitle,
+
+    connect(): Promise<SwapWidgetWalletAccount> {
+      return new Promise<SwapWidgetWalletAccount>((resolve, reject) => {
+        let settled = false;
+
+        const finishResolve = (account: SwapWidgetWalletAccount) => {
+          if (settled) return;
+          settled = true;
+          resolve(account);
+        };
+
+        const finishReject = (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          reject(err instanceof Error ? err : new Error(String(err)));
+        };
+
+        try {
+          client.init({
+            appName: options.appName,
+            network: options.network,
+            walletUrl: options.walletUrl,
+            secondaryWalletUrl: options.secondaryWalletUrl,
+            apiUrl: options.apiUrl,
+            options: options.sdkOptions,
+            onAccept(provider) {
+              const partyId =
+                typeof provider?.party_id === "string" ? provider.party_id.trim() : "";
+              if (!partyId) {
+                activeProvider = null;
+                finishReject(new Error("Loop wallet connected without an active Canton party ID."));
+                return;
+              }
+              activeProvider = provider;
+              const publicKey =
+                typeof provider.public_key === "string" && provider.public_key.trim().length > 0
+                  ? provider.public_key.trim()
+                  : undefined;
+              finishResolve({
+                partyId,
+                address: publicKey,
+              });
+            },
+            onReject() {
+              activeProvider = null;
+              finishReject(new Error("Loop wallet connection was rejected."));
+            },
+          });
+
+          Promise.resolve(client.connect()).catch((err) => {
+            activeProvider = null;
+            finishReject(err);
+          });
+        } catch (err) {
+          activeProvider = null;
+          finishReject(err);
+        }
+      });
+    },
+
+    async disconnect(): Promise<void> {
+      activeProvider = null;
+      if (typeof client.logout === "function") {
+        await client.logout();
+      }
+    },
+
+    async signAllocation(
+      instructions: SwapWidgetAllocationInstructions,
+    ): Promise<SwapWidgetSignedAllocation> {
+      if (!activeProvider) {
+        throw new Error(
+          "Loop wallet is not connected. Connect Loop before signing a swap allocation.",
+        );
+      }
+
+      if (typeof options.signAllocation === "function") {
+        return options.signAllocation(instructions, activeProvider);
+      }
+
+      const payload =
+        typeof options.buildAllocationTransaction === "function"
+          ? await options.buildAllocationTransaction(instructions, activeProvider)
+          : extractAllocationPayloadFromInstructions(instructions);
+
+      if (!payload) {
+        throw new Error(
+          "Loop allocation signing requires a Canton DAML transaction payload from the swap backend or a buildAllocationTransaction callback.",
+        );
+      }
+
+      const submitOptions: LoopSdkSubmitOptions = {
+        requestLabel: `Swap ${instructions.fromAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
+        message: `Approve allocation for Edel swap ${instructions.swapId}`,
+      };
+
+      if (typeof activeProvider.submitAndWaitForTransaction === "function") {
+        const result = await activeProvider.submitAndWaitForTransaction(payload, submitOptions);
+        return parseSignedAllocationResult(result);
+      }
+
+      if (typeof activeProvider.submitTransaction === "function") {
+        const result = await activeProvider.submitTransaction(payload, submitOptions);
+        return parseSignedAllocationResult(result);
+      }
+
+      throw new Error(
+        "Connected Loop wallet provider does not expose a transaction submission method.",
+      );
+    },
+  };
+}

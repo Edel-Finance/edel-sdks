@@ -29,6 +29,10 @@
     "./supa": {
       "types": "./dist/adapters/supa.d.ts",
       "import": "./dist/adapters/supa.js"
+    },
+    "./loop": {
+      "types": "./dist/adapters/loop.d.ts",
+      "import": "./dist/adapters/loop.js"
     }
   },
   "files": [
@@ -46,10 +50,17 @@
     "@edel-finance/sdk": "workspace:*"
   },
   "peerDependencies": {
+    "@fivenorth/loop-sdk": "^0.18.0",
     "react": ">=18.2.0",
     "react-dom": ">=18.2.0"
   },
+  "peerDependenciesMeta": {
+    "@fivenorth/loop-sdk": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@fivenorth/loop-sdk": "^0.18.0",
     "@storybook/react-vite": "^11.0.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
