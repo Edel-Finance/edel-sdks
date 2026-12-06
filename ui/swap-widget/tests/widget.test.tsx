@@ -52,6 +52,7 @@ import {
   type SwapWidgetWalletAdapter,
   TokenLogo,
   TokenOnChainLogo,
+  validateSwapAmountForPair,
 } from "../src/index.js";
 
 const SAMPLE_QUOTE: SwapQuote = {
@@ -1877,6 +1878,346 @@ describe("@edel-finance/swap-widget", () => {
 
       expect(orderRequests).toHaveLength(2);
       expect("receiverPartyId" in orderRequests[1]).toBe(false);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("clears stale quote on quote error and pre-validates sub-minimum and sub-fee amounts before calling getSwapQuote", async () => {
+    const pairs: SwapPair[] = [
+      {
+        pairId: "ANTe/USDCx",
+        fromAsset: { symbol: "ANTe", name: "Anthropic Token", decimals: 8, chain: "canton" },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 8, chain: "canton" },
+        minFromAmount: "0.01",
+        maxFromAmount: "3471.86",
+        minQuantityAtoms: "1000000",
+        networkFeeAtoms: "150000000",
+        networkFeeAsset: "USDCx",
+        active: true,
+      },
+    ];
+
+    // Pure pre-validation checks
+    expect(validateSwapAmountForPair(pairs, "ANTe", "USDCx", "0.005")).toBe(
+      "Amount is below the minimum swap size for this pair.",
+    );
+    expect(validateSwapAmountForPair(pairs, "ANTe", "USDCx", "0.01")).toBeNull();
+    expect(validateSwapAmountForPair(pairs, "USDCx", "ANTe", "1")).toBe(
+      "Amount must be greater than the 1.5 USDCx network fee.",
+    );
+    expect(validateSwapAmountForPair(pairs, "USDCx", "ANTe", "1.5")).toBe(
+      "Amount must be greater than the 1.5 USDCx network fee.",
+    );
+    expect(validateSwapAmountForPair(pairs, "USDCx", "ANTe", "2")).toBeNull();
+
+    const win = new Window({ url: "https://app.edel.finance/swap" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    let quoteCalls = 0;
+    let shouldFailNextQuote = false;
+    const mockClient = {
+      getSwapPairs: async () => pairs,
+      getMarkets: async () => [],
+      getSwapQuote: async (params: { fromAsset: string; toAsset: string; fromAmount: string }) => {
+        quoteCalls += 1;
+        if (shouldFailNextQuote) {
+          throw new Error("400 swap_invalid_amount: amount rejected by venue");
+        }
+        return {
+          ...SAMPLE_QUOTE,
+          fromAsset: params.fromAsset,
+          toAsset: params.toAsset,
+          fromAmount: params.fromAmount,
+          toAmount: "0.75",
+          quotedAtEpochMs: Date.now(),
+          expiresAtEpochMs: Date.now() + 20_000,
+        };
+      },
+    } as unknown as EdelClient;
+
+    const setFromInput = (value: string) => {
+      const input = container.querySelector(
+        'input[aria-label="From amount"]',
+      ) as HTMLInputElement | null;
+      expect(input).not.toBeNull();
+      const reactPropsKey = Object.keys(input as object).find((k) => k.startsWith("__reactProps$"));
+      expect(reactPropsKey).toBeDefined();
+      const props = (
+        input as unknown as Record<
+          string,
+          { onChange?: (e: { target: { value: string } }) => void }
+        >
+      )[reactPropsKey as string];
+      (input as HTMLInputElement).value = value;
+      props.onChange?.({ target: { value } });
+    };
+
+    const getToInput = () =>
+      container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
+
+    try {
+      await act(async () => {
+        root.render(<EdelSwapWidget client={mockClient} defaultFrom="USDCx" defaultTo="ANTe" />);
+      });
+
+      // Initial valid quote (100 USDCx -> ANTe)
+      expect(quoteCalls).toBe(1);
+      expect(getToInput()?.value).toBe("0.75");
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+
+      // 1. Sub-fee amount (1 USDCx <= 1.5 USDCx) is rejected client-side without firing POST /v2/swaps/quotes and clears stale quote
+      await act(async () => {
+        setFromInput("1");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+
+      expect(quoteCalls).toBe(1);
+      expect(getToInput()?.value).toBe("0");
+      expect(container.querySelector('[data-testid="quote-fee-breakdown"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toBe(
+        "Amount must be greater than the 1.5 USDCx network fee.",
+      );
+
+      // 2. Valid amount restores quote, then backend 400 error clears stale quote cleanly
+      await act(async () => {
+        setFromInput("200");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(quoteCalls).toBe(2);
+      expect(getToInput()?.value).toBe("0.75");
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+
+      shouldFailNextQuote = true;
+      await act(async () => {
+        setFromInput("250");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(quoteCalls).toBe(3);
+      expect(getToInput()?.value).toBe("0");
+      expect(container.querySelector('[data-testid="quote-fee-breakdown"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toContain(
+        "400 swap_invalid_amount",
+      );
+
+      // 3. Flip to ANTe -> USDCx and test sub-minimum base amount (0.005 ANTe < 0.01 ANTe)
+      shouldFailNextQuote = false;
+      const flipBtn = container.querySelector(
+        '[data-testid="flip-pair-btn"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        flipBtn?.click();
+      });
+      const callsAfterFlip = quoteCalls;
+
+      await act(async () => {
+        setFromInput("0.005");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(quoteCalls).toBe(callsAfterFlip);
+      expect(getToInput()?.value).toBe("0");
+      expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toBe(
+        "Amount is below the minimum swap size for this pair.",
+      );
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("ignores empty-side WebSocket market.book frames and never interrupts fresh REST quotes with transient liquidity errors", async () => {
+    // Empty side during partial/initial WS hydration returns null instead of insufficientLiquidity
+    expect(
+      extractLiveBookQuoteFromFrame(
+        {
+          version: "realtime-stream/v1",
+          type: "data",
+          channel: "market.book",
+          marketId: "CC-USDCx-SPOT",
+          payload: { bids: [], asks: [{ price: "0.0706", size: "500" }] },
+        },
+        "CC",
+        "USDCx",
+        "CC-USDCx-SPOT",
+        false,
+        100,
+      ),
+    ).toBeNull();
+
+    expect(
+      extractLiveBookQuoteFromFrame(
+        {
+          version: "realtime-stream/v1",
+          type: "data",
+          channel: "market.book",
+          marketId: "CC-USDCx-SPOT",
+          payload: { bids: [{ price: "0.0696", size: "500" }], asks: [] },
+        },
+        "USDCx",
+        "CC",
+        "CC-USDCx-SPOT",
+        true,
+        100,
+      ),
+    ).toBeNull();
+
+    const win = new Window({ url: "https://app.edel.finance/swap" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const messageListeners = new Set<(frame: unknown) => void>();
+    let resolveQuote: ((q: SwapQuote) => void) | null = null;
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: () =>
+        new Promise<SwapQuote>((resolve) => {
+          resolveQuote = resolve;
+        }),
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage(listener: (frame: unknown) => void) {
+          messageListeners.add(listener);
+          return () => {
+            messageListeners.delete(listener);
+          };
+        },
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const getToInput = () =>
+      container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
+
+    try {
+      await act(async () => {
+        root.render(<EdelSwapWidget client={mockClient} defaultFrom="CC" defaultTo="USDCx" />);
+      });
+
+      // While REST quote is still in-flight, a shallow WS book frame must NOT trigger insufficient liquidity error
+      await act(async () => {
+        for (const listener of messageListeners) {
+          listener({
+            version: "realtime-stream/v1",
+            type: "data",
+            channel: "market.book",
+            marketId: "CC-USDCx",
+            payload: { bids: [{ price: "0.0696", size: "10" }], asks: [] },
+          });
+        }
+      });
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+
+      // Resolve REST quote with a short 60ms hold window
+      await act(async () => {
+        const now = Date.now();
+        resolveQuote?.({
+          ...SAMPLE_QUOTE,
+          toAmount: "41.80",
+          quotedAtEpochMs: now,
+          expiresAtEpochMs: now + 60,
+        });
+      });
+      expect(getToInput()?.value).toBe("41.80");
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+
+      // Wait for hold window to roll over
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      });
+
+      // Empty-side WS book frame after hold window MUST NOT overwrite valid quote
+      await act(async () => {
+        for (const listener of messageListeners) {
+          listener({
+            version: "realtime-stream/v1",
+            type: "data",
+            channel: "market.book",
+            marketId: "CC-USDCx",
+            payload: { bids: [], asks: [{ price: "0.0706", size: "500" }] },
+          });
+        }
+      });
+      expect(getToInput()?.value).toBe("41.80");
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+
+      // Non-empty shallow WS book frame AFTER hold window rolls over DOES surface insufficient liquidity
+      await act(async () => {
+        for (const listener of messageListeners) {
+          listener({
+            version: "realtime-stream/v1",
+            type: "data",
+            channel: "market.book",
+            marketId: "CC-USDCx",
+            payload: { bids: [{ price: "0.0696", size: "10" }], asks: [] },
+          });
+        }
+      });
+      expect(getToInput()?.value).toBe("0");
+      expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toBe(
+        "Insufficient orderbook liquidity for this amount",
+      );
     } finally {
       await act(async () => {
         root.unmount();

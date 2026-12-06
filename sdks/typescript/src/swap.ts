@@ -75,6 +75,12 @@ export interface SwapPair {
   toAsset: SwapAsset;
   minFromAmount: string;
   maxFromAmount: string;
+  /** Minimum base quantity in atomic units (1e8 scale) from /v2/swaps/pairs. */
+  minQuantityAtoms?: string;
+  /** Flat network fee in atomic units (1e8 scale, denominated in networkFeeAsset / quoteAsset). */
+  networkFeeAtoms?: string;
+  /** Asset symbol in which networkFeeAtoms is denominated (defaults to quoteAsset, e.g. USDCx). */
+  networkFeeAsset?: string;
   active: boolean;
 }
 

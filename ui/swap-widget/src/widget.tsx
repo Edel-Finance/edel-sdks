@@ -303,6 +303,101 @@ export function findValidCounterpartAsset(
   return counterparts[0] ?? null;
 }
 
+function decimalStringToAtoms(raw: string, decimals: number): bigint | null {
+  const trimmed = raw.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return null;
+  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 ? decimals : 8;
+  const [intRaw = "0", fracRaw = ""] = trimmed.split(".");
+  const intPart = intRaw.length > 0 ? intRaw : "0";
+  const fracPart = fracRaw.slice(0, safeDecimals).padEnd(safeDecimals, "0");
+  try {
+    return BigInt(intPart) * 10n ** BigInt(safeDecimals) + (fracPart ? BigInt(fracPart) : 0n);
+  } catch {
+    return null;
+  }
+}
+
+function formatAtomsToDecimal(atoms: bigint, decimals: number): string {
+  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 ? decimals : 8;
+  if (safeDecimals === 0) return atoms.toString();
+  const scale = 10n ** BigInt(safeDecimals);
+  const whole = atoms / scale;
+  const frac = (atoms % scale).toString().padStart(safeDecimals, "0").replace(/0+$/, "");
+  return frac ? `${whole.toString()}.${frac}` : whole.toString();
+}
+
+/**
+ * Client-side pre-validation against loaded /v2/swaps/pairs metadata to avoid
+ * avoidable 400 Bad Request quote calls for obvious sub-minimum or sub-fee amounts.
+ */
+export function validateSwapAmountForPair(
+  pairs: readonly SwapPair[],
+  fromAsset: string,
+  toAsset: string,
+  fromAmount: string,
+): string | null {
+  const fromUpper = fromAsset.trim().toUpperCase();
+  const toUpper = toAsset.trim().toUpperCase();
+  if (!fromUpper || !toUpper || fromUpper === toUpper) return null;
+
+  let matchedPair: SwapPair | null = null;
+  let isDirect = false;
+  for (const pair of pairs) {
+    if (!pair.active) continue;
+    const pairFrom = pair.fromAsset.symbol.trim().toUpperCase();
+    const pairTo = pair.toAsset.symbol.trim().toUpperCase();
+    if (pairFrom === fromUpper && pairTo === toUpper) {
+      matchedPair = pair;
+      isDirect = true;
+      break;
+    }
+    if (pairFrom === toUpper && pairTo === fromUpper) {
+      matchedPair = pair;
+      isDirect = false;
+      break;
+    }
+  }
+  if (!matchedPair) return null;
+
+  const fromDecimals = isDirect ? matchedPair.fromAsset.decimals : matchedPair.toAsset.decimals;
+  const fromAmountAtoms = decimalStringToAtoms(fromAmount, fromDecimals);
+  if (fromAmountAtoms === null) return null;
+
+  // Check flat network fee when sending the fee-denominated asset (e.g. USDCx)
+  const feeAsset =
+    matchedPair.networkFeeAsset?.trim() ||
+    (matchedPair.toAsset.symbol.trim().toUpperCase() === "USDCX"
+      ? matchedPair.toAsset.symbol.trim()
+      : "");
+  if (
+    matchedPair.networkFeeAtoms &&
+    /^\d+$/.test(matchedPair.networkFeeAtoms) &&
+    feeAsset &&
+    feeAsset.toUpperCase() === fromUpper
+  ) {
+    const networkFeeAtoms = BigInt(matchedPair.networkFeeAtoms);
+    if (networkFeeAtoms > 0n && fromAmountAtoms <= networkFeeAtoms) {
+      const formattedFee = formatAtomsToDecimal(networkFeeAtoms, fromDecimals);
+      return `Amount must be greater than the ${formattedFee} ${feeAsset} network fee.`;
+    }
+  }
+
+  // Check minimum base swap quantity when sending the pair's base asset
+  if (isDirect) {
+    let minAtoms: bigint | null = null;
+    if (matchedPair.minQuantityAtoms && /^\d+$/.test(matchedPair.minQuantityAtoms)) {
+      minAtoms = BigInt(matchedPair.minQuantityAtoms);
+    } else if (matchedPair.minFromAmount) {
+      minAtoms = decimalStringToAtoms(matchedPair.minFromAmount, fromDecimals);
+    }
+    if (minAtoms !== null && minAtoms > 0n && fromAmountAtoms < minAtoms) {
+      return "Amount is below the minimum swap size for this pair.";
+    }
+  }
+
+  return null;
+}
+
 /**
  * Filter token options by symbol or display name (case-insensitive).
  */
@@ -557,6 +652,10 @@ export function extractLiveBookQuoteFromFrame(
   if (hasBookArrays || channel === "market.book" || channel === "market.orderbook") {
     const sideRaw = inverted ? payload.asks : payload.bids;
     const levels = parseBookLevels(sideRaw);
+    if (levels.length === 0) {
+      // Ignore empty sides (e.g. partial/initial WS hydration before full book snapshot)
+      return null;
+    }
     if (fromAmount !== undefined && Number.isFinite(fromAmount) && fromAmount > 0) {
       const walked = walkOrderBook(levels, fromAmount, inverted);
       if (walked.insufficientLiquidity) {
@@ -1184,11 +1283,33 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   useEffect(() => {
     const parsedAmount = Number(debouncedFromAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || fromAsset === toAsset) {
+      baseQuoteRef.current = null;
+      quoteExpiresAtRef.current = 0;
+      loadingQuoteRef.current = false;
+      setLoadingQuote(false);
       setQuote(null);
+      setQuoteError(null);
+      return;
+    }
+
+    const validationError = validateSwapAmountForPair(
+      pairsRef.current,
+      fromAsset,
+      toAsset,
+      debouncedFromAmount,
+    );
+    if (validationError) {
+      baseQuoteRef.current = null;
+      quoteExpiresAtRef.current = 0;
+      loadingQuoteRef.current = false;
+      setLoadingQuote(false);
+      setQuote(null);
+      setQuoteError(validationError);
       return;
     }
 
     let cancelled = false;
+    loadingQuoteRef.current = true;
     setLoadingQuote(true);
     setQuoteError(null);
 
@@ -1208,6 +1329,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         const hold = resolveQuoteHoldWindow(q);
         quoteExpiresAtRef.current = hold.expiresAtEpochMs;
         quoteWindowMsRef.current = hold.windowMs;
+        loadingQuoteRef.current = false;
         setQuote(q);
         const fallbackTtl = q.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
         const secs = Math.max(0, Math.ceil((q.expiresAtEpochMs - Date.now()) / 1000));
@@ -1217,11 +1339,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       .catch((err: unknown) => {
         if (cancelled) return;
         const e = err instanceof Error ? err : new Error(String(err));
+        baseQuoteRef.current = null;
+        quoteExpiresAtRef.current = 0;
+        loadingQuoteRef.current = false;
+        setQuote(null);
         setQuoteError(e.message);
         onError?.(e);
       })
       .finally(() => {
-        if (!cancelled) setLoadingQuote(false);
+        if (!cancelled) {
+          loadingQuoteRef.current = false;
+          setLoadingQuote(false);
+        }
       });
 
     return () => {
@@ -1249,6 +1378,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     () => resolveSpotMarketForPair(fromAsset, toAsset, markets),
     [fromAsset, toAsset, markets],
   );
+  const pairsRef = useRef<SwapPair[]>(pairs);
+  pairsRef.current = pairs;
+  const loadingQuoteRef = useRef<boolean>(loadingQuote);
+  loadingQuoteRef.current = loadingQuote;
   const maxSlippageBpsRef = useRef(maxSlippageBps);
   maxSlippageBpsRef.current = maxSlippageBps;
   const fromAmountRef = useRef(fromAmount);
@@ -1311,7 +1444,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           latestWsFrameRef.current = frame;
 
           const now = Date.now();
-          if (now < quoteExpiresAtRef.current) {
+          if (
+            loadingQuoteRef.current ||
+            quoteExpiresAtRef.current === 0 ||
+            now < quoteExpiresAtRef.current
+          ) {
             return;
           }
 
