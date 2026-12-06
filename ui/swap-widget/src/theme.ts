@@ -508,6 +508,45 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.edel-sw-balance-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.edel-sw-balance {
+  color: ${t.textMuted};
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition: color 140ms ${ease};
+}
+.edel-sw-balance[data-insufficient="true"] {
+  color: #ff6b7a;
+  font-weight: 500;
+}
+.edel-sw-max-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(${t.accentRgb}, 0.12);
+  color: ${t.accent};
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-max-btn:hover,
+.edel-sw-max-btn:focus-visible {
+  background: rgba(${t.accentRgb}, 0.22);
+}
 
 /* Overlapping Center Flip Button (verbatim from bridge-pair__arrow) */
 .edel-sw-flip {

@@ -36,12 +36,29 @@ export interface LoopSdkSubmitOptions {
 }
 
 /**
+ * Structural subset of `@fivenorth/loop-sdk`'s `Holding` returned by `provider.getHolding()`.
+ */
+export interface LoopSdkHoldingLike {
+  readonly instrument_id?: {
+    readonly admin?: string;
+    readonly id?: string;
+  };
+  readonly decimals?: number;
+  readonly symbol?: string;
+  readonly org_name?: string;
+  readonly total_unlocked_coin?: string;
+  readonly total_locked_coin?: string;
+  readonly image?: string;
+}
+
+/**
  * Structural subset of `@fivenorth/loop-sdk`'s `Provider` returned to `onAccept`.
  */
 export interface LoopSdkProviderLike {
   readonly party_id: string;
   readonly public_key?: string;
   readonly email?: string;
+  getHolding?(): Promise<LoopSdkHoldingLike[]>;
   submitTransaction?(
     payload: LoopSdkTransactionPayload,
     options?: LoopSdkSubmitOptions,
@@ -177,6 +194,79 @@ function parseSignedAllocationResult(raw: unknown): SwapWidgetSignedAllocation {
   };
 }
 
+const LOOP_HOLDING_SCALE_DECIMALS = 18;
+const LOOP_HOLDING_SCALE = 10n ** BigInt(LOOP_HOLDING_SCALE_DECIMALS);
+
+const LOOP_SYMBOL_ALIASES: Readonly<Record<string, string>> = {
+  amulet: "CC",
+  cc: "CC",
+  usdcx: "USDCx",
+  edelx: "EDELx",
+};
+
+/**
+ * Normalize a Loop SDK holding symbol or instrument ID to the canonical Edel swap symbol.
+ */
+export function normalizeLoopHoldingSymbol(holding: LoopSdkHoldingLike): string | null {
+  const candidates = [holding.symbol, holding.instrument_id?.id];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const alias = LOOP_SYMBOL_ALIASES[trimmed.toLowerCase()];
+    if (alias) return alias;
+    return trimmed;
+  }
+  return null;
+}
+
+function parseUnlockedCoinToScaledBigInt(raw: unknown): bigint | null {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    raw = raw.toString();
+  }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return null;
+  const [intRaw = "0", fracRaw = ""] = trimmed.split(".");
+  const intPart = intRaw.length > 0 ? intRaw : "0";
+  const fracPart = fracRaw
+    .slice(0, LOOP_HOLDING_SCALE_DECIMALS)
+    .padEnd(LOOP_HOLDING_SCALE_DECIMALS, "0");
+  try {
+    return BigInt(intPart) * LOOP_HOLDING_SCALE + BigInt(fracPart);
+  } catch {
+    return null;
+  }
+}
+
+function formatScaledBigIntToDecimal(value: bigint): string {
+  if (value <= 0n) return "0";
+  const whole = value / LOOP_HOLDING_SCALE;
+  const frac = (value % LOOP_HOLDING_SCALE)
+    .toString()
+    .padStart(LOOP_HOLDING_SCALE_DECIMALS, "0")
+    .replace(/0+$/, "");
+  return frac ? `${whole.toString()}.${frac}` : whole.toString();
+}
+
+function aggregateLoopHoldings(holdings: readonly LoopSdkHoldingLike[]): Record<string, string> {
+  const totals = new Map<string, bigint>();
+  for (const holding of holdings) {
+    if (!holding || typeof holding !== "object") continue;
+    const symbol = normalizeLoopHoldingSymbol(holding);
+    if (!symbol) continue;
+    const unlocked = parseUnlockedCoinToScaledBigInt(holding.total_unlocked_coin);
+    if (unlocked === null) continue;
+    totals.set(symbol, (totals.get(symbol) ?? 0n) + unlocked);
+  }
+  const balances: Record<string, string> = {};
+  for (const [symbol, total] of totals.entries()) {
+    balances[symbol] = formatScaledBigIntToDecimal(total);
+  }
+  return balances;
+}
+
 /**
  * Create a `SwapWidgetWalletAdapter` backed by the official `@fivenorth/loop-sdk`
  * popup and QR wallet connection flow (`cantonloop.com`).
@@ -261,6 +351,21 @@ export function createLoopSdkWalletAdapter(
       activeProvider = null;
       if (typeof client.logout === "function") {
         await client.logout();
+      }
+    },
+
+    async getBalances(): Promise<Record<string, string>> {
+      if (!activeProvider || typeof activeProvider.getHolding !== "function") {
+        return {};
+      }
+      try {
+        const holdings = await activeProvider.getHolding();
+        if (!Array.isArray(holdings) || holdings.length === 0) {
+          return {};
+        }
+        return aggregateLoopHoldings(holdings);
+      } catch {
+        return {};
       }
     },
 

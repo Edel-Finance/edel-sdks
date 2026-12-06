@@ -535,6 +535,37 @@ function formatLiveDecimal(value: number): string {
   return Number(value.toPrecision(6)).toString();
 }
 
+function lookupWalletBalance(
+  balances: Readonly<Record<string, string>> | null,
+  asset: string,
+): string | null {
+  if (balances === null) return null;
+  if (Object.hasOwn(balances, asset)) {
+    return balances[asset] ?? "0";
+  }
+  const target = asset.trim().toUpperCase();
+  for (const [key, value] of Object.entries(balances)) {
+    if (key.trim().toUpperCase() === target) {
+      return value ?? "0";
+    }
+  }
+  return "0";
+}
+
+function formatWalletBalance(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "0";
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return "0";
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const [wholeRaw, fracRaw = ""] = trimmed.split(".");
+    const whole = wholeRaw.replace(/^0+(?=\d)/, "") || "0";
+    const frac = fracRaw.slice(0, 6).replace(/0+$/, "");
+    return frac ? `${whole}.${frac}` : whole;
+  }
+  return formatLiveDecimal(num);
+}
+
 export interface ResolvedSpotMarket {
   marketId: string;
   inverted: boolean;
@@ -1118,6 +1149,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [connectingAdapterName, setConnectingAdapterName] = useState<string | null>(null);
   const [walletSheetOpen, setWalletSheetOpen] = useState<boolean>(false);
   const [selectedAdapter, setSelectedAdapter] = useState<SwapWidgetWalletAdapter | null>(null);
+  const [walletBalances, setWalletBalances] = useState<Record<string, string> | null>(null);
+  const [balanceRefreshNonce, setBalanceRefreshNonce] = useState<number>(0);
 
   const defaultSupaAdapter = useMemo(() => createSupaWalletAdapter(), []);
   const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
@@ -1151,8 +1184,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     if (selectedAdapter && availableAdapters.includes(selectedAdapter)) {
       return selectedAdapter;
     }
+    if (walletAdapter && availableAdapters.includes(walletAdapter)) {
+      return walletAdapter;
+    }
     return availableAdapters[0] ?? defaultSupaAdapter;
-  }, [selectedAdapter, availableAdapters, defaultSupaAdapter]);
+  }, [selectedAdapter, walletAdapter, availableAdapters, defaultSupaAdapter]);
   const walletName = effectiveAdapter.name || "Supa Wallet";
   const activePartyId = connectedPartyId?.trim() || internalPartyId;
   const isWalletConnected = Boolean(activePartyId);
@@ -1164,6 +1200,34 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const isCustomRecipient = Boolean(
     normalizedCustomReceiver && normalizedCustomReceiver !== (activePartyId?.trim() ?? ""),
   );
+
+  // Fetch wallet balances once on connect (and once after settlement); clear on disconnect
+  useEffect(() => {
+    void balanceRefreshNonce;
+    if (!isWalletConnected || !activePartyId) {
+      setWalletBalances(null);
+      return;
+    }
+    if (typeof effectiveAdapter.getBalances !== "function") {
+      setWalletBalances(null);
+      return;
+    }
+
+    let cancelled = false;
+    Promise.resolve(effectiveAdapter.getBalances())
+      .then((balances) => {
+        if (cancelled) return;
+        setWalletBalances(balances && typeof balances === "object" ? balances : {});
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setWalletBalances({});
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isWalletConnected, activePartyId, effectiveAdapter, balanceRefreshNonce]);
 
   // Sync custom recipient when host updates the receiverPartyId prop
   useEffect(() => {
@@ -1531,6 +1595,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         };
         if (next.status === "settled" && completedRef.current !== next.orderId) {
           completedRef.current = next.orderId;
+          setBalanceRefreshNonce((n) => n + 1);
           onSwapComplete?.(next);
         }
         return next;
@@ -1659,12 +1724,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     }
     setInternalPartyId(null);
     setSelectedAdapter(null);
+    setWalletBalances(null);
     setWalletSheetOpen(false);
     onWalletDisconnect?.();
   };
 
   const handleSwap = async () => {
-    if (!quote || submitting) return;
+    if (!quote || submitting || isInsufficientBalance) return;
     setSubmitting(true);
     setQuoteError(null);
     setWalletError(null);
@@ -1708,6 +1774,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       setOrder(created);
       if (created.status === "settled" && completedRef.current !== created.orderId) {
         completedRef.current = created.orderId;
+        setBalanceRefreshNonce((n) => n + 1);
         onSwapComplete?.(created);
       }
     } catch (err: unknown) {
@@ -1744,6 +1811,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       onOrderSubmitted?.(submitted);
       if (submitted.status === "settled" && completedRef.current !== submitted.orderId) {
         completedRef.current = submitted.orderId;
+        setBalanceRefreshNonce((n) => n + 1);
         onSwapComplete?.(submitted);
       }
     } catch (err: unknown) {
@@ -1820,6 +1888,24 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
   const parsedFromAmount = Number(fromAmount);
   const hasPositiveAmount = Number.isFinite(parsedFromAmount) && parsedFromAmount > 0;
+  const fromBalanceRaw = isWalletConnected ? lookupWalletBalance(walletBalances, fromAsset) : null;
+  const numericFromBalance = fromBalanceRaw !== null ? Number(fromBalanceRaw) : null;
+  const hasWalletBalance =
+    isWalletConnected &&
+    walletBalances !== null &&
+    numericFromBalance !== null &&
+    Number.isFinite(numericFromBalance);
+  const formattedFromBalance = fromBalanceRaw !== null ? formatWalletBalance(fromBalanceRaw) : "0";
+  const isInsufficientBalance =
+    hasWalletBalance && hasPositiveAmount && parsedFromAmount > numericFromBalance;
+
+  const handleMaxAmount = () => {
+    if (!hasWalletBalance || numericFromBalance <= 0) return;
+    setFromAmount(formattedFromBalance);
+    setDebouncedFromAmount(formattedFromBalance);
+    setWalletError(null);
+  };
+
   const orderNeedsSignature =
     order !== null && (order.status === "quoted" || order.status === "awaiting_lock");
   const orderSettling = order !== null && (order.status === "locked" || order.status === "filled");
@@ -1860,12 +1946,14 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   } else {
     ctaText = !hasPositiveAmount
       ? "Enter an amount"
-      : submitting
-        ? "Executing swap..."
-        : loadingQuote
-          ? "Fetching live quote..."
-          : primaryCtaLabel;
-    ctaDisabled = !hasPositiveAmount || !quote || submitting;
+      : isInsufficientBalance
+        ? `Insufficient ${fromAsset} balance`
+        : submitting
+          ? "Executing swap..."
+          : loadingQuote
+            ? "Fetching live quote..."
+            : primaryCtaLabel;
+    ctaDisabled = !hasPositiveAmount || isInsufficientBalance || !quote || submitting;
     ctaAction = handleSwap;
   }
 
@@ -2029,6 +2117,28 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             </div>
             <div className="edel-sw-box-sub">
               <span>{getTokenDisplayName(fromAsset, assetNames[fromAsset])}</span>
+              {hasWalletBalance && (
+                <span className="edel-sw-balance-wrap" data-testid="from-asset-balance-wrap">
+                  <span
+                    className="edel-sw-balance"
+                    data-testid="from-asset-balance"
+                    data-insufficient={isInsufficientBalance ? "true" : "false"}
+                  >
+                    Balance: {formattedFromBalance}
+                  </span>
+                  {numericFromBalance > 0 && (
+                    <button
+                      type="button"
+                      className="edel-sw-max-btn"
+                      data-testid="from-amount-max-btn"
+                      aria-label={`Use maximum ${fromAsset} balance`}
+                      onClick={handleMaxAmount}
+                    >
+                      Max
+                    </button>
+                  )}
+                </span>
+              )}
             </div>
           </div>
 

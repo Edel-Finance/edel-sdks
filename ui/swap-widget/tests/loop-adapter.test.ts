@@ -207,6 +207,84 @@ describe("createLoopSdkWalletAdapter (@fivenorth/loop-sdk)", () => {
     expect(typeof signed?.expiresAtEpochMs).toBe("number");
   });
 
+  test("getBalances() aggregates unlocked holdings by normalized symbol and never throws on empty holdings", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    let holdingsResponse: Array<Record<string, unknown>> = [
+      {
+        instrument_id: { admin: "DSO::1220abc", id: "Amulet" },
+        decimals: 10,
+        symbol: "Amulet",
+        org_name: "Canton Network",
+        total_unlocked_coin: "30.1200000000",
+        total_locked_coin: "50.0000000000",
+        image: "",
+      },
+      {
+        instrument_id: { admin: "DSO::1220abc", id: "Amulet" },
+        decimals: 10,
+        symbol: "CC",
+        org_name: "Canton Network",
+        total_unlocked_coin: "27.34",
+        total_locked_coin: "0",
+        image: "",
+      },
+      {
+        instrument_id: { admin: "Circle::1220def", id: "USDCx" },
+        decimals: 6,
+        symbol: "",
+        org_name: "Circle",
+        total_unlocked_coin: "125.500000",
+        total_locked_coin: "10",
+        image: "",
+      },
+      {
+        instrument_id: { admin: "Edel::1220ghi", id: "ANTe" },
+        decimals: 6,
+        symbol: "ANTe",
+        org_name: "Edel",
+        total_unlocked_coin: "4.25",
+        total_locked_coin: "0",
+        image: "",
+      },
+    ];
+
+    const mockProvider: LoopSdkProviderLike = {
+      party_id: "canton::loop-balances-1",
+      async getHolding() {
+        return holdingsResponse;
+      },
+    };
+
+    const mockLoopClient: LoopSdkClientLike = {
+      init(config) {
+        capturedInit = config;
+      },
+      async connect() {
+        capturedInit?.onAccept?.(mockProvider);
+      },
+    };
+
+    const adapter = createLoopSdkWalletAdapter({
+      appName: "Edel Swap Playground",
+      network: "mainnet",
+      loopClient: mockLoopClient,
+    });
+
+    // Before connect, returns empty object without throwing
+    expect(await adapter.getBalances?.()).toEqual({});
+
+    await adapter.connect();
+    expect(await adapter.getBalances?.()).toEqual({
+      CC: "57.46",
+      USDCx: "125.5",
+      ANTe: "4.25",
+    });
+
+    // Empty holdings returns {} without throwing
+    holdingsResponse = [];
+    expect(await adapter.getBalances?.()).toEqual({});
+  });
+
   test("LOOP_WALLET_INSTALL_URL points to https://cantonloop.com", () => {
     expect(LOOP_WALLET_INSTALL_URL).toBe("https://cantonloop.com");
     const err = new LoopWalletNotFoundError();

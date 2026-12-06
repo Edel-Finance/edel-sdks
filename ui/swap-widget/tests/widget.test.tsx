@@ -2226,4 +2226,162 @@ describe("@edel-finance/swap-widget", () => {
       Object.assign(globalThis, prevGlobals);
     }
   });
+
+  test("displays wallet balance + Max pill on connect, keeps quoting when amount exceeds balance, highlights balance in red, and disables CTA with Insufficient balance", async () => {
+    const win = new Window({ url: "https://swap.edel.finance" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      navigator: globalThis.navigator,
+      HTMLElement: globalThis.HTMLElement,
+      Element: globalThis.Element,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      KeyboardEvent: globalThis.KeyboardEvent,
+      PointerEvent: globalThis.PointerEvent,
+      MouseEvent: globalThis.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      navigator: win.navigator,
+      HTMLElement: win.HTMLElement,
+      Element: win.Element,
+      Node: win.Node,
+      Event: win.Event,
+      KeyboardEvent: win.KeyboardEvent,
+      PointerEvent: win.PointerEvent,
+      MouseEvent: win.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    let quoteCalls = 0;
+    let balanceCalls = 0;
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async (req: { fromAmount: string; fromAsset: string; toAsset: string }) => {
+        quoteCalls += 1;
+        const amt = Number(req.fromAmount);
+        return {
+          ...SAMPLE_QUOTE,
+          fromAsset: req.fromAsset,
+          toAsset: req.toAsset,
+          fromAmount: req.fromAmount,
+          toAmount: (amt * 0.418).toFixed(2),
+          rate: "0.418",
+          expiresAtEpochMs: Date.now() + 20_000,
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const mockWalletAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      subtitle: "Five North Canton Wallet",
+      async connect() {
+        return { partyId: "canton::loop-balance-user-1220abcd" };
+      },
+      async disconnect() {},
+      async getBalances() {
+        balanceCalls += 1;
+        return { CC: "57.46", USDCx: "120.5" };
+      },
+    };
+
+    const getFromInput = () =>
+      container.querySelector('input[aria-label="From amount"]') as HTMLInputElement | null;
+    const getToInput = () =>
+      container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
+    const getBalanceEl = () =>
+      container.querySelector('[data-testid="from-asset-balance"]') as HTMLElement | null;
+    const getMaxBtn = () =>
+      container.querySelector('[data-testid="from-amount-max-btn"]') as HTMLButtonElement | null;
+    const getPrimaryCta = () =>
+      container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockWalletAdapter}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+          />,
+        );
+      });
+
+      // Before connect, balance is not shown
+      expect(getBalanceEl()).toBeNull();
+      expect(getMaxBtn()).toBeNull();
+      expect(balanceCalls).toBe(0);
+
+      // Open Connect Wallet sheet and connect Loop
+      await act(async () => {
+        getPrimaryCta()?.click();
+      });
+      await act(async () => {
+        const loopBtn = container.querySelector(
+          'button[data-wallet-name="Loop"]',
+        ) as HTMLButtonElement | null;
+        loopBtn?.click();
+      });
+
+      // Balance fetched once on connect and displayed as "Balance: 57.46" with Max pill
+      expect(balanceCalls).toBe(1);
+      expect(getBalanceEl()?.textContent).toBe("Balance: 57.46");
+      expect(getMaxBtn()?.textContent).toBe("Max");
+
+      // Default fromAmount is "100" (> 57.46): quote MUST STILL be displayed, balance highlighted red, CTA disabled
+      expect(getFromInput()?.value).toBe("100");
+      expect(quoteCalls).toBeGreaterThanOrEqual(1);
+      expect(getToInput()?.value).toBe("41.80");
+      expect(container.querySelector('[data-testid="quote-fee-breakdown"]')).not.toBeNull();
+      expect(getBalanceEl()?.getAttribute("data-insufficient")).toBe("true");
+      expect(getIsolatedWidgetCss("dark")).toContain(
+        '.edel-sw-balance[data-insufficient="true"] {\n  color: #ff6b7a;',
+      );
+      expect(getPrimaryCta()?.disabled).toBe(true);
+      expect(getPrimaryCta()?.textContent).toBe("Insufficient CC balance");
+
+      // Clicking Max sets fromAmount to "57.46", clears red insufficient state, and enables CTA
+      await act(async () => {
+        getMaxBtn()?.click();
+      });
+      expect(getFromInput()?.value).toBe("57.46");
+      expect(getBalanceEl()?.getAttribute("data-insufficient")).toBe("false");
+      expect(getToInput()?.value).toBe((57.46 * 0.418).toFixed(2));
+      expect(getPrimaryCta()?.disabled).toBe(false);
+      expect(getPrimaryCta()?.textContent).toBe("Confirm Swap");
+
+      // Disconnecting clears balance display
+      await act(async () => {
+        const disconnectBtn = container.querySelector(
+          '[data-testid="wallet-disconnect-btn"]',
+        ) as HTMLButtonElement | null;
+        disconnectBtn?.click();
+      });
+      expect(getBalanceEl()).toBeNull();
+      expect(getMaxBtn()).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
 });
