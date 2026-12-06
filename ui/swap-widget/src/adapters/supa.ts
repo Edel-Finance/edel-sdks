@@ -1,8 +1,9 @@
-import type {
-  SwapWidgetAllocationInstructions,
-  SwapWidgetSignedAllocation,
-  SwapWidgetWalletAccount,
-  SwapWidgetWalletAdapter,
+import {
+  SUPA_WALLET_LOGO_DATA_URI,
+  type SwapWidgetAllocationInstructions,
+  type SwapWidgetSignedAllocation,
+  type SwapWidgetWalletAccount,
+  type SwapWidgetWalletAdapter,
 } from "../wallet.js";
 
 /**
@@ -109,6 +110,7 @@ export function createSupaSdkWalletAdapter(bridge: SupaSdkBridgeInput): SwapWidg
   return {
     name,
     subtitle: "Canton & Multi-Chain",
+    icon: SUPA_WALLET_LOGO_DATA_URI,
     async connect(): Promise<SwapWidgetWalletAccount> {
       const auth = readAuth(bridge.auth);
       if (auth.ready === false) {

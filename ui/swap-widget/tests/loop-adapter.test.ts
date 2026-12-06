@@ -9,7 +9,11 @@ import {
   type LoopSdkTransferOptions,
   parseSignedAllocationResult,
 } from "../src/adapters/loop.js";
-import { LOOP_WALLET_INSTALL_URL, LoopWalletNotFoundError } from "../src/wallet.js";
+import {
+  LOOP_WALLET_INSTALL_URL,
+  LOOP_WALLET_LOGO_DATA_URI,
+  LoopWalletNotFoundError,
+} from "../src/wallet.js";
 
 const SAMPLE_INSTRUCTIONS = {
   swapId: "swap_loop_1",
@@ -362,7 +366,7 @@ describe("createLoopSdkWalletAdapter (@fivenorth/loop-sdk)", () => {
     });
     await adapter.connect();
 
-    const expiresAtEpochMs = 1_760_000_300_000;
+    const expiresAtEpochMs = Date.now() + 10 * 60_000;
     const signedCc = await adapter.signAllocation?.({
       ...SAMPLE_INSTRUCTIONS,
       receiverPartyId: "canton::edel-vault",
@@ -520,5 +524,121 @@ describe("createLoopSdkWalletAdapter (@fivenorth/loop-sdk)", () => {
       contractIds: ["upd_fallback_3"],
       expiresAtEpochMs: fallbackExpiry,
     });
+  });
+
+  test("clamps past or near-term expiresAtEpochMs to at least 5 minutes in the future and exposes default Loop icon", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    const capturedExecuteBefore: Array<Date | string | undefined> = [];
+
+    const mockProvider: LoopSdkProviderLike = {
+      party_id: "canton::loop-clamp-1",
+      async getHolding() {
+        return [];
+      },
+      async transfer(_recipient, _amount, _instrument, options) {
+        capturedExecuteBefore.push(options?.executeBefore);
+        return { update_id: "upd_clamped_1" };
+      },
+    };
+
+    const mockLoopClient: LoopSdkClientLike = {
+      init(config) {
+        capturedInit = config;
+      },
+      async connect() {
+        capturedInit?.onAccept?.(mockProvider);
+      },
+    };
+
+    const adapter = createLoopSdkWalletAdapter({
+      appName: "Edel Swap Playground",
+      network: "mainnet",
+      loopClient: mockLoopClient,
+    });
+    expect(adapter.icon).toBe(LOOP_WALLET_LOGO_DATA_URI);
+
+    await adapter.connect();
+
+    const beforeCall = Date.now();
+    await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      receiverPartyId: "canton::edel-vault",
+      expiresAtEpochMs: beforeCall - 10_000,
+    });
+    await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      receiverPartyId: "canton::edel-vault",
+      expiresAtEpochMs: beforeCall + 20_000,
+    });
+
+    expect(capturedExecuteBefore).toHaveLength(2);
+    for (const val of capturedExecuteBefore) {
+      expect(val).toBeInstanceOf(Date);
+      const ms = (val as Date).getTime();
+      expect(ms).toBeGreaterThanOrEqual(beforeCall + 5 * 60_000 - 100);
+    }
+  });
+
+  test("preserves full error detail and logs non-secret transfer params via console.warn when provider.transfer throws", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    const warnCalls: unknown[][] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnCalls.push(args);
+    };
+
+    try {
+      const mockProvider: LoopSdkProviderLike = {
+        party_id: "canton::loop-err-1",
+        async getHolding() {
+          return [
+            {
+              instrument_id: { admin: "DSO::1220amulet", id: "Amulet" },
+              symbol: "Amulet",
+              total_unlocked_coin: "100",
+            },
+          ];
+        },
+        async transfer() {
+          throw new Error("Insufficient Canton traffic balance for transfer");
+        },
+      };
+
+      const mockLoopClient: LoopSdkClientLike = {
+        init(config) {
+          capturedInit = config;
+        },
+        async connect() {
+          capturedInit?.onAccept?.(mockProvider);
+        },
+      };
+
+      const adapter = createLoopSdkWalletAdapter({
+        appName: "Edel Swap Playground",
+        network: "mainnet",
+        loopClient: mockLoopClient,
+      });
+      await adapter.connect();
+
+      await expect(
+        adapter.signAllocation?.({
+          ...SAMPLE_INSTRUCTIONS,
+          receiverPartyId: "canton::edel-vault",
+          expiresAtEpochMs: Date.now() + 10 * 60_000,
+        }),
+      ).rejects.toThrow("Insufficient Canton traffic balance for transfer");
+
+      expect(warnCalls).toHaveLength(1);
+      const loggedMeta = warnCalls[0][1] as Record<string, unknown>;
+      expect(loggedMeta.recipient).toBe("canton::edel-vault");
+      expect(loggedMeta.amount).toBe("100");
+      expect(loggedMeta.instrumentSpec).toEqual({
+        instrument_admin: "DSO::1220amulet",
+        instrument_id: "Amulet",
+      });
+      expect(typeof loggedMeta.executeBefore).toBe("string");
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });

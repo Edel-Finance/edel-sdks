@@ -1229,10 +1229,17 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   width: 36px;
   height: 36px;
   border-radius: 10px;
+  overflow: hidden;
   background: rgba(${t.accentRgb}, 0.12);
   box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.24);
   color: ${t.accent};
   flex-shrink: 0;
+}
+.edel-sw-wallet-option-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 .edel-sw-wallet-option-text {
   display: grid;
@@ -1264,6 +1271,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 
 /* Error Notice (verbatim from bridge-notice[data-tone="error"]) */
 .edel-sw-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   padding: 10px 12px;
   border-radius: 12px;
   background: ${t.dangerSoft};
@@ -1272,11 +1283,393 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   line-height: 18px;
   color: ${t.danger};
 }
+.edel-sw-error-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.edel-sw-error-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(${t.accentRgb}, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.32);
+  color: ${t.accent};
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: 0;
+  white-space: nowrap;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-error-action:hover,
+.edel-sw-error-action:focus-visible {
+  background: rgba(${t.accentRgb}, 0.24);
+}
 .edel-sw-error-link {
   color: ${t.accent};
   font-weight: 600;
   text-decoration: underline;
   margin-left: 4px;
+}
+
+/* Animated Swap in Progress & Settled Receipt Views */
+@keyframes edel-sw-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes edel-sw-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes edel-sw-spin-rev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+@keyframes edel-sw-glow-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+}
+@keyframes edel-sw-step-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(${t.accentRgb}, 0.5);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(0.88);
+    box-shadow: 0 0 0 5px rgba(${t.accentRgb}, 0);
+  }
+}
+@keyframes edel-sw-circle-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes edel-sw-check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes edel-sw-success-glow {
+  0% {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  60% {
+    opacity: 0.85;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+}
+
+.edel-sw-progress-view,
+.edel-sw-settled-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 16px 4px 4px;
+  animation: edel-sw-view-in 220ms ${ease} both;
+}
+.edel-sw-orbital {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.edel-sw-orbital-glow {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(${t.accentRgb}, 0.22) 0%, rgba(${t.accentRgb}, 0) 70%);
+  animation: edel-sw-glow-pulse 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.edel-sw-orbital-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2.5px solid rgba(${t.accentRgb}, 0.14);
+  border-top-color: ${t.accent};
+  border-right-color: rgba(${t.accentRgb}, 0.55);
+  animation: edel-sw-spin 1.15s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
+}
+.edel-sw-orbital-ring-inner {
+  position: absolute;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(${t.tintRgb}, 0.08);
+  border-bottom-color: rgba(${t.accentRgb}, 0.72);
+  animation: edel-sw-spin-rev 1.8s linear infinite;
+}
+.edel-sw-orbital-core {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(${t.accentRgb}, 0.1);
+  color: ${t.accent};
+}
+.edel-sw-progress-copy {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+.edel-sw-progress-title,
+.edel-sw-settled-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: ${t.textStrong};
+}
+.edel-sw-progress-sub {
+  margin: 0;
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: ${t.text2};
+}
+.edel-sw-eta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(${t.accentRgb}, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.24);
+  color: ${t.accent};
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.edel-sw-checklist {
+  width: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  border-radius: 14px;
+  background: ${t.surfaceBg};
+  box-shadow: inset 0 0 0 1px ${t.border};
+  text-align: left;
+}
+.edel-sw-check-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: ${t.textMuted};
+}
+.edel-sw-check-item[data-step-state="done"] {
+  color: ${t.text};
+}
+.edel-sw-check-item[data-step-state="active"] {
+  color: ${t.textStrong};
+  font-weight: 500;
+}
+.edel-sw-check-indicator {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1.5px rgba(${t.tintRgb}, 0.18);
+  color: ${t.textMuted};
+}
+.edel-sw-check-item[data-step-state="done"] .edel-sw-check-indicator {
+  background: ${t.accent};
+  box-shadow: none;
+  color: ${t.buttonPrimaryText};
+}
+.edel-sw-check-item[data-step-state="active"] .edel-sw-check-indicator {
+  background: rgba(${t.accentRgb}, 0.14);
+  box-shadow: inset 0 0 0 1.5px ${t.accent};
+}
+.edel-sw-check-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: ${t.accent};
+  animation: edel-sw-step-pulse 1.4s ease-in-out infinite;
+}
+.edel-sw-check-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edel-sw-success-badge {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.edel-sw-success-glow {
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(${t.accentRgb}, 0.28) 0%, rgba(${t.accentRgb}, 0) 70%);
+  animation: edel-sw-success-glow 600ms ${ease} forwards;
+  pointer-events: none;
+}
+.edel-sw-success-svg {
+  position: relative;
+  z-index: 1;
+  width: 64px;
+  height: 64px;
+  display: block;
+}
+.edel-sw-success-circle {
+  fill: rgba(${t.accentRgb}, 0.12);
+  stroke: ${t.accent};
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 176;
+  stroke-dashoffset: 176;
+  animation: edel-sw-circle-draw 480ms ${ease} forwards;
+}
+.edel-sw-success-check {
+  fill: none;
+  stroke: ${t.accent};
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: edel-sw-check-draw 340ms ${ease} 240ms forwards;
+}
+.edel-sw-receipt {
+  width: 100%;
+  display: grid;
+  gap: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: ${t.surfaceBg};
+  box-shadow: inset 0 0 0 1px ${t.border};
+  font-size: 12.5px;
+  text-align: left;
+}
+.edel-sw-receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid rgba(${t.tintRgb}, 0.06);
+  color: ${t.textMuted};
+}
+.edel-sw-receipt-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.edel-sw-receipt-row:last-child {
+  padding-bottom: 0;
+}
+.edel-sw-receipt-value {
+  color: ${t.textStrong};
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.edel-sw-receipt-value[data-tone="accent"] {
+  color: ${t.accent};
+  font-weight: 600;
+}
+.edel-sw-receipt-tx {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.edel-sw-receipt-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: ${t.text};
+}
+.edel-sw-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(${t.tintRgb}, 0.08);
+  color: ${t.text2};
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-copy-btn:hover,
+.edel-sw-copy-btn:focus-visible {
+  background: rgba(${t.accentRgb}, 0.16);
+  color: ${t.accent};
+}
+.edel-sw-copy-btn[data-copied="true"] {
+  background: rgba(${t.accentRgb}, 0.16);
+  color: ${t.accent};
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edel-sw-progress-view,
+  .edel-sw-settled-view,
+  .edel-sw-orbital-glow,
+  .edel-sw-orbital-ring,
+  .edel-sw-orbital-ring-inner,
+  .edel-sw-check-pulse,
+  .edel-sw-success-glow,
+  .edel-sw-live-dot {
+    animation: none;
+  }
+  .edel-sw-success-circle,
+  .edel-sw-success-check {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
 }
 `.trim();
 }

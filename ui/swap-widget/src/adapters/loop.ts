@@ -1,9 +1,10 @@
 import { loop as defaultLoopClient } from "@fivenorth/loop-sdk";
-import type {
-  SwapWidgetAllocationInstructions,
-  SwapWidgetSignedAllocation,
-  SwapWidgetWalletAccount,
-  SwapWidgetWalletAdapter,
+import {
+  LOOP_WALLET_LOGO_DATA_URI,
+  type SwapWidgetAllocationInstructions,
+  type SwapWidgetSignedAllocation,
+  type SwapWidgetWalletAccount,
+  type SwapWidgetWalletAdapter,
 } from "../wallet.js";
 
 /**
@@ -136,6 +137,8 @@ export interface CreateLoopSdkWalletAdapterOptions {
   readonly name?: string;
   /** Optional subtitle in the widget wallet picker. Defaults to "Five North Canton Wallet". */
   readonly subtitle?: string;
+  /** Optional custom icon (data URI, URL, or inline SVG). Defaults to the bundled Loop logo. */
+  readonly icon?: string;
   /** Optional Loop SDK client override (defaults to `loop` from `@fivenorth/loop-sdk`). */
   readonly loopClient?: LoopSdkClientLike;
   /** Optional custom Loop wallet URL override. */
@@ -424,6 +427,47 @@ async function resolveLoopTransferInstrument(
   return undefined;
 }
 
+const LOOP_MIN_EXECUTE_BEFORE_WINDOW_MS = 5 * 60_000;
+
+function formatLoopErrorDetail(err: unknown): string {
+  if (err instanceof Error) {
+    const cause = (err as Error & { cause?: unknown }).cause;
+    const base = err.message?.trim() || err.name || "Loop transfer failed";
+    if (cause !== undefined && cause !== null) {
+      const causeText =
+        cause instanceof Error
+          ? cause.message
+          : typeof cause === "string"
+            ? cause
+            : (() => {
+                try {
+                  return JSON.stringify(cause);
+                } catch {
+                  return String(cause);
+                }
+              })();
+      if (causeText && !base.includes(causeText)) {
+        return `${base} (${causeText})`;
+      }
+    }
+    return base;
+  }
+  if (err && typeof err === "object") {
+    const rec = err as Record<string, unknown>;
+    const msg = rec.message ?? rec.error ?? rec.reason ?? rec.details;
+    if (typeof msg === "string" && msg.trim().length > 0) {
+      return msg.trim();
+    }
+    try {
+      const serialized = JSON.stringify(err);
+      if (serialized && serialized !== "{}") return serialized;
+    } catch {
+      // Fall through to String(err)
+    }
+  }
+  return String(err);
+}
+
 /**
  * Create a `SwapWidgetWalletAdapter` backed by the official `@fivenorth/loop-sdk`
  * popup and QR wallet connection flow (`cantonloop.com`).
@@ -444,6 +488,7 @@ export function createLoopSdkWalletAdapter(
   return {
     name,
     subtitle,
+    icon: options.icon ?? LOOP_WALLET_LOGO_DATA_URI,
 
     connect(): Promise<SwapWidgetWalletAccount> {
       return new Promise<SwapWidgetWalletAccount>((resolve, reject) => {
@@ -556,24 +601,39 @@ export function createLoopSdkWalletAdapter(
             activeProvider,
             instructions.fromAsset,
           );
-          const executeBeforeMs =
+          const nowMs = Date.now();
+          const minExecuteBeforeMs = nowMs + LOOP_MIN_EXECUTE_BEFORE_WINDOW_MS;
+          const rawExpiresAtMs =
             typeof instructions.expiresAtEpochMs === "number" &&
             Number.isFinite(instructions.expiresAtEpochMs)
               ? instructions.expiresAtEpochMs
-              : Date.now() + 60_000;
+              : minExecuteBeforeMs;
+          const executeBeforeMs = Math.max(rawExpiresAtMs, minExecuteBeforeMs);
+          const executeBefore = new Date(executeBeforeMs);
           const memo = instructions.memo?.trim() || `edel-swap:${instructions.swapId}`;
-          const result = await activeProvider.transfer(
-            receiverPartyId,
-            instructions.fromAmount,
-            instrumentSpec,
-            {
-              executeBefore: new Date(executeBeforeMs),
-              memo,
-              message: `Swap ${instructions.fromAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
-              executionMode: "wait",
-            },
-          );
-          return parseSignedAllocationResult(result, instructions.expiresAtEpochMs);
+          try {
+            const result = await activeProvider.transfer(
+              receiverPartyId,
+              instructions.fromAmount,
+              instrumentSpec,
+              {
+                executeBefore,
+                memo,
+                message: `Swap ${instructions.fromAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
+                executionMode: "wait",
+              },
+            );
+            return parseSignedAllocationResult(result, instructions.expiresAtEpochMs);
+          } catch (err: unknown) {
+            const detail = formatLoopErrorDetail(err);
+            console.warn("[EdelSwapWidget][Loop] provider.transfer failed", {
+              recipient: receiverPartyId,
+              amount: instructions.fromAmount,
+              instrumentSpec,
+              executeBefore: executeBefore.toISOString(),
+            });
+            throw new Error(detail);
+          }
         }
         throw new Error(
           "Loop allocation signing requires a Canton DAML transaction payload from the swap backend or a buildAllocationTransaction callback.",
