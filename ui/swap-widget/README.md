@@ -19,7 +19,7 @@ export function SwapPage() {
   return (
     <EdelSwapWidget
       network="mainnet"
-      integratorId="your-integrator-id"
+      businessId="your-business-id"
       defaultFrom="CC"
       defaultTo="USDCx"
       defaultMaxSlippageBps={100}
@@ -43,7 +43,7 @@ const EdelSwapWidget = createVueSwapWidget(h);
 <template>
   <EdelSwapWidget
     network="mainnet"
-    integrator-id="your-integrator-id"
+    business-id="your-business-id"
     default-from="CC"
     default-to="USDCx"
     theme="dark"
@@ -55,7 +55,7 @@ const EdelSwapWidget = createVueSwapWidget(h);
 Or use the zero-boilerplate directive `vEdelSwapWidget`:
 
 ```vue
-<div v-edel-swap-widget="{ network: 'mainnet', theme: 'dark', integratorId: 'loop' }" />
+<div v-edel-swap-widget="{ network: 'mainnet', theme: 'dark', businessId: 'your-business-id' }" />
 ```
 
 ## Svelte >= 5
@@ -70,7 +70,7 @@ Or use the zero-boilerplate directive `vEdelSwapWidget`:
 <div
   use:edelSwapWidget={{
     network: "mainnet",
-    integratorId: "your-integrator-id",
+    businessId: "your-business-id",
     defaultFrom: "CC",
     defaultTo: "USDCx",
     theme,
@@ -98,7 +98,7 @@ export class EdelSwapComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     this.controller.attach(this.swapHost.nativeElement, {
       network: "mainnet",
-      integratorId: "your-integrator-id",
+      businessId: "your-business-id",
       defaultFrom: "CC",
       defaultTo: "USDCx",
       theme: "dark",
@@ -122,7 +122,7 @@ import { createSolidSwapWidget } from "@edel-finance/swap-widget/solid";
 export function SwapPanel() {
   const widget = createSolidSwapWidget({
     network: "mainnet",
-    integratorId: "your-integrator-id",
+    businessId: "your-business-id",
     defaultFrom: "CC",
     defaultTo: "USDCx",
     theme: "dark",
@@ -144,7 +144,7 @@ registerEdelSwapWidgetElement();
 ```html
 <edel-swap-widget
   network="mainnet"
-  integrator-id="your-integrator-id"
+  business-id="your-business-id"
   from="CC"
   to="USDCx"
   max-slippage-bps="100"

@@ -512,4 +512,67 @@ describe("Framework adapters (Vue 3, Svelte 5, Angular, SolidJS)", () => {
     mounted.unmount();
     expect(dirRecorder.unmountCount).toBe(1);
   });
+
+  test("Web Component business-id attribute takes precedence over integrator-id and passes through adapters", () => {
+    const doc = new FakeDocument();
+    const registry = new Map<string, CustomElementConstructor>();
+    const prevCustomElements = globalThis.customElements;
+    const prevHTMLElement = globalThis.HTMLElement;
+    const prevDocument = globalThis.document;
+
+    class BaseFakeElement extends FakeNode {
+      constructor() {
+        super("edel-swap-widget", doc);
+      }
+    }
+
+    (globalThis as Record<string, unknown>).HTMLElement = BaseFakeElement;
+    (globalThis as Record<string, unknown>).document = doc;
+    (globalThis as Record<string, unknown>).customElements = {
+      define(name: string, ctor: CustomElementConstructor) {
+        registry.set(name, ctor);
+      },
+      get(name: string) {
+        return registry.get(name);
+      },
+    };
+
+    try {
+      const recorder = createMockRootRecorder();
+      const tag = "edel-swap-widget-biz-test";
+      registerEdelSwapWidgetElement(tag, { createRootImpl: recorder.createRootImpl });
+      const Ctor = registry.get(tag) as unknown as new () => BaseFakeElement & {
+        connectedCallback(): void;
+        disconnectedCallback(): void;
+      };
+      const el = new Ctor();
+      el.setAttribute("network", "mainnet");
+      el.setAttribute("business-id", "edel-internal");
+      el.setAttribute("integrator-id", "legacy-partner");
+      el.connectedCallback();
+
+      expect(recorder.renders[0].props.businessId).toBe("edel-internal");
+      expect(recorder.renders[0].props.integratorId).toBeUndefined();
+      el.disconnectedCallback();
+
+      // Vue adapter prop pass-through
+      const vueRecorder = createMockRootRecorder();
+      const VueComponent = createVueSwapWidget(undefined, {
+        createRootImpl: vueRecorder.createRootImpl,
+      });
+      expect(VueComponent.props).toContain("businessId");
+      const vueHost = doc.createElement("div");
+      const vueCtx = {
+        $el: vueHost as unknown as HTMLElement,
+        $props: { network: "mainnet" as const, businessId: "edel-internal" },
+      };
+      VueComponent.mounted.call(vueCtx);
+      expect(vueRecorder.renders[0].props.businessId).toBe("edel-internal");
+      VueComponent.beforeUnmount.call(vueCtx);
+    } finally {
+      (globalThis as Record<string, unknown>).customElements = prevCustomElements;
+      (globalThis as Record<string, unknown>).HTMLElement = prevHTMLElement;
+      (globalThis as Record<string, unknown>).document = prevDocument;
+    }
+  });
 });

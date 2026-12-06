@@ -155,9 +155,11 @@ export function getSwapRailProgress(
 }
 
 export interface EdelSwapWidgetProps {
-  /** Integrator / partner identifier for fee attribution (SuperNova, Loop, etc.). */
+  /** Business / partner identifier for fee attribution (SuperNova, Loop, etc.). */
+  businessId?: string;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string;
-  /** Backwards-compatible alias for integratorId. */
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   partnerId?: string;
   /** Color theme: Alpine Forest II dark or light. Defaults to "dark". */
   theme?: SwapWidgetTheme;
@@ -1116,6 +1118,7 @@ function WalletIcon({
 
 export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const {
+    businessId,
     integratorId,
     partnerId,
     theme = "dark",
@@ -1147,7 +1150,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     style,
   } = props;
 
-  const effectiveIntegratorId = integratorId ?? partnerId;
+  const effectiveBusinessId = businessId ?? integratorId ?? partnerId;
   const client = useMemo(
     () => providedClient ?? new EdelClient({ network }),
     [providedClient, network],
@@ -1436,7 +1439,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         toAsset,
         fromAmount: debouncedFromAmount,
         maxSlippageBps,
-        integratorId: effectiveIntegratorId,
+        businessId: effectiveBusinessId,
         integratorFeeBps,
         recipientAddress: recipient || undefined,
       })
@@ -1496,7 +1499,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     toAsset,
     debouncedFromAmount,
     maxSlippageBps,
-    effectiveIntegratorId,
+    effectiveBusinessId,
     integratorFeeBps,
     recipient,
     onQuote,
@@ -1896,7 +1899,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           toAsset,
           fromAmount,
           maxSlippageBps,
-          integratorId: effectiveIntegratorId,
+          businessId: effectiveBusinessId,
           integratorFeeBps,
           recipientAddress: recipient || undefined,
         });
@@ -1912,7 +1915,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         quoteId: firmQuote.quoteId,
         senderPartyId: resolvedSenderPartyId || "self",
         maxSlippageBps,
-        ...(effectiveIntegratorId ? { integratorId: effectiveIntegratorId } : {}),
+        ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}),
         ...(isCustomRecipient &&
         normalizedCustomReceiver &&
         normalizedCustomReceiver !== resolvedSenderPartyId

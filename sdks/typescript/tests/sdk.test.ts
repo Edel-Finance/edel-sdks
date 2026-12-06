@@ -930,4 +930,120 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
       }),
     ).toBe("Minimum swap amount must exceed the ~1.50 USDCx network fee (at least ~22 CC).");
   });
+
+  test("businessId maps to integratorId on the wire and takes precedence over deprecated integratorId", async () => {
+    const requests: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const parsedBody =
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
+      requests.push({ url, body: parsedBody });
+
+      if (url.endsWith("/v2/swaps/quotes")) {
+        return mockJsonResponse({
+          quoteId: "q_biz_1",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+          amountInAtoms: "10000000000",
+          expectedAmountOutAtoms: "4180000000",
+          minAmountOutAtoms: "4138200000",
+          effectiveRate: "0.418",
+          maxSlippageBps: 100,
+          priceImpactBps: 5,
+          quotedAtEpochMs: 1_760_000_000_000,
+          expiresAtEpochMs: 1_760_000_020_000,
+          feeBreakdown: {
+            edelRfqFeeBps: 25,
+            edelRfqFeeAtoms: "10450000",
+            integratorFeeBps: 0,
+            integratorFeeAtoms: "0",
+            networkFeeAsset: "USDCx",
+            networkFeeAtoms: "0",
+          },
+        });
+      }
+      if (url.endsWith("/v2/swaps/orders")) {
+        return mockJsonResponse({
+          swap: {
+            swapId: "swap_biz_1",
+            quoteId: "q_biz_1",
+            status: "awaiting_lock",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            amountInAtoms: "10000000000",
+            expectedAmountOutAtoms: "4180000000",
+            minAmountOutAtoms: "4138200000",
+            maxSlippageBps: 100,
+            integratorId: parsedBody?.integratorId ?? null,
+            feeBreakdown: {
+              edelRfqFeeBps: 25,
+              edelRfqFeeAtoms: "10450000",
+              integratorFeeBps: 0,
+              integratorFeeAtoms: "0",
+              networkFeeAsset: "USDCx",
+              networkFeeAtoms: "0",
+            },
+            createdAtEpochMs: 1_760_000_000_000,
+            updatedAtEpochMs: 1_760_000_000_000,
+            expiresAtEpochMs: 1_760_000_020_000,
+          },
+        });
+      }
+      return mockJsonResponse({ integratorId: "edel-internal", swapCount: 3 });
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    // 1) businessId alone on getSwapQuote
+    await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "100",
+      businessId: "edel-internal",
+    });
+    expect(requests[0].body?.integratorId).toBe("edel-internal");
+    expect("businessId" in (requests[0].body ?? {})).toBe(false);
+
+    // 2) businessId takes precedence over integratorId on getSwapQuote
+    await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "100",
+      businessId: "edel-internal",
+      integratorId: "legacy-partner",
+    });
+    expect(requests[1].body?.integratorId).toBe("edel-internal");
+    expect("businessId" in (requests[1].body ?? {})).toBe(false);
+
+    // 3) Legacy integratorId still works on getSwapQuote
+    await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "100",
+      integratorId: "legacy-partner",
+    });
+    expect(requests[2].body?.integratorId).toBe("legacy-partner");
+
+    // 4) businessId takes precedence over integratorId on createSwapOrder
+    await client.createSwapOrder({
+      quoteId: "q_biz_1",
+      senderPartyId: `alice::1220${"a".repeat(64)}`,
+      businessId: "edel-internal",
+      integratorId: "legacy-partner",
+    });
+    expect(requests[3].body?.integratorId).toBe("edel-internal");
+    expect("businessId" in (requests[3].body ?? {})).toBe(false);
+
+    // 5) businessId on getSwapEarnings maps to integratorId query param and takes precedence
+    await client.getSwapEarnings({
+      businessId: "edel-internal",
+      integratorId: "legacy-partner",
+      asset: "USDCx",
+    });
+    expect(requests[4].url).toBe(
+      "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=edel-internal&asset=USDCx",
+    );
+  });
 });

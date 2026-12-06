@@ -97,6 +97,9 @@ export interface SwapQuoteRequest {
   maxSlippageBps?: number;
   /** Deprecated alias for maxSlippageBps. */
   slippageBps?: number;
+  /** Business / integrator identifier for fee attribution. */
+  businessId?: string;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string;
   integratorFeeBps?: number;
   recipientAddress?: string;
@@ -169,6 +172,9 @@ export interface CreateSwapOrderRequest {
   maxSlippageBps?: number;
   /** Optional minimum output amount in base atomic units (positive integer string). */
   minAmountOutAtoms?: string;
+  /** Business / integrator identifier for fee attribution. */
+  businessId?: string;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string;
   /** @deprecated Unused by the strict v2 swaps API; never serialized on the wire. */
   refundAddress?: string;
@@ -228,6 +234,9 @@ export interface SwapOrderStatusEvent {
 }
 
 export interface SwapEarningsQuery {
+  /** Business / integrator identifier for fee attribution. */
+  businessId?: string;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string;
   fromEpochMs?: number;
   toEpochMs?: number;

@@ -280,6 +280,17 @@ describe("@edel-finance/swap-widget", () => {
     expect(snippet).toContain("https://app.edel.finance/embed/swap");
     expect(snippet).toContain("integratorId=supernova");
     expect(snippet).toContain("&amp;integratorId=supernova");
+
+    const businessUrl = buildSwapWidgetUrl({
+      network: "mainnet",
+      businessId: "edel-internal",
+      integratorId: "legacy-partner",
+      defaultFrom: "CC",
+      defaultTo: "USDCx",
+    });
+    expect(businessUrl).toBe(
+      "https://app.edel.finance/embed/swap?network=mainnet&businessId=edel-internal&from=CC&to=USDCx",
+    );
   });
 
   test("buildSwapWidgetUrl and buildSwapWidgetEmbedSnippet reject unsafe embedOrigin and height injection", () => {
@@ -2940,6 +2951,141 @@ describe("@edel-finance/swap-widget", () => {
         maxSlippageBps: 100,
         minAmountOutAtoms: "4138200000",
       });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("widget resolves businessId over deprecated integratorId and serializes integratorId to REST API", async () => {
+    const win = new Window({ url: "https://playground.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Element: globalThis.Element,
+      Node: globalThis.Node,
+      navigator: globalThis.navigator,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      Element: win.Element,
+      Node: win.Node,
+      navigator: win.navigator,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const senderParty = `alice::1220${"a".repeat(64)}`;
+
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/v2/swaps/pairs") {
+        return new Response(
+          JSON.stringify([
+            {
+              symbol: "CC/USDCx",
+              baseAsset: "CC",
+              quoteAsset: "USDCx",
+              minQuantityAtoms: "100000000",
+              lotSizeAtoms: "100000000",
+              networkFeeAtoms: "0",
+              active: true,
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.pathname === "/v2/spot/markets") {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/v2/swaps/orders" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        posted.push({ path: url.pathname, body });
+        return new Response(
+          JSON.stringify({
+            swap: {
+              swapId: "swap_biz_dom_1",
+              quoteId: String(body.quoteId ?? "q_1"),
+              status: "awaiting_lock",
+              fromAsset: "CC",
+              toAsset: "USDCx",
+              amountInAtoms: "10000000000",
+              expectedAmountOutAtoms: "4180000000",
+              minAmountOutAtoms: "4138200000",
+              maxSlippageBps: 100,
+              integratorId: body.integratorId ?? null,
+              feeBreakdown: {
+                edelRfqFeeBps: 25,
+                edelRfqFeeAtoms: "10450000",
+                integratorFeeBps: 0,
+                integratorFeeAtoms: "0",
+                networkFeeAsset: "USDCx",
+                networkFeeAtoms: "0",
+              },
+              createdAtEpochMs: 1_760_000_000_000,
+              updatedAtEpochMs: 1_760_000_000_000,
+              expiresAtEpochMs: 1_760_000_300_000,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const realClient = new EdelClient({ fetchImpl: fakeFetch });
+    realClient.realtime = (() => ({
+      connect: () => {},
+      subscribe: () => () => {},
+      unsubscribe: () => {},
+      close: () => {},
+      onMessage: () => () => {},
+    })) as unknown as EdelClient["realtime"];
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={realClient}
+            connectedPartyId={senderParty}
+            businessId="edel-internal"
+            integratorId="legacy-partner"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+          />,
+        );
+      });
+
+      const cta = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        cta?.click();
+      });
+
+      expect(posted).toHaveLength(1);
+      expect(posted[0].body.integratorId).toBe("edel-internal");
+      expect("businessId" in posted[0].body).toBe(false);
     } finally {
       await act(async () => {
         root.unmount();

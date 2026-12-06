@@ -46,7 +46,7 @@ export function createSvelteSwapWidgetAction(
  * Svelte >= 5 action for mounting the Edel Swap Widget inside a Shadow DOM host.
  *
  * Usage:
- * `<div use:edelSwapWidget={{ network: "mainnet", theme: "dark", integratorId: "loop" }}></div>`
+ * `<div use:edelSwapWidget={{ network: "mainnet", theme: "dark", businessId: "edel-internal" }}></div>`
  */
 export const edelSwapWidget: SvelteSwapWidgetAction = createSvelteSwapWidgetAction();
 
