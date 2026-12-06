@@ -4,7 +4,7 @@
  */
 
 export const SUPA_WALLET_INSTALL_URL = "https://supanova.app";
-export const LOOP_WALLET_INSTALL_URL = "https://fivenorth.io";
+export const LOOP_WALLET_INSTALL_URL = "https://cantonloop.com";
 
 export interface SwapWidgetWalletAccount {
   /** Canton Network party identifier (e.g. "canton::alice-8f3a91c4"). */
@@ -57,7 +57,7 @@ export class LoopWalletNotFoundError extends Error {
 
   constructor() {
     super(
-      "Loop wallet not detected. Install Loop by Five North at https://fivenorth.io to sign swaps.",
+      "Loop wallet not detected. Install Loop by Five North at https://cantonloop.com to sign swaps.",
     );
     this.name = "LoopWalletNotFoundError";
   }
@@ -184,7 +184,7 @@ export function createSupaWalletAdapter(): SwapWidgetWalletAdapter {
 /**
  * Built-in Loop (Five North Canton Wallet) connector that detects `window.loop`,
  * `window.fivenorth`, or `window.canton`.
- * Throws `LoopWalletNotFoundError` (with `installUrl: "https://fivenorth.io"`)
+ * Throws `LoopWalletNotFoundError` (with `installUrl: "https://cantonloop.com"`)
  * when no injected provider is present.
  */
 export function createLoopWalletAdapter(): SwapWidgetWalletAdapter {

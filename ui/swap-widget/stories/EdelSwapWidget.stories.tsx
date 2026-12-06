@@ -9,10 +9,12 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EdelSwapWidgetAngularController } from "../src/adapters/angular.js";
+import { createLoopSdkWalletAdapter } from "../src/adapters/loop.js";
 import { createSolidSwapWidget } from "../src/adapters/solid.js";
 import { edelSwapWidget as svelteSwapWidgetAction } from "../src/adapters/svelte.js";
 import { vEdelSwapWidget } from "../src/adapters/vue.js";
 import {
+  createSupaWalletAdapter,
   EDEL_SWAP_WIDGET_EVENTS,
   EDEL_SWAP_WIDGET_TAG,
   EdelSwapWidget,
@@ -548,6 +550,29 @@ export const ReactLight: Story = {
   render: (args) => <MockedStoryWrapper {...args} />,
 };
 
+function LiveStoryWrapper({
+  loopNetwork,
+  ...props
+}: EdelSwapWidgetProps & { loopNetwork: "mainnet" | "testnet" }) {
+  const walletAdapters = useMemo(
+    () => [
+      createSupaWalletAdapter(),
+      createLoopSdkWalletAdapter({
+        appName: "Edel Swap Playground",
+        network: loopNetwork,
+      }),
+    ],
+    [loopNetwork],
+  );
+  return (
+    <EdelSwapWidget
+      initialLogoUrls={MAINNET_SPOT_LOGO_URLS}
+      walletAdapters={walletAdapters}
+      {...props}
+    />
+  );
+}
+
 export const LiveMainNetQuotes: Story = {
   args: {
     theme: "dark",
@@ -558,7 +583,7 @@ export const LiveMainNetQuotes: Story = {
     defaultMaxSlippageBps: 100,
     ctaLabel: "Swap",
   },
-  render: (args) => <EdelSwapWidget initialLogoUrls={MAINNET_SPOT_LOGO_URLS} {...args} />,
+  render: (args) => <LiveStoryWrapper loopNetwork="mainnet" {...args} />,
 };
 
 export const LiveTestNetQuotes: Story = {
@@ -571,7 +596,7 @@ export const LiveTestNetQuotes: Story = {
     defaultMaxSlippageBps: 100,
     ctaLabel: "Swap",
   },
-  render: (args) => <EdelSwapWidget initialLogoUrls={MAINNET_SPOT_LOGO_URLS} {...args} />,
+  render: (args) => <LiveStoryWrapper loopNetwork="testnet" {...args} />,
 };
 
 const VUE_SNIPPET = `<script setup lang="ts">
