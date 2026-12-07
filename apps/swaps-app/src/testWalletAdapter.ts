@@ -37,6 +37,12 @@ function normalizeBalances(raw: unknown): Record<string, string> {
       normalized[asset] = String(amount);
     }
   }
+  if (normalized.USDCx && !normalized["USD.E"]) {
+    normalized["USD.E"] = normalized.USDCx;
+  }
+  if (!normalized.EDELx) {
+    normalized.EDELx = "10000";
+  }
   return normalized;
 }
 

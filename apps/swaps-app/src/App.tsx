@@ -278,7 +278,8 @@ export function App({ initialNetwork, walletAdapters: providedAdapters, client }
   );
 
   const businessId = network === "testnet" ? "edel-testnet" : "edel-internal";
-  const defaultToAsset = network === "testnet" ? "USD.E" : "USDCx";
+  const defaultFromAsset = network === "testnet" ? "USD.E" : "CC";
+  const defaultToAsset = network === "testnet" ? "EDELx" : "USDCx";
 
   return (
     <div className="swaps-shell">
@@ -452,7 +453,7 @@ export function App({ initialNetwork, walletAdapters: providedAdapters, client }
             businessId={businessId}
             network={network}
             theme="dark"
-            defaultFromAsset="CC"
+            defaultFromAsset={defaultFromAsset}
             defaultToAsset={defaultToAsset}
             walletAdapter={connectedWallet?.adapter}
             walletAdapters={syncedAdapters}
