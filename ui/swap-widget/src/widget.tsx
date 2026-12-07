@@ -1789,7 +1789,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       !activeOrderId ||
       activeOrderStatus === "settled" ||
       activeOrderStatus === "failed" ||
-      activeOrderStatus === "expired"
+      activeOrderStatus === "expired" ||
+      activeOrderStatus === "refunded"
     ) {
       return;
     }
@@ -1949,8 +1950,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
     setWalletError(null);
+    const targetSwapId = targetOrder.swapId ?? targetOrder.orderId;
+    let submitAttempted = false;
     try {
-      const targetSwapId = targetOrder.swapId ?? targetOrder.orderId;
       let signedAllocation: SwapWidgetSignedAllocation | null = null;
       if (typeof effectiveAdapter.signAllocation === "function") {
         const alloc = targetOrder.allocationInstructions;
@@ -1985,6 +1987,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         signedAllocation?.expiresAtEpochMs ??
         targetOrder.allocationInstructions?.lockExpiresAtEpochMs ??
         targetOrder.expiresAtEpochMs;
+      submitAttempted = true;
       const submitted = await client.submitSwapOrder(targetSwapId, {
         userAllocationContractIds,
         userAllocationExpiresAtEpochMs,
@@ -2004,22 +2007,61 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       }
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
-      if (err instanceof SupaWalletNotFoundError) {
-        setWalletError({
-          message: e.message,
-          installUrl: err.installUrl,
-          installLabel: "Install Supa Wallet",
-        });
-      } else if (err instanceof LoopWalletNotFoundError) {
-        setWalletError({
-          message: e.message,
-          installUrl: err.installUrl,
-          installLabel: "Install Loop",
-        });
-      } else {
-        setQuoteError(e.message);
+      const indicatesNotAwaitingLock =
+        /awaiting_lock|terminal|already\s+(settled|refunded|failed|expired|filled|locked|submitted)/i.test(
+          e.message,
+        );
+      let recoveredToSettled = false;
+      if (submitAttempted || indicatesNotAwaitingLock) {
+        try {
+          if (typeof client.getSwapOrder === "function") {
+            const latest = await client.getSwapOrder(targetSwapId);
+            if (latest && latest.status !== "awaiting_lock") {
+              setOrder(latest);
+              if (latest.status === "settled") {
+                recoveredToSettled = true;
+                setQuoteError(null);
+                setWalletError(null);
+                setBalanceRefreshNonce((n) => n + 1);
+                if (completedRef.current !== latest.orderId) {
+                  completedRef.current = latest.orderId;
+                  onSwapComplete?.(latest);
+                }
+              } else if (
+                latest.status === "refunded" ||
+                latest.status === "failed" ||
+                latest.status === "expired"
+              ) {
+                setBalanceRefreshNonce((n) => n + 1);
+              }
+            }
+          } else if (indicatesNotAwaitingLock) {
+            setOrder(null);
+          }
+        } catch {
+          if (indicatesNotAwaitingLock) {
+            setOrder(null);
+          }
+        }
       }
-      onError?.(e);
+      if (!recoveredToSettled) {
+        if (err instanceof SupaWalletNotFoundError) {
+          setWalletError({
+            message: e.message,
+            installUrl: err.installUrl,
+            installLabel: "Install Supa Wallet",
+          });
+        } else if (err instanceof LoopWalletNotFoundError) {
+          setWalletError({
+            message: e.message,
+            installUrl: err.installUrl,
+            installLabel: "Install Loop",
+          });
+        } else {
+          setQuoteError(e.message);
+        }
+        onError?.(e);
+      }
     } finally {
       setSubmittingSigned(false);
     }
