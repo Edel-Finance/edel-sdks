@@ -15,6 +15,7 @@ import {
   EDEL_TEST_WALLET_LOGO_DATA_URI,
   TESTNET_API_BASE_URL,
   TESTNET_INTEGRATOR_ID,
+  TESTNET_WALLET_PARTY_ID_STORAGE_KEY,
 } from "../src/testWalletAdapter.js";
 
 const SAMPLE_PARTY_ID = "79f7230a1234567890abcdef1234567890abcdef1234567890abcdef1257d5e8";
@@ -128,6 +129,7 @@ function createMockAdapters(options?: {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.localStorage.removeItem(TESTNET_WALLET_PARTY_ID_STORAGE_KEY);
   window.history.replaceState(null, "", "/");
 });
 
@@ -155,15 +157,18 @@ describe("resolveNetworkFromSearch & buildNetworkUrl", () => {
 });
 
 describe("createEdelTestWalletAdapter", () => {
-  it("connects, refreshes balances, signs allocations, and disconnects via testnet API", async () => {
+  it("connects, persists partyId, returns real balances, signs transfers, submits transactions, and clears storage on disconnect", async () => {
     const testPartyId = "edel-testnet-faucet::1220abcdef0123456789abcdef0123456789";
+    const receiverPartyId = "edel-swap-vault::1220fedcba9876543210fedcba9876543210";
+    const expiresAtEpochMs = 1_900_000_000_000;
+
     const mockFetch = vi
       .fn()
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
             partyId: testPartyId,
-            balances: { CC: "500.0", "USD.E": "1000.0" },
+            balances: { CC: "500.0", USDCx: "1000.0" },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -172,7 +177,7 @@ describe("createEdelTestWalletAdapter", () => {
         new Response(
           JSON.stringify({
             partyId: testPartyId,
-            balances: { CC: "490.0", "USD.E": "1025.0" },
+            balances: { CC: "490.0", USDCx: "1025.0" },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -181,7 +186,16 @@ describe("createEdelTestWalletAdapter", () => {
         new Response(
           JSON.stringify({
             contractIds: ["00alloc-contract-1"],
-            expiresAtEpochMs: 1_900_000_000_000,
+            expiresAtEpochMs,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            updateId: "upd-preapproval-1",
+            completionOffset: 42,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -194,9 +208,10 @@ describe("createEdelTestWalletAdapter", () => {
 
     const account = await adapter.connect();
     expect(account).toEqual({ partyId: testPartyId });
+    expect(window.localStorage.getItem(TESTNET_WALLET_PARTY_ID_STORAGE_KEY)).toBe(testPartyId);
     expect(mockFetch).toHaveBeenNthCalledWith(
       1,
-      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/session`,
+      `${TESTNET_API_BASE_URL}/v2/test-wallet/session`,
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({ integratorId: TESTNET_INTEGRATOR_ID }),
@@ -204,13 +219,16 @@ describe("createEdelTestWalletAdapter", () => {
     );
 
     const balances = await adapter.getBalances?.();
-    expect(balances).toEqual({ CC: "490.0", "USD.E": "1025.0", EDELx: "10000" });
+    expect(balances).toEqual({ CC: "490.0", USDCx: "1025.0" });
     expect(mockFetch).toHaveBeenNthCalledWith(
       2,
-      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/session`,
+      `${TESTNET_API_BASE_URL}/v2/test-wallet/session`,
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ integratorId: TESTNET_INTEGRATOR_ID }),
+        body: JSON.stringify({
+          integratorId: TESTNET_INTEGRATOR_ID,
+          partyId: testPartyId,
+        }),
       }),
     );
 
@@ -219,26 +237,89 @@ describe("createEdelTestWalletAdapter", () => {
       quoteId: "q-1",
       fromAsset: "CC",
       fromAmount: "10",
-      toAsset: "USD.E",
+      amountDecimal: "10.00",
+      toAsset: "USDCx",
       minReceived: "24.75",
+      receiverPartyId,
+      expiresAtEpochMs,
     });
     expect(signed).toEqual({
       contractIds: ["00alloc-contract-1"],
-      expiresAtEpochMs: 1_900_000_000_000,
+      expiresAtEpochMs,
     });
     expect(mockFetch).toHaveBeenNthCalledWith(
       3,
-      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/sign-allocation`,
+      `${TESTNET_API_BASE_URL}/v2/test-wallet/transfer`,
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({
-          swapId: "swap-test-123",
+          partyId: testPartyId,
+          receiverPartyId,
+          asset: "CC",
+          amountDecimal: "10.00",
+          executeBeforeIso: new Date(expiresAtEpochMs).toISOString(),
+          memo: "edel-swap:swap-test-123",
+          integratorId: TESTNET_INTEGRATOR_ID,
+        }),
+      }),
+    );
+
+    const txResult = await adapter.submitTransaction?.({
+      commands: [{ CreateCommand: { templateId: "TransferPreapproval" } }],
+      disclosedContracts: [{ contractId: "00disclosed-1" }],
+      synchronizerId: "global-domain::1220sync",
+    });
+    expect(txResult).toEqual({
+      updateId: "upd-preapproval-1",
+      completionOffset: 42,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      4,
+      `${TESTNET_API_BASE_URL}/v2/test-wallet/submit-transaction`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          partyId: testPartyId,
+          commands: [{ CreateCommand: { templateId: "TransferPreapproval" } }],
+          disclosedContracts: [{ contractId: "00disclosed-1" }],
+          synchronizerId: "global-domain::1220sync",
           integratorId: TESTNET_INTEGRATOR_ID,
         }),
       }),
     );
 
     await adapter.disconnect?.();
+    expect(window.localStorage.getItem(TESTNET_WALLET_PARTY_ID_STORAGE_KEY)).toBeNull();
+  });
+
+  it("reuses persisted partyId from localStorage across page reloads", async () => {
+    const persistedPartyId = "edel-persisted::122011223344556677889900aabbccddeeff";
+    window.localStorage.setItem(TESTNET_WALLET_PARTY_ID_STORAGE_KEY, persistedPartyId);
+
+    const mockFetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          partyId: persistedPartyId,
+          balances: { USDCx: "250.0" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const adapter = createEdelTestWalletAdapter({ fetchImpl: mockFetch });
+    const account = await adapter.connect();
+
+    expect(account).toEqual({ partyId: persistedPartyId });
+    expect(mockFetch).toHaveBeenCalledWith(
+      `${TESTNET_API_BASE_URL}/v2/test-wallet/session`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          integratorId: TESTNET_INTEGRATOR_ID,
+          partyId: persistedPartyId,
+        }),
+      }),
+    );
   });
 });
 
@@ -488,14 +569,14 @@ describe("Edel Swaps standalone app", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("connects Edel Test Wallet on Testnet via /v2/swaps/test-wallet/session and syncs navbar pill + widget", async () => {
+  it("connects Edel Test Wallet on Testnet via /v2/test-wallet/session and syncs navbar pill + widget", async () => {
     const faucetPartyId = "edel-faucet::122099887766554433221100ffeeddccbbaa";
     const fetchSpy = vi.fn().mockImplementation(
       async () =>
         new Response(
           JSON.stringify({
             partyId: faucetPartyId,
-            balances: { CC: "250.5", "USD.E": "1000.0" },
+            balances: { CC: "250.5", USDCx: "1000.0" },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -515,7 +596,7 @@ describe("Edel Swaps standalone app", () => {
     });
 
     expect(fetchSpy).toHaveBeenCalledWith(
-      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/session`,
+      `${TESTNET_API_BASE_URL}/v2/test-wallet/session`,
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({ integratorId: TESTNET_INTEGRATOR_ID }),
