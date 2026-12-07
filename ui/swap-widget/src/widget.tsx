@@ -1363,6 +1363,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   }, [walletSheetOpen, connectingWallet]);
 
   const completedRef = useRef<string | null>(null);
+  const submittingSignedRef = useRef(false);
+  const submittedSwapIdsRef = useRef<Set<string>>(new Set());
   const pairRef = useRef<HTMLDivElement | null>(null);
 
   // Close open token dropdown on outside click or Escape
@@ -1946,11 +1948,19 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   };
 
   const submitOrderForSigning = async (targetOrder: SwapOrder) => {
+    const targetSwapId = targetOrder.swapId ?? targetOrder.orderId;
+    if (
+      submittingSignedRef.current ||
+      (targetOrder.status !== "quoted" && targetOrder.status !== "awaiting_lock") ||
+      (targetSwapId.length > 0 && submittedSwapIdsRef.current.has(targetSwapId))
+    ) {
+      return;
+    }
+    submittingSignedRef.current = true;
     setSubmittingSigned(true);
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
     setWalletError(null);
-    const targetSwapId = targetOrder.swapId ?? targetOrder.orderId;
     let submitAttempted = false;
     try {
       let signedAllocation: SwapWidgetSignedAllocation | null = null;
@@ -1988,6 +1998,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         targetOrder.allocationInstructions?.lockExpiresAtEpochMs ??
         targetOrder.expiresAtEpochMs;
       submitAttempted = true;
+      if (targetSwapId.length > 0) {
+        submittedSwapIdsRef.current.add(targetSwapId);
+      }
       const submitted = await client.submitSwapOrder(targetSwapId, {
         userAllocationContractIds,
         userAllocationExpiresAtEpochMs,
@@ -2012,6 +2025,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           e.message,
         );
       let recoveredToSettled = false;
+      let displayErrorMessage = e.message;
       if (submitAttempted || indicatesNotAwaitingLock) {
         try {
           if (typeof client.getSwapOrder === "function") {
@@ -2033,6 +2047,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 latest.status === "expired"
               ) {
                 setBalanceRefreshNonce((n) => n + 1);
+                const failureReason =
+                  typeof latest.failureReason === "string" ? latest.failureReason.trim() : "";
+                if (failureReason.length > 0) {
+                  displayErrorMessage = failureReason;
+                } else if (indicatesNotAwaitingLock) {
+                  displayErrorMessage =
+                    latest.status === "refunded"
+                      ? "Swap order was refunded."
+                      : latest.status === "expired"
+                        ? "Swap order expired."
+                        : "Swap order failed.";
+                }
               }
             }
           } else if (indicatesNotAwaitingLock) {
@@ -2051,18 +2077,21 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             installUrl: err.installUrl,
             installLabel: "Install Supa Wallet",
           });
+          onError?.(e);
         } else if (err instanceof LoopWalletNotFoundError) {
           setWalletError({
             message: e.message,
             installUrl: err.installUrl,
             installLabel: "Install Loop",
           });
+          onError?.(e);
         } else {
-          setQuoteError(e.message);
+          setQuoteError(displayErrorMessage);
+          onError?.(displayErrorMessage === e.message ? e : new Error(displayErrorMessage));
         }
-        onError?.(e);
       }
     } finally {
+      submittingSignedRef.current = false;
       setSubmittingSigned(false);
     }
   };

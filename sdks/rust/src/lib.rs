@@ -163,6 +163,72 @@ pub const DEFAULT_MAX_SLIPPAGE_BPS: u32 = 100;
 pub const MIN_SLIPPAGE_BPS: u32 = 1;
 pub const MAX_SLIPPAGE_BPS: u32 = 5_000;
 pub const DEFAULT_QUOTE_TTL_SECONDS: u64 = 20;
+pub const DEFAULT_SWAP_ATOM_DECIMALS: u32 = 10;
+pub const DEFAULT_SWAP_DECIMALS: u32 = DEFAULT_SWAP_ATOM_DECIMALS;
+pub const SWAP_ATOMS_PER_UNIT: u64 = 10_000_000_000;
+
+/// Convert a decimal amount string (e.g. `"100"` or `"0.25"`) into integer atom
+/// units (`10^decimals`, default `10^10`) without floating-point loss.
+pub fn decimal_to_atoms(amount: &str, decimals: u32) -> Result<String, EdelError> {
+    let trimmed = amount.trim();
+    if trimmed.is_empty() {
+        return Err(EdelError::InvalidParameter(format!(
+            "Invalid decimal swap amount: {amount}"
+        )));
+    }
+    let mut parts = trimmed.split('.');
+    let whole = parts.next().unwrap_or("");
+    let frac = parts.next().unwrap_or("");
+    if parts.next().is_some()
+        || whole.is_empty()
+        || !whole.bytes().all(|b| b.is_ascii_digit())
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+        || (trimmed.contains('.') && frac.is_empty())
+    {
+        return Err(EdelError::InvalidParameter(format!(
+            "Invalid decimal swap amount: {amount}"
+        )));
+    }
+    let dec = decimals as usize;
+    let mut padded_frac = String::with_capacity(dec);
+    if dec > 0 {
+        let take = frac.len().min(dec);
+        padded_frac.push_str(&frac[..take]);
+        for _ in take..dec {
+            padded_frac.push('0');
+        }
+    }
+    let combined = format!("{whole}{padded_frac}");
+    let stripped = combined.trim_start_matches('0');
+    Ok(if stripped.is_empty() {
+        "0".to_string()
+    } else {
+        stripped.to_string()
+    })
+}
+
+/// Convert a base integer atom string (`10^decimals`, default `10^10`) into a
+/// trimmed human-readable decimal string.
+pub fn atoms_to_decimal(atoms: &str, decimals: u32) -> String {
+    let trimmed = atoms.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) || decimals == 0 {
+        return trimmed.to_string();
+    }
+    let dec = decimals as usize;
+    let padded = if trimmed.len() <= dec {
+        format!("{}{}", "0".repeat(dec + 1 - trimmed.len()), trimmed)
+    } else {
+        trimmed.to_string()
+    };
+    let split_idx = padded.len() - dec;
+    let whole = &padded[..split_idx];
+    let frac = padded[split_idx..].trim_end_matches('0');
+    if frac.is_empty() {
+        whole.to_string()
+    } else {
+        format!("{whole}.{frac}")
+    }
+}
 
 pub fn validate_max_slippage_bps(bps: Option<u32>) -> Result<u32, EdelError> {
     let effective = bps.unwrap_or(DEFAULT_MAX_SLIPPAGE_BPS);
@@ -202,7 +268,12 @@ pub enum EdelError {
 pub struct SwapQuoteRequest {
     pub from_asset: String,
     pub to_asset: String,
+    /// Human-readable input amount (converted to 1e10 `amountAtoms` when `amount_atoms` is omitted).
+    #[serde(default, skip_serializing)]
     pub from_amount: String,
+    /// Optional explicit input amount in base atomic units (1e10 scale).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount_atoms: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_slippage_bps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -453,6 +524,19 @@ impl EdelClient {
         let mut normalized = req.clone();
         let bps = validate_max_slippage_bps(req.max_slippage_bps.or(req.slippage_bps))?;
         normalized.max_slippage_bps = Some(bps);
+        normalized.amount_atoms = match req
+            .amount_atoms
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(explicit) => Some(explicit.to_string()),
+            None if !req.from_amount.trim().is_empty() => Some(decimal_to_atoms(
+                &req.from_amount,
+                DEFAULT_SWAP_ATOM_DECIMALS,
+            )?),
+            None => None,
+        };
         normalized.integrator_id = req
             .business_id
             .as_deref()
@@ -1269,6 +1353,27 @@ mod tests {
         assert_eq!(
             captured[2].0,
             "GET /v2/swaps/earnings?integratorId=edel-internal&asset=USDCx HTTP/1.1"
+        );
+        assert_eq!(quote_json["amountAtoms"], "100000000000");
+        assert!(quote_json.get("fromAmount").is_none());
+    }
+
+    #[test]
+    fn swap_atom_conversions_use_10_canton_decimals() {
+        assert_eq!(DEFAULT_SWAP_ATOM_DECIMALS, 10);
+        assert_eq!(DEFAULT_SWAP_DECIMALS, 10);
+        assert_eq!(SWAP_ATOMS_PER_UNIT, 10_000_000_000);
+        assert_eq!(
+            decimal_to_atoms("100", DEFAULT_SWAP_ATOM_DECIMALS).unwrap(),
+            "1000000000000"
+        );
+        assert_eq!(
+            atoms_to_decimal("10000000000", DEFAULT_SWAP_ATOM_DECIMALS),
+            "1"
+        );
+        assert_eq!(
+            atoms_to_decimal("1000000000000", DEFAULT_SWAP_ATOM_DECIMALS),
+            "100"
         );
     }
 }

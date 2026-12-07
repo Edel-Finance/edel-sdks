@@ -45,64 +45,64 @@ const MOCK_RATES: Record<string, number> = {
 const MOCK_PAIRS: SwapPair[] = [
   {
     pairId: "CC-USDCx",
-    fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "1",
     maxFromAmount: "500000",
     active: true,
   },
   {
     pairId: "EDELx-USDCx",
-    fromAsset: { symbol: "EDELx", name: "Edel Token", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "EDELx", name: "Edel Token", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "1",
     maxFromAmount: "250000",
     active: true,
   },
   {
     pairId: "NVDAe-USDCx",
-    fromAsset: { symbol: "NVDAe", name: "NVIDIA Token", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "NVDAe", name: "NVIDIA Token", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "0.01",
     maxFromAmount: "5000",
     active: true,
   },
   {
     pairId: "SPYe-USDCx",
-    fromAsset: { symbol: "SPYe", name: "S&P 500 Token", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "SPYe", name: "S&P 500 Token", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "0.01",
     maxFromAmount: "2000",
     active: true,
   },
   {
     pairId: "QQQe-USDCx",
-    fromAsset: { symbol: "QQQe", name: "Nasdaq 100 Token", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "QQQe", name: "Nasdaq 100 Token", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "0.01",
     maxFromAmount: "2000",
     active: true,
   },
   {
     pairId: "SPCXe-USDCx",
-    fromAsset: { symbol: "SPCXe", name: "SpaceX Token", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "SPCXe", name: "SpaceX Token", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "0.05",
     maxFromAmount: "5000",
     active: true,
   },
   {
     pairId: "ANTe-USDCx",
-    fromAsset: { symbol: "ANTe", name: "Anthropic Token", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "ANTe", name: "Anthropic Token", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "0.05",
     maxFromAmount: "5000",
     active: true,
   },
   {
     pairId: "TTWOe-USDCx",
-    fromAsset: { symbol: "TTWOe", name: "Take-Two Token", decimals: 6 },
-    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+    fromAsset: { symbol: "TTWOe", name: "Take-Two Token", decimals: 10 },
+    toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10 },
     minFromAmount: "0.05",
     maxFromAmount: "5000",
     active: true,
@@ -165,7 +165,7 @@ function createInteractiveMockClient(): EdelClient {
       const fromNum = body.fromAmount
         ? Number(body.fromAmount) || 0
         : body.amountAtoms
-          ? Number(body.amountAtoms) / 1e8 || 0
+          ? Number(body.amountAtoms) / 1e10 || 0
           : 0;
       const fromAmountStr = body.fromAmount ?? String(fromNum);
       const maxSlippageBps = body.maxSlippageBps ?? 100;
@@ -186,7 +186,7 @@ function createInteractiveMockClient(): EdelClient {
         toAmount: netOut.toFixed(4),
         rate: rate.toFixed(4),
         minReceived: minReceived.toFixed(4),
-        minAmountOutAtoms: String(Math.floor(minReceived * 100_000_000)),
+        minAmountOutAtoms: String(Math.floor(minReceived * 10_000_000_000)),
         maxSlippageBps,
         priceImpactBps: 12,
         estimatedSeconds: 8,

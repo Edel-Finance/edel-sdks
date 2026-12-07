@@ -4021,4 +4021,215 @@ describe("@edel-finance/swap-widget", () => {
       Object.assign(globalThis, prevGlobals);
     }
   });
+
+  test("serializes 10 Canton decimals (10^10), prevents duplicate submitSwapOrder calls, and surfaces refunded failureReason cleanly", async () => {
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const partyId = `alice::1220${"9".repeat(64)}`;
+    let capturedAmountAtoms: string | undefined;
+    let submitCount = 0;
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/v2/swaps/pairs")) {
+        return new Response(
+          JSON.stringify({
+            pairs: [
+              {
+                pairId: "EDELx/USDCx",
+                baseAsset: "EDELx",
+                quoteAsset: "USDCx",
+                active: true,
+                halted: false,
+                minQuantityAtoms: "10000000000",
+                maxSellBaseAtoms: "100000000000000",
+                networkFeeAtoms: "0",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v2/markets")) {
+        return new Response(JSON.stringify({ markets: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/v2/swaps/quotes")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { amountAtoms?: string };
+        capturedAmountAtoms = body.amountAtoms;
+        return new Response(
+          JSON.stringify({
+            quote: {
+              quoteId: "q_10dec_widget",
+              fromAsset: "USDCx",
+              toAsset: "EDELx",
+              fromAmountAtoms: "1000000000000",
+              toAmountAtoms: "10000000000",
+              minAmountOutAtoms: "9900000000",
+              maxSlippageBps: 100,
+              priceImpactBps: 0,
+              feeBreakdown: {
+                feeAsset: "USDCx",
+                spotTakerFeeAtoms: "0",
+                rfqFeeAtoms: "0",
+                networkFeeAtoms: "0",
+                integratorFeeAtoms: "0",
+              },
+              expiresAtEpochMs: Date.now() + 20_000,
+              ttlMs: 20_000,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v2/swaps/orders")) {
+        return new Response(
+          JSON.stringify({
+            order: {
+              swapId: "swap_refund_reason_1",
+              quoteId: "q_10dec_widget",
+              status: "awaiting_lock",
+              fromAsset: "USDCx",
+              toAsset: "EDELx",
+              fromAmountAtoms: "1000000000000",
+              toAmountAtoms: "10000000000",
+              minAmountOutAtoms: "9900000000",
+              expiresAtEpochMs: Date.now() + 60_000,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v2/swaps/orders/swap_refund_reason_1/submit")) {
+        submitCount += 1;
+        return new Response(
+          JSON.stringify({
+            code: "swap_invalid_status",
+            message: "Swap order is not in awaiting_lock state",
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v2/swaps/orders/swap_refund_reason_1")) {
+        return new Response(
+          JSON.stringify({
+            order: {
+              swapId: "swap_refund_reason_1",
+              quoteId: "q_10dec_widget",
+              status: "refunded",
+              fromAsset: "USDCx",
+              toAsset: "EDELx",
+              fromAmountAtoms: "1000000000000",
+              toAmountAtoms: "10000000000",
+              minAmountOutAtoms: "9900000000",
+              failureReason: "Order notional below minimum after fees",
+              expiresAtEpochMs: Date.now() + 60_000,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const realClient = new EdelClient({
+      network: "testnet",
+      fetchImpl: fakeFetch,
+      maxRetries: 0,
+    });
+    const quote = await realClient.getSwapQuote({
+      fromAsset: "USDCx",
+      toAsset: "EDELx",
+      fromAmount: "100",
+    });
+    expect(capturedAmountAtoms).toBe("1000000000000");
+    expect(quote.fromAmount).toBe("100");
+    expect(quote.toAmount).toBe("1");
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId };
+      },
+      async signAllocation() {
+        return {
+          contractIds: ["cid_refund_1"],
+          expiresAtEpochMs: Date.now() + 60_000,
+        };
+      },
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={realClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={partyId}
+            defaultFrom="USDCx"
+            defaultTo="EDELx"
+            initialQuote={quote}
+            initialOrder={{
+              ...SAMPLE_ORDER,
+              orderId: "swap_refund_reason_1",
+              swapId: "swap_refund_reason_1",
+              status: "awaiting_lock",
+              fromAsset: "USDCx",
+              toAsset: "EDELx",
+              fromAmount: "100",
+              toAmount: "1",
+              expiresAtEpochMs: Date.now() + 60_000,
+            }}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      await act(async () => {
+        getCta()?.click();
+        getCta()?.click();
+      });
+
+      expect(submitCount).toBe(1);
+      const errText = container.querySelector('[data-testid="quote-error"]')?.textContent ?? "";
+      expect(errText).toContain("Order notional below minimum after fees");
+      expect(errText).not.toContain("awaiting_lock");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
 });
