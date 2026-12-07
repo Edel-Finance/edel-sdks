@@ -28,9 +28,49 @@ export interface SwapWidgetEmbedOptions {
 }
 
 export const SWAP_WIDGET_ORIGINS: Record<EdelNetwork, string> = {
-  mainnet: "https://app.edel.finance/embed/swap",
-  testnet: "https://testnet.edel.finance/embed/swap",
+  mainnet: "https://swaps.edel.finance/embed",
+  testnet: "https://swaps.edel.finance/embed",
 };
+
+export const EDEL_SWAP_IFRAME_MESSAGE_SOURCE = "edel-swap-widget" as const;
+
+export type EdelSwapIframeMessage =
+  | { source: typeof EDEL_SWAP_IFRAME_MESSAGE_SOURCE; type: "ready" }
+  | {
+      source: typeof EDEL_SWAP_IFRAME_MESSAGE_SOURCE;
+      type: "resize";
+      payload: { height: number };
+    }
+  | { source: typeof EDEL_SWAP_IFRAME_MESSAGE_SOURCE; type: "quote"; payload: SwapQuote }
+  | { source: typeof EDEL_SWAP_IFRAME_MESSAGE_SOURCE; type: "swap-complete"; payload: SwapOrder }
+  | {
+      source: typeof EDEL_SWAP_IFRAME_MESSAGE_SOURCE;
+      type: "error";
+      payload: { message: string };
+    }
+  | {
+      source: typeof EDEL_SWAP_IFRAME_MESSAGE_SOURCE;
+      type: "slippage-change";
+      payload: { maxSlippageBps: number };
+    };
+
+export interface EdelSwapIframeEventHandlers {
+  onReady?: () => void;
+  onResize?: (detail: { height: number }) => void;
+  onQuote?: (quote: SwapQuote) => void;
+  onSwapComplete?: (order: SwapOrder) => void;
+  onError?: (detail: { message: string }) => void;
+  onSlippageChange?: (detail: { maxSlippageBps: number }) => void;
+}
+
+export interface ListenEdelSwapIframeOptions {
+  /** Expected iframe origin (defaults to "https://swaps.edel.finance"). */
+  expectedOrigin?: string;
+  /** Optional iframe element to verify `event.source === iframe.contentWindow`. */
+  iframe?: Pick<HTMLIFrameElement, "contentWindow"> | null;
+  /** Optional window target (defaults to global `window`). */
+  targetWindow?: Pick<Window, "addEventListener" | "removeEventListener">;
+}
 
 export const EDEL_SWAP_WIDGET_TAG = "edel-swap-widget" as const;
 
@@ -167,6 +207,102 @@ export function buildSwapWidgetEmbedSnippet(
   ].join("\n");
 }
 
+const DEFAULT_IFRAME_ORIGIN = new URL(SWAP_WIDGET_ORIGINS.mainnet).origin;
+
+/**
+ * Type guard validating `postMessage` payloads emitted by the hosted
+ * `https://swaps.edel.finance/embed` iframe.
+ */
+export function isEdelSwapIframeMessage(data: unknown): data is EdelSwapIframeMessage {
+  if (typeof data !== "object" || data === null) {
+    return false;
+  }
+  const record = data as Record<string, unknown>;
+  if (record.source !== EDEL_SWAP_IFRAME_MESSAGE_SOURCE || typeof record.type !== "string") {
+    return false;
+  }
+  switch (record.type) {
+    case "ready":
+      return true;
+    case "resize": {
+      const payload = record.payload as Record<string, unknown> | null | undefined;
+      return typeof payload === "object" && payload !== null && typeof payload.height === "number";
+    }
+    case "quote":
+    case "swap-complete":
+      return typeof record.payload === "object" && record.payload !== null;
+    case "error": {
+      const payload = record.payload as Record<string, unknown> | null | undefined;
+      return typeof payload === "object" && payload !== null && typeof payload.message === "string";
+    }
+    case "slippage-change": {
+      const payload = record.payload as Record<string, unknown> | null | undefined;
+      return (
+        typeof payload === "object" &&
+        payload !== null &&
+        typeof payload.maxSlippageBps === "number"
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * Subscribes to typed `postMessage` lifecycle events from the hosted
+ * `https://swaps.edel.finance/embed` iframe for non-React host applications.
+ * Enforces strict origin validation and returns an unsubscribe cleanup function.
+ */
+export function listenEdelSwapIframeEvents(
+  handlers: EdelSwapIframeEventHandlers,
+  options: ListenEdelSwapIframeOptions = {},
+): () => void {
+  const target = options.targetWindow ?? (typeof window !== "undefined" ? window : undefined);
+  if (!target) {
+    return () => {};
+  }
+  const expectedOrigin = options.expectedOrigin
+    ? new URL(options.expectedOrigin).origin
+    : DEFAULT_IFRAME_ORIGIN;
+
+  const listener = (event: MessageEvent): void => {
+    if (event.origin !== expectedOrigin) {
+      return;
+    }
+    if (options.iframe && event.source !== options.iframe.contentWindow) {
+      return;
+    }
+    if (!isEdelSwapIframeMessage(event.data)) {
+      return;
+    }
+    switch (event.data.type) {
+      case "ready":
+        handlers.onReady?.();
+        break;
+      case "resize":
+        handlers.onResize?.(event.data.payload);
+        break;
+      case "quote":
+        handlers.onQuote?.(event.data.payload);
+        break;
+      case "swap-complete":
+        handlers.onSwapComplete?.(event.data.payload);
+        break;
+      case "error":
+        handlers.onError?.(event.data.payload);
+        break;
+      case "slippage-change":
+        handlers.onSlippageChange?.(event.data.payload);
+        break;
+    }
+  };
+
+  target.addEventListener("message", listener as EventListener);
+  return () => {
+    target.removeEventListener("message", listener as EventListener);
+  };
+}
+
 function buildShadowStyles(theme: SwapWidgetTheme): string {
   return `:host{display:block;max-width:440px;width:100%;}\n${getIsolatedWidgetCss(theme)}`;
 }
@@ -224,8 +360,9 @@ function decoratePropsWithEvents(
 
 /**
  * Imperatively mounts the interactive `<EdelSwapWidget />` into any DOM element,
- * with Shadow DOM CSS isolation enabled by default so host styles in Vue, Svelte,
- * Angular, SolidJS, or plain HTML never collide with the widget.
+ * with Shadow DOM CSS isolation enabled by default so host styles never collide
+ * with the widget. For non-React frameworks where both Supa Wallet and Loop Wallet
+ * are required, embed `https://swaps.edel.finance/embed` in an iframe instead.
  */
 export function mountEdelSwapWidget(
   target: HTMLElement,

@@ -1,6 +1,6 @@
 # `@edel-finance/swap-widget`
 
-Embeddable Swap Widget for **Edel Markets** (MainNet and TestNet), powered by `@edel-finance/sdk` with Alpine Forest II dark/light theming, Shadow DOM CSS isolation, RFQ slippage presets (`1.0%` / `2.0%` / `3.0%` + Custom), and live 5-step WebSocket settlement tracking.
+Embeddable React Swap Widget and hosted iframe embed for **Edel Markets** (MainNet and TestNet), powered by `@edel-finance/sdk` with Alpine Forest II dark/light theming, RFQ slippage presets (`1.0%` / `2.0%` / `3.0%` + Custom), Supa Wallet (`@edel-finance/swap-widget/supa`), Loop Wallet (`@edel-finance/swap-widget/loop`), and live 5-step WebSocket settlement tracking.
 
 ## Install
 
@@ -8,14 +8,25 @@ Embeddable Swap Widget for **Edel Markets** (MainNet and TestNet), powered by `@
 pnpm add @edel-finance/swap-widget @edel-finance/sdk react react-dom
 ```
 
-All framework subpath adapters (`vue`, `svelte`, `angular`, `solid`) have **zero runtime dependency** on the target framework and isolate styles inside an open Shadow DOM root.
-
-## React
+## React (with Supa Wallet and Loop Wallet)
 
 ```tsx
+import { useMemo } from "react";
 import { EdelSwapWidget } from "@edel-finance/swap-widget";
+import { createLoopSdkWalletAdapter } from "@edel-finance/swap-widget/loop";
+import { createSupaSdkWalletAdapter } from "@edel-finance/swap-widget/supa";
 
 export function SwapPage() {
+  const walletAdapters = useMemo(
+    () => [
+      createSupaSdkWalletAdapter({
+        /* Supa SDK auth & Canton state */
+      }),
+      createLoopSdkWalletAdapter({ appName: "Your App", network: "mainnet" }),
+    ],
+    [],
+  );
+
   return (
     <EdelSwapWidget
       network="mainnet"
@@ -24,113 +35,44 @@ export function SwapPage() {
       defaultTo="USDCx"
       defaultMaxSlippageBps={100}
       theme="dark"
+      walletAdapters={walletAdapters}
       onSwapComplete={(order) => console.log("Settled:", order.swapId)}
     />
   );
 }
 ```
 
-## Vue >= 3
+## Non-React Frameworks: Hosted iframe Embed
 
-```vue
-<script setup lang="ts">
-import { h } from "vue";
-import { createVueSwapWidget } from "@edel-finance/swap-widget/vue";
+For non-React applications (Vue, Svelte, Angular, Solid, or plain HTML), embed the hosted widget at `https://swaps.edel.finance/embed` so both Supa Wallet and Loop Wallet work out of the box:
 
-const EdelSwapWidget = createVueSwapWidget(h);
-</script>
-
-<template>
-  <EdelSwapWidget
-    network="mainnet"
-    business-id="your-business-id"
-    default-from="CC"
-    default-to="USDCx"
-    theme="dark"
-    @swap-complete="(order) => console.log('Settled:', order.swapId)"
-  />
-</template>
+```html
+<iframe src="https://swaps.edel.finance/embed?network=mainnet&businessId=your-business-id&from=CC&to=USDCx&theme=dark" title="Edel Swap Widget"
+  width="100%" height="560" allow="clipboard-write"
+  style="border:0;border-radius:18px;overflow:hidden;max-width:440px;"></iframe>
 ```
 
-Or use the zero-boilerplate directive `vEdelSwapWidget`:
-
-```vue
-<div v-edel-swap-widget="{ network: 'mainnet', theme: 'dark', businessId: 'your-business-id' }" />
-```
-
-## Svelte >= 5
-
-```svelte
-<script lang="ts">
-  import { edelSwapWidget } from "@edel-finance/swap-widget/svelte";
-
-  let theme = $state<"dark" | "light">("dark");
-</script>
-
-<div
-  use:edelSwapWidget={{
-    network: "mainnet",
-    businessId: "your-business-id",
-    defaultFrom: "CC",
-    defaultTo: "USDCx",
-    theme,
-  }}
-></div>
-```
-
-For Svelte 5 `$effect` rune mounting, use `mountSvelteSwapWidget(containerEl, props)`.
-
-## Angular >= 17
+Use `buildSwapWidgetUrl`, `buildSwapWidgetEmbedSnippet`, and `listenEdelSwapIframeEvents` for typed URL construction and `postMessage` lifecycle events:
 
 ```ts
-import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild } from "@angular/core";
-import { EdelSwapWidgetAngularController } from "@edel-finance/swap-widget/angular";
+import { buildSwapWidgetUrl, listenEdelSwapIframeEvents } from "@edel-finance/swap-widget";
 
-@Component({
-  selector: "app-edel-swap",
-  standalone: true,
-  template: `<div #swapHost></div>`,
-})
-export class EdelSwapComponent implements AfterViewInit, OnDestroy {
-  @ViewChild("swapHost", { static: true }) swapHost!: ElementRef<HTMLElement>;
-  private readonly controller = new EdelSwapWidgetAngularController();
+const iframeUrl = buildSwapWidgetUrl({
+  network: "mainnet",
+  businessId: "your-business-id",
+  defaultFrom: "CC",
+  defaultTo: "USDCx",
+  theme: "dark",
+});
 
-  ngAfterViewInit(): void {
-    this.controller.attach(this.swapHost.nativeElement, {
-      network: "mainnet",
-      businessId: "your-business-id",
-      defaultFrom: "CC",
-      defaultTo: "USDCx",
-      theme: "dark",
-    });
-  }
-
-  ngOnDestroy(): void {
-    this.controller.destroy();
-  }
-}
-```
-
-For Angular `CUSTOM_ELEMENTS_SCHEMA` templates with `<edel-swap-widget>`, call `registerEdelSwapWidgetElement()` and bind typed listeners with `bindEdelSwapWidgetEvents(element, handlers)`.
-
-## SolidJS
-
-```tsx
-import { onCleanup } from "solid-js";
-import { createSolidSwapWidget } from "@edel-finance/swap-widget/solid";
-
-export function SwapPanel() {
-  const widget = createSolidSwapWidget({
-    network: "mainnet",
-    businessId: "your-business-id",
-    defaultFrom: "CC",
-    defaultTo: "USDCx",
-    theme: "dark",
-  });
-
-  onCleanup(() => widget.cleanup());
-  return <div ref={widget.ref} />;
-}
+const unsubscribe = listenEdelSwapIframeEvents({
+  onReady: () => console.log("Widget ready"),
+  onResize: ({ height }) => console.log("Height:", height),
+  onQuote: (quote) => console.log("Quote:", quote.quoteId),
+  onSwapComplete: (order) => console.log("Settled:", order.swapId),
+  onError: ({ message }) => console.error("Error:", message),
+  onSlippageChange: ({ maxSlippageBps }) => console.log("Slippage:", maxSlippageBps),
+});
 ```
 
 ## Shadow DOM Web Component (`<edel-swap-widget>`)
@@ -158,14 +100,6 @@ Dispatched bubbling, composed `CustomEvent`s:
 - `edel-swap-complete`: `SwapOrder`
 - `edel-swap-error`: `{ message: string; error: Error }`
 - `edel-swap-slippage-change`: `{ maxSlippageBps: number }`
-
-## 3-Line Standalone iframe Embed
-
-```html
-<iframe src="https://app.edel.finance/embed/swap?network=mainnet&from=CC&to=USDCx&theme=dark" title="Edel Swap Widget"
-  width="100%" height="560" allow="clipboard-write"
-  style="border:0;border-radius:18px;overflow:hidden;max-width:440px;"></iframe>
-```
 
 ## Interactive Storybook
 

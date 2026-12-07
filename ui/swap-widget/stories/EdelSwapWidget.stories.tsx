@@ -8,12 +8,9 @@ import {
 } from "@edel-finance/sdk";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EdelSwapWidgetAngularController } from "../src/adapters/angular.js";
 import { createLoopSdkWalletAdapter } from "../src/adapters/loop.js";
-import { createSolidSwapWidget } from "../src/adapters/solid.js";
-import { edelSwapWidget as svelteSwapWidgetAction } from "../src/adapters/svelte.js";
-import { vEdelSwapWidget } from "../src/adapters/vue.js";
 import {
+  buildSwapWidgetEmbedSnippet,
   createSupaWalletAdapter,
   EDEL_SWAP_WIDGET_EVENTS,
   EDEL_SWAP_WIDGET_TAG,
@@ -675,236 +672,45 @@ export const LiveTestNetQuotes: Story = {
   render: (args) => <LiveStoryWrapper loopNetwork="testnet" {...args} />,
 };
 
-const VUE_SNIPPET = `<script setup lang="ts">
-import { vEdelSwapWidget } from "@edel-finance/swap-widget/vue";
-
-const swapProps = {
-  network: "mainnet" as const,
-  theme: "dark" as const,
+const IFRAME_SNIPPET = `${buildSwapWidgetEmbedSnippet({
+  network: "mainnet",
   businessId: "edel-internal",
-  defaultFrom: "NVDAe",
+  defaultFrom: "CC",
   defaultTo: "USDCx",
-  defaultMaxSlippageBps: 100,
-};
-</script>
+  theme: "dark",
+})}
 
-<template>
-  <div v-edel-swap-widget="swapProps" />
-</template>`;
+// Subscribe to typed postMessage events in any non-React app:
+import { listenEdelSwapIframeEvents } from "@edel-finance/swap-widget";
 
-function Vue3AdapterDemo() {
-  const hostRef = useRef<HTMLDivElement | null>(null);
+const unsubscribe = listenEdelSwapIframeEvents({
+  onQuote: (quote) => console.log("Quote:", quote.quoteId),
+  onSwapComplete: (order) => console.log("Settled:", order.swapId),
+  onError: ({ message }) => console.error(message),
+});`;
 
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    vEdelSwapWidget.mounted(el, {
-      value: {
-        theme: "dark",
-        network: "mainnet",
-        businessId: "edel-internal",
-        defaultFrom: "NVDAe",
-        defaultTo: "USDCx",
-        defaultMaxSlippageBps: 100,
-        initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
-        walletAdapter: createMockSupaWalletAdapter(),
-        client: createInteractiveMockClient(),
-      },
-    });
-    return () => {
-      vEdelSwapWidget.unmounted(el);
-    };
-  }, []);
-
+function IframeEmbedDemo() {
   return (
     <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
-      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
+      <MockedStoryWrapper
+        theme="dark"
+        network="mainnet"
+        businessId="edel-internal"
+        defaultFrom="CC"
+        defaultTo="USDCx"
+        defaultMaxSlippageBps={100}
+      />
       <FrameworkSnippetCard
-        framework="Vue 3 Adapter"
-        subpath="@edel-finance/swap-widget/vue"
-        code={VUE_SNIPPET}
+        framework="Hosted Iframe Embed (Non-React Apps)"
+        subpath="https://swaps.edel.finance/embed"
+        code={IFRAME_SNIPPET}
       />
     </div>
   );
 }
 
-export const Vue3Adapter: Story = {
-  render: () => <Vue3AdapterDemo />,
-};
-
-const SVELTE_SNIPPET = `<script lang="ts">
-  import { edelSwapWidget } from "@edel-finance/swap-widget/svelte";
-
-  let swapProps = $state({
-    network: "mainnet" as const,
-    theme: "dark" as const,
-    businessId: "edel-internal",
-    defaultFrom: "SPYe",
-    defaultTo: "USDCx",
-    defaultMaxSlippageBps: 100,
-  });
-</script>
-
-<div use:edelSwapWidget={swapProps}></div>`;
-
-function Svelte5AdapterDemo() {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    const action = svelteSwapWidgetAction(el, {
-      theme: "dark",
-      network: "mainnet",
-      businessId: "edel-internal",
-      defaultFrom: "SPYe",
-      defaultTo: "USDCx",
-      defaultMaxSlippageBps: 100,
-      initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
-      walletAdapter: createMockSupaWalletAdapter(),
-      client: createInteractiveMockClient(),
-    });
-    return () => {
-      action.destroy?.();
-    };
-  }, []);
-
-  return (
-    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
-      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
-      <FrameworkSnippetCard
-        framework="Svelte 5 Adapter"
-        subpath="@edel-finance/swap-widget/svelte"
-        code={SVELTE_SNIPPET}
-      />
-    </div>
-  );
-}
-
-export const Svelte5Adapter: Story = {
-  render: () => <Svelte5AdapterDemo />,
-};
-
-const ANGULAR_SNIPPET = `import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild } from "@angular/core";
-import { EdelSwapWidgetAngularController } from "@edel-finance/swap-widget/angular";
-
-@Component({
-  selector: "app-edel-swap",
-  standalone: true,
-  template: \`<div #swapHost></div>\`,
-})
-export class EdelSwapComponent implements AfterViewInit, OnDestroy {
-  @ViewChild("swapHost", { static: true }) host!: ElementRef<HTMLElement>;
-  private readonly widget = new EdelSwapWidgetAngularController();
-
-  ngAfterViewInit(): void {
-    this.widget.attach(this.host.nativeElement, {
-      network: "mainnet",
-      theme: "dark",
-      businessId: "edel-internal",
-      defaultFrom: "EDELx",
-      defaultTo: "USDCx",
-    });
-  }
-
-  ngOnDestroy(): void {
-    this.widget.destroy();
-  }
-}`;
-
-function AngularAdapterDemo() {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    const controller = new EdelSwapWidgetAngularController();
-    controller.attach(el, {
-      theme: "dark",
-      network: "mainnet",
-      businessId: "edel-internal",
-      defaultFrom: "EDELx",
-      defaultTo: "USDCx",
-      defaultMaxSlippageBps: 100,
-      initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
-      walletAdapter: createMockSupaWalletAdapter(),
-      client: createInteractiveMockClient(),
-    });
-    return () => {
-      controller.destroy();
-    };
-  }, []);
-
-  return (
-    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
-      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
-      <FrameworkSnippetCard
-        framework="Angular Adapter"
-        subpath="@edel-finance/swap-widget/angular"
-        code={ANGULAR_SNIPPET}
-      />
-    </div>
-  );
-}
-
-export const AngularAdapter: Story = {
-  render: () => <AngularAdapterDemo />,
-};
-
-const SOLID_SNIPPET = `import { onCleanup } from "solid-js";
-import { createSolidSwapWidget } from "@edel-finance/swap-widget/solid";
-
-export function EdelSwapPanel() {
-  const widget = createSolidSwapWidget({
-    network: "mainnet",
-    theme: "dark",
-    businessId: "edel-internal",
-    defaultFrom: "QQQe",
-    defaultTo: "USDCx",
-    defaultMaxSlippageBps: 100,
-  });
-
-  onCleanup(() => widget.cleanup());
-  return <div ref={widget.ref} />;
-}`;
-
-function SolidJSAdapterDemo() {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    const handle = createSolidSwapWidget({
-      theme: "dark",
-      network: "mainnet",
-      businessId: "edel-internal",
-      defaultFrom: "QQQe",
-      defaultTo: "USDCx",
-      defaultMaxSlippageBps: 100,
-      initialLogoUrls: MAINNET_SPOT_LOGO_URLS,
-      walletAdapter: createMockSupaWalletAdapter(),
-      client: createInteractiveMockClient(),
-    });
-    handle.ref(el);
-    return () => {
-      handle.cleanup();
-    };
-  }, []);
-
-  return (
-    <div style={{ display: "grid", gap: 14, width: "100%", justifyItems: "center" }}>
-      <div ref={hostRef} style={{ width: "100%", display: "flex", justifyContent: "center" }} />
-      <FrameworkSnippetCard
-        framework="SolidJS Adapter"
-        subpath="@edel-finance/swap-widget/solid"
-        code={SOLID_SNIPPET}
-      />
-    </div>
-  );
-}
-
-export const SolidJSAdapter: Story = {
-  render: () => <SolidJSAdapterDemo />,
+export const IframeEmbed: Story = {
+  render: () => <IframeEmbedDemo />,
 };
 
 function WebComponentDemo() {
