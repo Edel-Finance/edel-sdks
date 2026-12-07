@@ -3764,4 +3764,261 @@ describe("@edel-finance/swap-widget", () => {
       Object.assign(globalThis, prevGlobals);
     }
   });
+
+  test("refreshes order status on submitSwapOrder failure: refunded transitions to Try Again and resets for a fresh swap", async () => {
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const partyId = `alice::1220${"e".repeat(64)}`;
+    let balanceReads = 0;
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId };
+      },
+      async getBalances() {
+        balanceReads += 1;
+        return { CC: "100", USDCx: "50" };
+      },
+      async signAllocation() {
+        return {
+          contractIds: ["cid_refund_1"],
+          expiresAtEpochMs: Date.now() + 60_000,
+        };
+      },
+    };
+
+    const awaitingOrder: SwapOrder = {
+      ...SAMPLE_ORDER,
+      orderId: "swap_refund_1",
+      swapId: "swap_refund_1",
+      status: "awaiting_lock",
+      expiresAtEpochMs: Date.now() + 60_000,
+    };
+    const refundedOrder: SwapOrder = {
+      ...awaitingOrder,
+      status: "refunded",
+      updatedAtEpochMs: Date.now() + 1_000,
+    };
+
+    let getSwapOrderCalls = 0;
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => ({
+        ...SAMPLE_QUOTE,
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+      }),
+      async submitSwapOrder() {
+        throw new Error("Execution failed and funds were refunded");
+      },
+      async getSwapOrder(swapId: string) {
+        getSwapOrderCalls += 1;
+        expect(swapId).toBe("swap_refund_1");
+        return refundedOrder;
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={partyId}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+            initialOrder={awaitingOrder}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      expect(getCta()?.textContent).toBe("Sign in Loop");
+      const balanceReadsBeforeSubmit = balanceReads;
+
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(getSwapOrderCalls).toBe(1);
+      expect(getCta()?.textContent).toBe("Try Again");
+      expect(getCta()?.textContent).not.toBe("Retry Sign");
+      expect(container.textContent).not.toContain("Retry Sign");
+      expect(balanceReads).toBeGreaterThan(balanceReadsBeforeSubmit);
+
+      // Clicking Try Again resets the terminal order for a fresh swap
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(getCta()?.textContent).toBe("Confirm Swap");
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("refreshes order status on awaiting_lock submit failure: settled transitions cleanly to Settled / Swap again", async () => {
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const partyId = `alice::1220${"f".repeat(64)}`;
+    let completedOrder: SwapOrder | null = null;
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      async connect() {
+        return { partyId };
+      },
+      async signAllocation() {
+        return {
+          contractIds: ["cid_settled_1"],
+          expiresAtEpochMs: Date.now() + 60_000,
+        };
+      },
+    };
+
+    const awaitingOrder: SwapOrder = {
+      ...SAMPLE_ORDER,
+      orderId: "swap_already_settled_1",
+      swapId: "swap_already_settled_1",
+      status: "awaiting_lock",
+      expiresAtEpochMs: Date.now() + 60_000,
+    };
+    const settledOrder: SwapOrder = {
+      ...awaitingOrder,
+      status: "settled",
+      settlementTxHash: "0xsettled_recovered_1",
+      updatedAtEpochMs: Date.now() + 1_000,
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => ({
+        ...SAMPLE_QUOTE,
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+      }),
+      async submitSwapOrder() {
+        throw new Error("Swap order is not in awaiting_lock state");
+      },
+      async getSwapOrder(swapId: string) {
+        expect(swapId).toBe("swap_already_settled_1");
+        return settledOrder;
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={partyId}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+            initialOrder={awaitingOrder}
+            onSwapComplete={(o) => {
+              completedOrder = o;
+            }}
+          />,
+        );
+      });
+
+      const getCta = () =>
+        container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
+
+      await act(async () => {
+        getCta()?.click();
+      });
+
+      expect(container.querySelector('[data-testid="swap-settled-view"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
+      expect(getCta()?.textContent).toBe("Swap again");
+      expect(completedOrder?.orderId).toBe("swap_already_settled_1");
+      expect(completedOrder?.status).toBe("settled");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
 });
