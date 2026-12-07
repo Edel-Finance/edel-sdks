@@ -169,19 +169,60 @@ body {
   flex-shrink: 0;
 }
 
-.swaps-network-pill {
+.swaps-network-switcher {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 2px;
   height: 36px;
-  padding: 0 12px;
+  margin: 0;
+  padding: 3px;
   border-radius: 999px;
   background: var(--edel-surface);
   border: 1px solid var(--edel-border);
-  color: var(--edel-text-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
   user-select: none;
+}
+
+.swaps-network-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--edel-text-muted);
+  font-family: var(--edel-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.swaps-network-option:focus-visible {
+  outline: 2px solid var(--edel-accent);
+  outline-offset: 2px;
+}
+
+.swaps-network-option:hover:not(.swaps-network-option--active) {
+  color: var(--edel-text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.swaps-network-option--active {
+  background: var(--edel-surface-elevated);
+  border-color: var(--edel-accent-border);
+  color: var(--edel-text);
+  font-weight: 600;
+}
+
+.swaps-network-option--active.swaps-network-option--testnet {
+  border-color: rgba(240, 190, 109, 0.35);
+  color: #f6d598;
 }
 
 .swaps-live-dot {
@@ -622,8 +663,14 @@ body {
     display: none;
   }
 
-  .swaps-network-pill {
-    display: none;
+  .swaps-network-switcher {
+    height: 32px;
+    padding: 2px;
+  }
+
+  .swaps-network-option {
+    padding: 0 8px;
+    font-size: 11.5px;
   }
 
   .swaps-footer-inner {
