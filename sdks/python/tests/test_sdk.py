@@ -418,4 +418,3 @@ def test_swap_atom_conversions_default_to_10_canton_decimals() -> None:
     assert decimal_to_atoms("100") == "1000000000000"
     assert atoms_to_decimal("10000000000") == "1"
     assert atoms_to_decimal("1000000000000") == "100"
-
