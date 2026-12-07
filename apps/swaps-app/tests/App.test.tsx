@@ -204,7 +204,7 @@ describe("createEdelTestWalletAdapter", () => {
     );
 
     const balances = await adapter.getBalances?.();
-    expect(balances).toEqual({ CC: "490.0", "USD.E": "1025.0" });
+    expect(balances).toEqual({ CC: "490.0", "USD.E": "1025.0", EDELx: "10000" });
     expect(mockFetch).toHaveBeenNthCalledWith(
       2,
       `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/session`,
@@ -460,8 +460,8 @@ describe("Edel Swaps standalone app", () => {
       expect(client.getSwapQuote).toHaveBeenCalledWith(
         expect.objectContaining({
           businessId: "edel-testnet",
-          fromAsset: "CC",
-          toAsset: "USD.E",
+          fromAsset: "USD.E",
+          toAsset: "EDELx",
         }),
       );
     });
