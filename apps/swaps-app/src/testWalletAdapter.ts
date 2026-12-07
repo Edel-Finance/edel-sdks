@@ -1,12 +1,14 @@
 import type {
   SwapWidgetAllocationInstructions,
   SwapWidgetSignedAllocation,
+  SwapWidgetTransactionPayload,
   SwapWidgetWalletAccount,
   SwapWidgetWalletAdapter,
 } from "@edel-finance/swap-widget";
 
 export const TESTNET_API_BASE_URL = "https://testnet.edel-api.xyz";
 export const TESTNET_INTEGRATOR_ID = "edel-testnet";
+export const TESTNET_WALLET_PARTY_ID_STORAGE_KEY = "edel_testnet_wallet_party_id";
 
 /**
  * Bundled Edel Test Wallet icon SVG as an offline data URI.
@@ -37,13 +39,44 @@ function normalizeBalances(raw: unknown): Record<string, string> {
       normalized[asset] = String(amount);
     }
   }
-  if (normalized.USDCx && !normalized["USD.E"]) {
-    normalized["USD.E"] = normalized.USDCx;
-  }
-  if (!normalized.EDELx) {
-    normalized.EDELx = "10000";
-  }
   return normalized;
+}
+
+function readStoredPartyId(): string | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return null;
+    }
+    const stored = window.localStorage.getItem(TESTNET_WALLET_PARTY_ID_STORAGE_KEY);
+    if (typeof stored === "string" && stored.trim().length > 0) {
+      return stored.trim();
+    }
+  } catch {
+    // Ignore storage access errors in SSR or private browsing mode
+  }
+  return null;
+}
+
+function writeStoredPartyId(partyId: string): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(TESTNET_WALLET_PARTY_ID_STORAGE_KEY, partyId);
+  } catch {
+    // Ignore storage access errors in SSR or private browsing mode
+  }
+}
+
+function clearStoredPartyId(): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return;
+    }
+    window.localStorage.removeItem(TESTNET_WALLET_PARTY_ID_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors in SSR or private browsing mode
+  }
 }
 
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -75,12 +108,16 @@ export function createEdelTestWalletAdapter(
   const getFetch = (): typeof fetch => options?.fetchImpl ?? globalThis.fetch;
 
   const fetchSession = async (): Promise<TestWalletSession> => {
-    const response = await getFetch()(`${baseUrl}/v2/swaps/test-wallet/session`, {
+    const storedPartyId = session?.partyId ?? readStoredPartyId();
+    const response = await getFetch()(`${baseUrl}/v2/test-wallet/session`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ integratorId }),
+      body: JSON.stringify({
+        integratorId,
+        ...(storedPartyId ? { partyId: storedPartyId } : {}),
+      }),
     });
 
     if (!response.ok) {
@@ -101,6 +138,7 @@ export function createEdelTestWalletAdapter(
       balances: normalizeBalances(data.balances),
     };
     session = nextSession;
+    writeStoredPartyId(nextSession.partyId);
     return nextSession;
   };
 
@@ -129,13 +167,21 @@ export function createEdelTestWalletAdapter(
     async signAllocation(
       instructions: SwapWidgetAllocationInstructions,
     ): Promise<SwapWidgetSignedAllocation> {
-      const response = await getFetch()(`${baseUrl}/v2/swaps/test-wallet/sign-allocation`, {
+      const activeSession = session ?? (await fetchSession());
+      const response = await getFetch()(`${baseUrl}/v2/test-wallet/transfer`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          swapId: instructions.swapId,
+          partyId: activeSession.partyId,
+          receiverPartyId: instructions.receiverPartyId,
+          asset: instructions.fromAsset,
+          amountDecimal: instructions.amountDecimal ?? instructions.fromAmount,
+          executeBeforeIso: new Date(
+            instructions.expiresAtEpochMs ?? Date.now() + 300_000,
+          ).toISOString(),
+          memo: instructions.memo ?? `edel-swap:${instructions.swapId}`,
           integratorId,
         }),
       });
@@ -156,7 +202,7 @@ export function createEdelTestWalletAdapter(
         !data.contractIds.every((id) => typeof id === "string") ||
         typeof data.expiresAtEpochMs !== "number"
       ) {
-        throw new Error("Edel Test Wallet sign-allocation response is invalid.");
+        throw new Error("Edel Test Wallet transfer response is invalid.");
       }
 
       return {
@@ -165,8 +211,34 @@ export function createEdelTestWalletAdapter(
       };
     },
 
+    async submitTransaction(payload: SwapWidgetTransactionPayload): Promise<unknown> {
+      const activeSession = session ?? (await fetchSession());
+      const response = await getFetch()(`${baseUrl}/v2/test-wallet/submit-transaction`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          partyId: activeSession.partyId,
+          commands: payload.commands,
+          disclosedContracts: payload.disclosedContracts ?? [],
+          ...(payload.synchronizerId ? { synchronizerId: payload.synchronizerId } : {}),
+          integratorId,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          await parseErrorMessage(response, "Failed to submit transaction with Edel Test Wallet"),
+        );
+      }
+
+      return response.json();
+    },
+
     async disconnect(): Promise<void> {
       session = null;
+      clearStoredPartyId();
     },
   };
 }

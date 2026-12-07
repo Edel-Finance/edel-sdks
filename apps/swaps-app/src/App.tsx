@@ -114,6 +114,16 @@ export function App({ initialNetwork, walletAdapters: providedAdapters, client }
               return adapter.signAllocation(instructions);
             }
           : undefined,
+        submitTransaction: adapter.submitTransaction
+          ? (payload, options) => {
+              if (!adapter.submitTransaction) {
+                return Promise.reject(
+                  new Error("Wallet adapter does not support transaction submission."),
+                );
+              }
+              return adapter.submitTransaction(payload, options);
+            }
+          : undefined,
       };
       return wrapped;
     });
