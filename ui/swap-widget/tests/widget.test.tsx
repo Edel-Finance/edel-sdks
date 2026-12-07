@@ -281,7 +281,7 @@ describe("@edel-finance/swap-widget", () => {
       theme: "light",
     });
     expect(url).toBe(
-      "https://testnet.edel.finance/embed/swap?network=testnet&integratorId=loop&from=CC&to=USDCx&theme=light",
+      "https://swaps.edel.finance/embed?network=testnet&integratorId=loop&from=CC&to=USDCx&theme=light",
     );
 
     const snippet = buildSwapWidgetEmbedSnippet({
@@ -292,7 +292,7 @@ describe("@edel-finance/swap-widget", () => {
       theme: "dark",
     });
     expect(snippet.split("\n")).toHaveLength(3);
-    expect(snippet).toContain("https://app.edel.finance/embed/swap");
+    expect(snippet).toContain("https://swaps.edel.finance/embed");
     expect(snippet).toContain("integratorId=supernova");
     expect(snippet).toContain("&amp;integratorId=supernova");
 
@@ -304,7 +304,7 @@ describe("@edel-finance/swap-widget", () => {
       defaultTo: "USDCx",
     });
     expect(businessUrl).toBe(
-      "https://app.edel.finance/embed/swap?network=mainnet&businessId=edel-internal&from=CC&to=USDCx",
+      "https://swaps.edel.finance/embed?network=mainnet&businessId=edel-internal&from=CC&to=USDCx",
     );
   });
 

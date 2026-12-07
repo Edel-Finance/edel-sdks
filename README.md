@@ -88,7 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Embeddable Swap Widget (`@edel-finance/swap-widget`)
 
-Supports React, Vue >= 3 (`@edel-finance/swap-widget/vue`), Svelte >= 5 (`@edel-finance/swap-widget/svelte`), Angular >= 17 (`@edel-finance/swap-widget/angular`), SolidJS (`@edel-finance/swap-widget/solid`), Shadow DOM `<edel-swap-widget>` Web Component, and standalone iframe embedding. See [`ui/swap-widget/README.md`](./ui/swap-widget/README.md) for all framework examples and interactive Storybook commands.
+Supports React (`EdelSwapWidget` with Supa Wallet `@edel-finance/swap-widget/supa` and Loop Wallet `@edel-finance/swap-widget/loop`), Shadow DOM `<edel-swap-widget>` Web Component, and standalone hosted iframe embedding (`https://swaps.edel.finance/embed`) with typed `postMessage` events for non-React frameworks. See [`ui/swap-widget/README.md`](./ui/swap-widget/README.md) for examples and interactive Storybook commands.
 
 #### React Component
 
@@ -99,9 +99,9 @@ export function SwapPage() {
   return (
     <EdelSwapWidget
       network="mainnet"
-      partnerId="your-partner-id"
-      defaultFromAsset="USDC"
-      defaultToAsset="CC"
+      businessId="your-business-id"
+      defaultFrom="CC"
+      defaultTo="USDCx"
       theme="dark"
     />
   );
@@ -112,8 +112,9 @@ export function SwapPage() {
 
 ```html
 <iframe
-  src="https://app.edel.finance/embed/swap?network=mainnet&from=USDC&to=CC&theme=dark"
-  title="Edel Swap Widget" width="100%" height="540" style="border:0;border-radius:16px;max-width:480px;">
+  src="https://swaps.edel.finance/embed?network=mainnet&businessId=your-business-id&from=CC&to=USDCx&theme=dark"
+  title="Edel Swap Widget" width="100%" height="560" allow="clipboard-write"
+  style="border:0;border-radius:18px;overflow:hidden;max-width:440px;">
 </iframe>
 ```
 

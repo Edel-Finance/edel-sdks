@@ -2,25 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { SwapOrder, SwapQuote } from "@edel-finance/sdk";
 import type { ReactElement } from "react";
 import {
-  bindEdelSwapWidgetEvents,
-  EDEL_SWAP_WIDGET_TAG,
-  EdelSwapWidgetAngularController,
-} from "../src/adapters/angular.js";
-import {
-  createSolidSwapWidget,
-  edelSwapWidget as solidSwapWidgetDirective,
-} from "../src/adapters/solid.js";
-import { createSvelteSwapWidgetAction, mountSvelteSwapWidget } from "../src/adapters/svelte.js";
-import {
-  createVueSwapWidget,
-  createVueSwapWidgetDirective,
-  EdelSwapWidgetVue,
-  type VueWidgetInstanceContext,
-} from "../src/adapters/vue.js";
-import {
   ALPINE_FOREST_THEMES,
+  EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
   EDEL_SWAP_WIDGET_EVENTS,
   type EdelSwapWidgetProps,
+  isEdelSwapIframeMessage,
+  listenEdelSwapIframeEvents,
   mountEdelSwapWidget,
   registerEdelSwapWidgetElement,
   type WidgetRootLike,
@@ -319,201 +306,7 @@ describe("mountEdelSwapWidget and Shadow DOM <edel-swap-widget>", () => {
       (globalThis as unknown as { customElements: unknown }).customElements = prevCustomElements;
     }
   });
-});
-
-describe("Framework adapters (Vue 3, Svelte 5, Angular, SolidJS)", () => {
-  test("Vue >= 3 adapter (EdelSwapWidgetVue, createVueSwapWidget, directive) mounts, emits, updates, and unmounts", () => {
-    const doc = new FakeDocument();
-    const host = doc.createElement("div");
-    const recorder = createMockRootRecorder();
-
-    expect(EdelSwapWidgetVue.name).toBe("EdelSwapWidget");
-    expect(EdelSwapWidgetVue.props).toContain("ctaLabel");
-    expect(EdelSwapWidgetVue.emits).toContain("swapComplete");
-
-    const renderedVNodes: unknown[] = [];
-    const comp = createVueSwapWidget(
-      (type, props) => {
-        const vnode = { type, props };
-        renderedVNodes.push(vnode);
-        return vnode;
-      },
-      { createRootImpl: recorder.createRootImpl },
-    );
-
-    expect(comp.render?.()).toEqual({
-      type: "div",
-      props: { class: "edel-swap-widget-vue-host" },
-    });
-
-    const emitted: Array<{ event: string; args: unknown[] }> = [];
-    const ctx: VueWidgetInstanceContext = {
-      $el: host as unknown as HTMLElement,
-      $props: { network: "mainnet", theme: "dark", integratorId: "vue-partner" },
-      $emit: (event, ...args) => emitted.push({ event, args }),
-    };
-
-    comp.mounted.call(ctx);
-    expect(recorder.renders).toHaveLength(1);
-    recorder.renders[0].props.onQuote?.(SAMPLE_QUOTE);
-    recorder.renders[0].props.onSlippageChange?.(200);
-    recorder.renders[0].props.onSwapComplete?.(SAMPLE_ORDER);
-    expect(emitted.map((e) => e.event)).toEqual(["quote", "slippageChange", "swapComplete"]);
-
-    ctx.$props = { network: "mainnet", theme: "light", integratorId: "vue-partner" };
-    comp.updated.call(ctx);
-    expect(recorder.renders[1].props.theme).toBe("light");
-
-    comp.beforeUnmount.call(ctx);
-    expect(recorder.unmountCount).toBe(1);
-
-    // Vue directive
-    const dirHost = doc.createElement("div");
-    const dirRecorder = createMockRootRecorder();
-    const directive = createVueSwapWidgetDirective({ createRootImpl: dirRecorder.createRootImpl });
-    directive.mounted(dirHost as unknown as HTMLElement, { value: { theme: "dark" } });
-    directive.updated(dirHost as unknown as HTMLElement, { value: { theme: "light" } });
-    directive.unmounted(dirHost as unknown as HTMLElement);
-    expect(dirRecorder.renders).toHaveLength(2);
-    expect(dirRecorder.unmountCount).toBe(1);
-  });
-
-  test("Svelte >= 5 adapter (use:edelSwapWidget action and $effect mountSvelteSwapWidget) manages full lifecycle", () => {
-    const doc = new FakeDocument();
-    const host = doc.createElement("div");
-    const recorder = createMockRootRecorder();
-
-    const action = createSvelteSwapWidgetAction({ createRootImpl: recorder.createRootImpl });
-    const handle = action(host as unknown as HTMLElement, {
-      network: "mainnet",
-      theme: "dark",
-      integratorId: "svelte-partner",
-    });
-
-    expect(recorder.renders).toHaveLength(1);
-    expect(recorder.renders[0].props.integratorId).toBe("svelte-partner");
-
-    handle.update?.({ network: "testnet", theme: "light", integratorId: "svelte-partner" });
-    expect(recorder.renders[1].props.network).toBe("testnet");
-    expect(recorder.renders[1].props.theme).toBe("light");
-
-    handle.destroy?.();
-    expect(recorder.unmountCount).toBe(1);
-
-    // Svelte 5 $effect helper
-    const effectHost = doc.createElement("div");
-    const effectRecorder = createMockRootRecorder();
-    const cleanup = mountSvelteSwapWidget(
-      effectHost as unknown as HTMLElement,
-      { defaultMaxSlippageBps: 200 },
-      { createRootImpl: effectRecorder.createRootImpl },
-    );
-    expect(effectRecorder.renders).toHaveLength(1);
-    cleanup();
-    expect(effectRecorder.unmountCount).toBe(1);
-
-    // Handles null node safely
-    expect(() => mountSvelteSwapWidget(null)()).not.toThrow();
-  });
-
-  test("Angular >= 17 adapter (EdelSwapWidgetAngularController and bindEdelSwapWidgetEvents)", () => {
-    expect(EDEL_SWAP_WIDGET_TAG).toBe("edel-swap-widget");
-
-    const doc = new FakeDocument();
-    const host = doc.createElement("div");
-    const recorder = createMockRootRecorder();
-
-    const controller = new EdelSwapWidgetAngularController({
-      createRootImpl: recorder.createRootImpl,
-    });
-    expect(controller.isMounted).toBe(false);
-
-    controller.attach(host as unknown as HTMLElement, {
-      network: "mainnet",
-      integratorId: "angular-portal",
-      defaultMaxSlippageBps: 100,
-    });
-    expect(controller.isMounted).toBe(true);
-    expect(controller.getProps()?.integratorId).toBe("angular-portal");
-
-    let capturedQuote: SwapQuote | null = null;
-    let capturedSlippage = 0;
-    let capturedOrder: SwapOrder | null = null;
-    let capturedErr = "";
-
-    const unsubscribe = bindEdelSwapWidgetEvents(host, {
-      onQuote: (q) => {
-        capturedQuote = q;
-      },
-      onSlippageChange: (d) => {
-        capturedSlippage = d.maxSlippageBps;
-      },
-      onComplete: (o) => {
-        capturedOrder = o;
-      },
-      onError: (e) => {
-        capturedErr = e.message;
-      },
-    });
-
-    recorder.renders[0].props.onQuote?.(SAMPLE_QUOTE);
-    recorder.renders[0].props.onSlippageChange?.(300);
-    recorder.renders[0].props.onSwapComplete?.(SAMPLE_ORDER);
-    recorder.renders[0].props.onError?.(new Error("Slippage exceeded"));
-
-    expect(capturedQuote).toEqual(SAMPLE_QUOTE);
-    expect(capturedSlippage).toBe(300);
-    expect(capturedOrder).toEqual(SAMPLE_ORDER);
-    expect(capturedErr).toBe("Slippage exceeded");
-
-    unsubscribe();
-    controller.update({ theme: "light" });
-    expect(recorder.renders[1].props.theme).toBe("light");
-
-    controller.destroy();
-    expect(controller.isMounted).toBe(false);
-    expect(recorder.unmountCount).toBe(1);
-  });
-
-  test("SolidJS adapter (createSolidSwapWidget and edelSwapWidget directive)", () => {
-    const doc = new FakeDocument();
-    const host = doc.createElement("div");
-    const recorder = createMockRootRecorder();
-
-    const solid = createSolidSwapWidget(
-      { network: "mainnet", theme: "dark", integratorId: "solid-dapp" },
-      { createRootImpl: recorder.createRootImpl },
-    );
-
-    // Pre-ref update is retained and applied when ref() attaches
-    solid.update({ defaultMaxSlippageBps: 200 });
-    expect(solid.getInstance()).toBeNull();
-
-    solid.ref(host as unknown as HTMLElement);
-    expect(solid.getInstance()).not.toBeNull();
-    expect(recorder.renders[0].props.defaultMaxSlippageBps).toBe(200);
-
-    solid.update({ theme: "light" });
-    expect(recorder.renders[1].props.theme).toBe("light");
-
-    solid.cleanup();
-    expect(solid.getInstance()).toBeNull();
-    expect(recorder.unmountCount).toBe(1);
-
-    // Solid directive
-    const dirHost = doc.createElement("div");
-    const dirRecorder = createMockRootRecorder();
-    const mounted = solidSwapWidgetDirective(
-      dirHost as unknown as HTMLElement,
-      () => ({ network: "testnet", defaultFrom: "CC", defaultTo: "USDCx" }),
-      { createRootImpl: dirRecorder.createRootImpl },
-    );
-    expect(dirRecorder.renders[0].props.network).toBe("testnet");
-    mounted.unmount();
-    expect(dirRecorder.unmountCount).toBe(1);
-  });
-
-  test("Web Component business-id attribute takes precedence over integrator-id and passes through adapters", () => {
+  test("Web Component business-id attribute takes precedence over integrator-id", () => {
     const doc = new FakeDocument();
     const registry = new Map<string, CustomElementConstructor>();
     const prevCustomElements = globalThis.customElements;
@@ -554,25 +347,186 @@ describe("Framework adapters (Vue 3, Svelte 5, Angular, SolidJS)", () => {
       expect(recorder.renders[0].props.businessId).toBe("edel-internal");
       expect(recorder.renders[0].props.integratorId).toBeUndefined();
       el.disconnectedCallback();
-
-      // Vue adapter prop pass-through
-      const vueRecorder = createMockRootRecorder();
-      const VueComponent = createVueSwapWidget(undefined, {
-        createRootImpl: vueRecorder.createRootImpl,
-      });
-      expect(VueComponent.props).toContain("businessId");
-      const vueHost = doc.createElement("div");
-      const vueCtx = {
-        $el: vueHost as unknown as HTMLElement,
-        $props: { network: "mainnet" as const, businessId: "edel-internal" },
-      };
-      VueComponent.mounted.call(vueCtx);
-      expect(vueRecorder.renders[0].props.businessId).toBe("edel-internal");
-      VueComponent.beforeUnmount.call(vueCtx);
     } finally {
       (globalThis as Record<string, unknown>).customElements = prevCustomElements;
       (globalThis as Record<string, unknown>).HTMLElement = prevHTMLElement;
       (globalThis as Record<string, unknown>).document = prevDocument;
     }
+  });
+});
+
+describe("Iframe postMessage event helpers", () => {
+  test("isEdelSwapIframeMessage validates typed payloads and rejects malformed data", () => {
+    expect(isEdelSwapIframeMessage(null)).toBe(false);
+    expect(isEdelSwapIframeMessage("ready")).toBe(false);
+    expect(isEdelSwapIframeMessage({ source: "other", type: "ready" })).toBe(false);
+    expect(
+      isEdelSwapIframeMessage({ source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE, type: "unknown" }),
+    ).toBe(false);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "resize",
+        payload: { height: "560" },
+      }),
+    ).toBe(false);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "error",
+        payload: { message: 123 },
+      }),
+    ).toBe(false);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "slippage-change",
+        payload: { maxSlippageBps: "100" },
+      }),
+    ).toBe(false);
+
+    expect(
+      isEdelSwapIframeMessage({ source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE, type: "ready" }),
+    ).toBe(true);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "resize",
+        payload: { height: 612 },
+      }),
+    ).toBe(true);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "quote",
+        payload: SAMPLE_QUOTE,
+      }),
+    ).toBe(true);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "swap-complete",
+        payload: SAMPLE_ORDER,
+      }),
+    ).toBe(true);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "error",
+        payload: { message: "Quote expired" },
+      }),
+    ).toBe(true);
+    expect(
+      isEdelSwapIframeMessage({
+        source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+        type: "slippage-change",
+        payload: { maxSlippageBps: 200 },
+      }),
+    ).toBe(true);
+  });
+
+  test("listenEdelSwapIframeEvents validates origin and iframe source, dispatches typed handlers, and unsubscribes", () => {
+    const target = new EventTarget();
+    const fakeIframeWindow = {} as Window;
+
+    let readyCount = 0;
+    let lastHeight = 0;
+    let lastQuote: SwapQuote | null = null;
+    let lastOrder: SwapOrder | null = null;
+    let lastError = "";
+    let lastSlippage = 0;
+
+    const unsubscribe = listenEdelSwapIframeEvents(
+      {
+        onReady: () => {
+          readyCount += 1;
+        },
+        onResize: ({ height }) => {
+          lastHeight = height;
+        },
+        onQuote: (quote) => {
+          lastQuote = quote;
+        },
+        onSwapComplete: (order) => {
+          lastOrder = order;
+        },
+        onError: ({ message }) => {
+          lastError = message;
+        },
+        onSlippageChange: ({ maxSlippageBps }) => {
+          lastSlippage = maxSlippageBps;
+        },
+      },
+      {
+        iframe: { contentWindow: fakeIframeWindow },
+        targetWindow: target as unknown as Pick<Window, "addEventListener" | "removeEventListener">,
+      },
+    );
+
+    const dispatch = (origin: string, data: unknown, source: unknown = fakeIframeWindow) => {
+      const evt = new Event("message") as MessageEvent;
+      Object.defineProperty(evt, "origin", { value: origin });
+      Object.defineProperty(evt, "data", { value: data });
+      Object.defineProperty(evt, "source", { value: source });
+      target.dispatchEvent(evt);
+    };
+
+    // Wrong origin is ignored
+    dispatch("https://evil.example", { source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE, type: "ready" });
+    expect(readyCount).toBe(0);
+
+    // Wrong iframe source is ignored
+    dispatch(
+      "https://swaps.edel.finance",
+      { source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE, type: "ready" },
+      {} as Window,
+    );
+    expect(readyCount).toBe(0);
+
+    // Valid events from https://swaps.edel.finance are dispatched
+    dispatch("https://swaps.edel.finance", {
+      source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+      type: "ready",
+    });
+    dispatch("https://swaps.edel.finance", {
+      source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+      type: "resize",
+      payload: { height: 640 },
+    });
+    dispatch("https://swaps.edel.finance", {
+      source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+      type: "quote",
+      payload: SAMPLE_QUOTE,
+    });
+    dispatch("https://swaps.edel.finance", {
+      source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+      type: "swap-complete",
+      payload: SAMPLE_ORDER,
+    });
+    dispatch("https://swaps.edel.finance", {
+      source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+      type: "error",
+      payload: { message: "Slippage exceeded" },
+    });
+    dispatch("https://swaps.edel.finance", {
+      source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+      type: "slippage-change",
+      payload: { maxSlippageBps: 300 },
+    });
+
+    expect(readyCount).toBe(1);
+    expect(lastHeight).toBe(640);
+    expect(lastQuote).toEqual(SAMPLE_QUOTE);
+    expect(lastOrder).toEqual(SAMPLE_ORDER);
+    expect(lastError).toBe("Slippage exceeded");
+    expect(lastSlippage).toBe(300);
+
+    // Unsubscribe stops further delivery
+    unsubscribe();
+    dispatch("https://swaps.edel.finance", {
+      source: EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
+      type: "ready",
+    });
+    expect(readyCount).toBe(1);
   });
 });
