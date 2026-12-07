@@ -460,7 +460,7 @@ describe("Edel Swaps standalone app", () => {
       expect(client.getSwapQuote).toHaveBeenCalledWith(
         expect.objectContaining({
           businessId: "edel-testnet",
-          fromAsset: "USD.E",
+          fromAsset: "USDCx",
           toAsset: "EDELx",
         }),
       );
