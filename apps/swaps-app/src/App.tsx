@@ -13,7 +13,8 @@ import {
 } from "@edel-finance/swap-widget";
 import { createLoopSdkWalletAdapter } from "@edel-finance/swap-widget/loop";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { resolveNetworkFromSearch } from "./network.js";
+import { resolveNetworkFromSearch, syncNetworkToUrl } from "./network.js";
+import { createEdelTestWalletAdapter } from "./testWalletAdapter.js";
 
 export interface AppProps {
   /** Override network (defaults to resolving `?network=testnet`, otherwise `"mainnet"`). */
@@ -44,11 +45,11 @@ function resolveAdapterIcon(adapter: SwapWidgetWalletAdapter): string {
 }
 
 export function App({ initialNetwork, walletAdapters: providedAdapters, client }: AppProps) {
-  const network = useMemo<EdelNetwork>(() => {
+  const [network, setNetwork] = useState<EdelNetwork>(() => {
     if (initialNetwork) return initialNetwork;
     if (typeof window === "undefined") return "mainnet";
     return resolveNetworkFromSearch(window.location.search);
-  }, [initialNetwork]);
+  });
 
   const [connectedWallet, setConnectedWallet] = useState<ConnectedWalletState | null>(null);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
@@ -64,15 +65,27 @@ export function App({ initialNetwork, walletAdapters: providedAdapters, client }
 
   const baseAdapters = useMemo<readonly SwapWidgetWalletAdapter[]>(() => {
     if (providedAdapters && providedAdapters.length > 0) {
-      return providedAdapters;
+      if (network !== "testnet") {
+        return providedAdapters;
+      }
+      const hasTestWallet = providedAdapters.some(
+        (adapter) => adapter.name.trim().toLowerCase() === "edel test wallet",
+      );
+      return hasTestWallet
+        ? providedAdapters
+        : [...providedAdapters, createEdelTestWalletAdapter()];
     }
-    return [
+    const adapters: SwapWidgetWalletAdapter[] = [
       createSupaWalletAdapter(),
       createLoopSdkWalletAdapter({
         appName: "Edel Swaps",
         network,
       }),
     ];
+    if (network === "testnet") {
+      adapters.push(createEdelTestWalletAdapter());
+    }
+    return adapters;
   }, [providedAdapters, network]);
 
   // Wrap adapters so connecting inside <EdelSwapWidget /> records which adapter became active.
@@ -239,7 +252,33 @@ export function App({ initialNetwork, walletAdapters: providedAdapters, client }
     }
   }, [connectedWallet]);
 
-  const networkLabel = network === "testnet" ? "Testnet" : "Mainnet";
+  const handleNetworkChange = useCallback(
+    async (nextNetwork: EdelNetwork) => {
+      if (nextNetwork === network) return;
+      const active = connectedWallet;
+      setAccountMenuOpen(false);
+      setCopiedPartyId(false);
+      setWalletModalOpen(false);
+      setWalletError(null);
+      setConnectingName(null);
+      setConnectedWallet(null);
+      lastConnectedAdapterRef.current = null;
+      setNetwork(nextNetwork);
+      syncNetworkToUrl(nextNetwork);
+
+      if (active) {
+        try {
+          await active.adapter.disconnect?.();
+        } catch {
+          // Ignore provider disconnect errors and clear local session state
+        }
+      }
+    },
+    [network, connectedWallet],
+  );
+
+  const businessId = network === "testnet" ? "edel-testnet" : "edel-internal";
+  const defaultToAsset = network === "testnet" ? "USD.E" : "USDCx";
 
   return (
     <div className="swaps-shell">
@@ -283,17 +322,48 @@ export function App({ initialNetwork, walletAdapters: providedAdapters, client }
           </div>
 
           <div className="swaps-header-right">
-            <span className="swaps-network-pill" data-testid="network-pill">
-              <span
+            <fieldset
+              className="swaps-network-switcher"
+              aria-label="Network switcher"
+              data-testid="network-pill"
+            >
+              <button
+                type="button"
+                className={
+                  network === "mainnet"
+                    ? "swaps-network-option swaps-network-option--active"
+                    : "swaps-network-option"
+                }
+                aria-pressed={network === "mainnet"}
+                data-testid="network-option-mainnet"
+                onClick={() => {
+                  void handleNetworkChange("mainnet");
+                }}
+              >
+                {network === "mainnet" ? (
+                  <span className="swaps-live-dot" aria-hidden="true" />
+                ) : null}
+                Mainnet
+              </button>
+              <button
+                type="button"
                 className={
                   network === "testnet"
-                    ? "swaps-live-dot swaps-live-dot--testnet"
-                    : "swaps-live-dot"
+                    ? "swaps-network-option swaps-network-option--active swaps-network-option--testnet"
+                    : "swaps-network-option"
                 }
-                aria-hidden="true"
-              />
-              {networkLabel}
-            </span>
+                aria-pressed={network === "testnet"}
+                data-testid="network-option-testnet"
+                onClick={() => {
+                  void handleNetworkChange("testnet");
+                }}
+              >
+                {network === "testnet" ? (
+                  <span className="swaps-live-dot swaps-live-dot--testnet" aria-hidden="true" />
+                ) : null}
+                Testnet
+              </button>
+            </fieldset>
 
             {connectedWallet ? (
               <div className="swaps-account-wrap" ref={accountMenuRef}>
@@ -378,12 +448,12 @@ export function App({ initialNetwork, walletAdapters: providedAdapters, client }
       <main className="swaps-main">
         <div className="swaps-widget-stage">
           <EdelSwapWidget
-            key={widgetResetKey}
-            businessId="edel-internal"
+            key={`${network}-${widgetResetKey}`}
+            businessId={businessId}
             network={network}
             theme="dark"
             defaultFromAsset="CC"
-            defaultToAsset="USDCx"
+            defaultToAsset={defaultToAsset}
             walletAdapter={connectedWallet?.adapter}
             walletAdapters={syncedAdapters}
             connectedPartyId={connectedWallet?.partyId}

@@ -7,9 +7,15 @@ import {
   type SwapWidgetWalletAdapter,
 } from "@edel-finance/swap-widget";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
-import { resolveNetworkFromSearch } from "../src/network.js";
+import { buildNetworkUrl, resolveNetworkFromSearch } from "../src/network.js";
+import {
+  createEdelTestWalletAdapter,
+  EDEL_TEST_WALLET_LOGO_DATA_URI,
+  TESTNET_API_BASE_URL,
+  TESTNET_INTEGRATOR_ID,
+} from "../src/testWalletAdapter.js";
 
 const SAMPLE_PARTY_ID = "79f7230a1234567890abcdef1234567890abcdef1234567890abcdef1257d5e8";
 
@@ -32,32 +38,50 @@ function createMockClient(): EdelClient {
         maxAmount: "100000",
         lotSize: "0.01",
       },
+      {
+        fromAsset: "CC",
+        toAsset: "USD.E",
+        marketSymbol: "CC/USD.E",
+        minAmount: "1",
+        maxAmount: "100000",
+        lotSize: "0.01",
+      },
+      {
+        fromAsset: "USD.E",
+        toAsset: "CC",
+        marketSymbol: "CC/USD.E",
+        minAmount: "1",
+        maxAmount: "100000",
+        lotSize: "0.01",
+      },
     ]),
     getMarkets: vi.fn().mockResolvedValue([]),
-    getSwapQuote: vi.fn().mockResolvedValue({
-      quoteId: "q-1",
-      fromAsset: "CC",
-      toAsset: "USDCx",
-      fromAmount: "10",
-      toAmount: "25.0000",
-      rate: "2.5000",
-      minReceived: "24.7500",
-      minAmountOutAtoms: "2475000000",
-      maxSlippageBps: 100,
-      priceImpactBps: 12,
-      estimatedSeconds: 8,
-      fees: {
-        edelRfqFeeAmount: "0.0625",
-        edelRfqFeeBps: 25,
-        networkFeeAmount: "0.02",
-        networkFeeAsset: "CC",
-        integratorFeeAmount: "0.0000",
-        integratorFeeBps: 0,
-      },
-      quotedAtEpochMs: Date.now(),
-      expiresAtEpochMs: Date.now() + 20_000,
-      ttlSeconds: 20,
-    }),
+    getSwapQuote: vi
+      .fn()
+      .mockImplementation(async (params?: { fromAsset?: string; toAsset?: string }) => ({
+        quoteId: "q-1",
+        fromAsset: params?.fromAsset ?? "CC",
+        toAsset: params?.toAsset ?? "USDCx",
+        fromAmount: "10",
+        toAmount: "25.0000",
+        rate: "2.5000",
+        minReceived: "24.7500",
+        minAmountOutAtoms: "2475000000",
+        maxSlippageBps: 100,
+        priceImpactBps: 12,
+        estimatedSeconds: 8,
+        fees: {
+          edelRfqFeeAmount: "0.0625",
+          edelRfqFeeBps: 25,
+          networkFeeAmount: "0.02",
+          networkFeeAsset: "CC",
+          integratorFeeAmount: "0.0000",
+          integratorFeeBps: 0,
+        },
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+        ttlSeconds: 20,
+      })),
   } as unknown as EdelClient;
 }
 
@@ -102,7 +126,12 @@ function createMockAdapters(options?: {
   };
 }
 
-describe("resolveNetworkFromSearch", () => {
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("resolveNetworkFromSearch & buildNetworkUrl", () => {
   it("defaults to mainnet when no query parameter is set", () => {
     expect(resolveNetworkFromSearch("")).toBe("mainnet");
     expect(resolveNetworkFromSearch("?foo=bar")).toBe("mainnet");
@@ -111,6 +140,105 @@ describe("resolveNetworkFromSearch", () => {
   it("resolves testnet from ?network=testnet", () => {
     expect(resolveNetworkFromSearch("?network=testnet")).toBe("testnet");
     expect(resolveNetworkFromSearch("?network=TESTNET")).toBe("testnet");
+  });
+
+  it("builds URLs with ?network=testnet and removes it for mainnet", () => {
+    expect(buildNetworkUrl("https://swaps.edel.finance/", "testnet")).toBe("/?network=testnet");
+    expect(buildNetworkUrl("https://swaps.edel.finance/?foo=1#swap", "testnet")).toBe(
+      "/?foo=1&network=testnet#swap",
+    );
+    expect(buildNetworkUrl("https://swaps.edel.finance/?network=testnet&foo=1", "mainnet")).toBe(
+      "/?foo=1",
+    );
+    expect(buildNetworkUrl("https://swaps.edel.finance/?network=testnet", "mainnet")).toBe("/");
+  });
+});
+
+describe("createEdelTestWalletAdapter", () => {
+  it("connects, refreshes balances, signs allocations, and disconnects via testnet API", async () => {
+    const testPartyId = "edel-testnet-faucet::1220abcdef0123456789abcdef0123456789";
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            partyId: testPartyId,
+            balances: { CC: "500.0", "USD.E": "1000.0" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            partyId: testPartyId,
+            balances: { CC: "490.0", "USD.E": "1025.0" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            contractIds: ["00alloc-contract-1"],
+            expiresAtEpochMs: 1_900_000_000_000,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const adapter = createEdelTestWalletAdapter({ fetchImpl: mockFetch });
+    expect(adapter.name).toBe("Edel Test Wallet");
+    expect(adapter.subtitle).toBe("TestNet Validator Faucet");
+    expect(adapter.icon).toBe(EDEL_TEST_WALLET_LOGO_DATA_URI);
+
+    const account = await adapter.connect();
+    expect(account).toEqual({ partyId: testPartyId });
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/session`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ integratorId: TESTNET_INTEGRATOR_ID }),
+      }),
+    );
+
+    const balances = await adapter.getBalances?.();
+    expect(balances).toEqual({ CC: "490.0", "USD.E": "1025.0" });
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/session`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ integratorId: TESTNET_INTEGRATOR_ID }),
+      }),
+    );
+
+    const signed = await adapter.signAllocation?.({
+      swapId: "swap-test-123",
+      quoteId: "q-1",
+      fromAsset: "CC",
+      fromAmount: "10",
+      toAsset: "USD.E",
+      minReceived: "24.75",
+    });
+    expect(signed).toEqual({
+      contractIds: ["00alloc-contract-1"],
+      expiresAtEpochMs: 1_900_000_000_000,
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      3,
+      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/sign-allocation`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          swapId: "swap-test-123",
+          integratorId: TESTNET_INTEGRATOR_ID,
+        }),
+      }),
+    );
+
+    await adapter.disconnect?.();
   });
 });
 
@@ -271,5 +399,132 @@ describe("Edel Swaps standalone app", () => {
     });
     expect(screen.queryByTestId("wallet-disconnect-btn")).not.toBeInTheDocument();
     expect(supaDisconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles between Mainnet and Testnet, updates URL and businessId, disconnects wallet, and gates Edel Test Wallet to Testnet only", async () => {
+    const client = createMockClient();
+    const { adapters, supaDisconnect } = createMockAdapters();
+    render(<App initialNetwork="mainnet" walletAdapters={adapters} client={client} />);
+
+    // Starts on Mainnet: Mainnet option active, Edel Test Wallet NOT shown
+    expect(screen.getByTestId("network-option-mainnet")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("network-option-testnet")).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(screen.getByTestId("navbar-connect-wallet"));
+    let dialog = screen.getByRole("dialog", { name: "Connect Wallet" });
+    expect(within(dialog).getByRole("button", { name: /Supa Wallet/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /Loop/i })).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("button", { name: /Edel Test Wallet/i }),
+    ).not.toBeInTheDocument();
+
+    // Connect Supa Wallet on Mainnet so we verify network switch disconnects it
+    fireEvent.click(within(dialog).getByRole("button", { name: /Supa Wallet/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("navbar-account-pill")).toBeInTheDocument();
+    });
+
+    // Trigger a quote on Mainnet to verify businessId="edel-internal" and toAsset="USDCx"
+    const fromInput = document.querySelector<HTMLInputElement>("input[inputmode='decimal']");
+    expect(fromInput).not.toBeNull();
+    if (fromInput) {
+      fireEvent.change(fromInput, { target: { value: "10" } });
+    }
+    await waitFor(() => {
+      expect(client.getSwapQuote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          businessId: "edel-internal",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+        }),
+      );
+    });
+
+    // Switch to Testnet via 1-click navbar toggle
+    fireEvent.click(screen.getByTestId("network-option-testnet"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("network-option-testnet")).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByTestId("navbar-connect-wallet")).toBeInTheDocument();
+    });
+    expect(window.location.search).toBe("?network=testnet");
+    expect(supaDisconnect).toHaveBeenCalledTimes(1);
+
+    // Trigger a quote on Testnet to verify businessId="edel-testnet" and defaultToAsset="USD.E"
+    const testnetInput = document.querySelector<HTMLInputElement>("input[inputmode='decimal']");
+    expect(testnetInput).not.toBeNull();
+    if (testnetInput) {
+      fireEvent.change(testnetInput, { target: { value: "10" } });
+    }
+    await waitFor(() => {
+      expect(client.getSwapQuote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          businessId: "edel-testnet",
+          fromAsset: "CC",
+          toAsset: "USD.E",
+        }),
+      );
+    });
+
+    // Open Connect Wallet modal on Testnet: shows Supa Wallet, Loop, AND Edel Test Wallet
+    fireEvent.click(screen.getByTestId("navbar-connect-wallet"));
+    dialog = screen.getByRole("dialog", { name: "Connect Wallet" });
+    expect(within(dialog).getByRole("button", { name: /Supa Wallet/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /Loop/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /Edel Test Wallet/i })).toBeInTheDocument();
+    expect(within(dialog).getByText("TestNet Validator Faucet")).toBeInTheDocument();
+
+    // Switch back to Mainnet: removes ?network query param and hides Edel Test Wallet again
+    fireEvent.click(screen.getByTestId("network-option-mainnet"));
+    await waitFor(() => {
+      expect(screen.getByTestId("network-option-mainnet")).toHaveAttribute("aria-pressed", "true");
+    });
+    expect(window.location.search).toBe("");
+
+    fireEvent.click(screen.getByTestId("navbar-connect-wallet"));
+    dialog = screen.getByRole("dialog", { name: "Connect Wallet" });
+    expect(
+      within(dialog).queryByRole("button", { name: /Edel Test Wallet/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("connects Edel Test Wallet on Testnet via /v2/swaps/test-wallet/session and syncs navbar pill + widget", async () => {
+    const faucetPartyId = "edel-faucet::122099887766554433221100ffeeddccbbaa";
+    const fetchSpy = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            partyId: faucetPartyId,
+            balances: { CC: "250.5", "USD.E": "1000.0" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const { adapters } = createMockAdapters();
+    render(<App initialNetwork="testnet" walletAdapters={adapters} client={createMockClient()} />);
+
+    fireEvent.click(screen.getByTestId("navbar-connect-wallet"));
+    const dialog = screen.getByRole("dialog", { name: "Connect Wallet" });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Edel Test Wallet/i }));
+
+    const truncated = formatPartyId(faucetPartyId);
+    await waitFor(() => {
+      expect(screen.getByTestId("navbar-account-pill")).toHaveTextContent(truncated);
+    });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `${TESTNET_API_BASE_URL}/v2/swaps/test-wallet/session`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ integratorId: TESTNET_INTEGRATOR_ID }),
+      }),
+    );
+
+    // Widget receives synced connectedPartyId and renders its disconnect control
+    await waitFor(() => {
+      expect(screen.getByTestId("wallet-disconnect-btn")).toBeInTheDocument();
+    });
   });
 });
