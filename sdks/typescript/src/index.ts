@@ -21,6 +21,7 @@ import {
   atomsToDecimal,
   type CreateSwapOrderRequest,
   DEFAULT_QUOTE_TTL_SECONDS,
+  DEFAULT_SWAP_ATOM_DECIMALS,
   decimalToAtoms,
   type PrepareSwapPreapprovalRequest,
   type PrepareSwapPreapprovalResponse,
@@ -775,6 +776,10 @@ function safeJsonParse(raw: string): unknown {
   }
 }
 
+function resolveSwapDecimals(value: unknown, fallback = DEFAULT_SWAP_ATOM_DECIMALS): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
 function normalizeSwapPair(raw: unknown): SwapPair {
   const entry = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   if (
@@ -787,6 +792,8 @@ function normalizeSwapPair(raw: unknown): SwapPair {
   }
   const baseSymbol = typeof entry.baseAsset === "string" ? entry.baseAsset : "";
   const quoteSymbol = typeof entry.quoteAsset === "string" ? entry.quoteAsset : "";
+  const baseDecimals = resolveSwapDecimals(entry.baseDecimals);
+  const quoteDecimals = resolveSwapDecimals(entry.quoteDecimals);
   const minAtoms = typeof entry.minQuantityAtoms === "string" ? entry.minQuantityAtoms : "0";
   const maxAtoms = typeof entry.maxSellBaseAtoms === "string" ? entry.maxSellBaseAtoms : "0";
   const lotSizeAtoms =
@@ -807,17 +814,17 @@ function normalizeSwapPair(raw: unknown): SwapPair {
     fromAsset: {
       symbol: baseSymbol,
       name: baseSymbol,
-      decimals: 8,
+      decimals: baseDecimals,
       chain: "canton",
     },
     toAsset: {
       symbol: quoteSymbol,
       name: quoteSymbol,
-      decimals: 8,
+      decimals: quoteDecimals,
       chain: "canton",
     },
-    minFromAmount: atomsToDecimal(minAtoms),
-    maxFromAmount: atomsToDecimal(maxAtoms),
+    minFromAmount: atomsToDecimal(minAtoms, baseDecimals),
+    maxFromAmount: atomsToDecimal(maxAtoms, baseDecimals),
     minQuantityAtoms:
       typeof entry.minQuantityAtoms === "string" ? entry.minQuantityAtoms : undefined,
     lotSizeAtoms,
@@ -849,17 +856,19 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
 
   const fromAsset = typeof unwrapped.fromAsset === "string" ? unwrapped.fromAsset : "";
   const toAsset = typeof unwrapped.toAsset === "string" ? unwrapped.toAsset : "";
+  const fromDecimals = resolveSwapDecimals(unwrapped.fromDecimals);
+  const toDecimals = resolveSwapDecimals(unwrapped.toDecimals);
   const fromAmount =
     typeof unwrapped.fromAmount === "string"
       ? unwrapped.fromAmount
       : typeof unwrapped.fromAmountAtoms === "string"
-        ? atomsToDecimal(unwrapped.fromAmountAtoms)
+        ? atomsToDecimal(unwrapped.fromAmountAtoms, fromDecimals)
         : "0";
   const toAmount =
     typeof unwrapped.toAmount === "string"
       ? unwrapped.toAmount
       : typeof unwrapped.toAmountAtoms === "string"
-        ? atomsToDecimal(unwrapped.toAmountAtoms)
+        ? atomsToDecimal(unwrapped.toAmountAtoms, toDecimals)
         : "0";
   const minAmountOutAtoms =
     typeof unwrapped.minAmountOutAtoms === "string" ? unwrapped.minAmountOutAtoms : undefined;
@@ -867,7 +876,7 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
     typeof unwrapped.minReceived === "string"
       ? unwrapped.minReceived
       : minAmountOutAtoms
-        ? atomsToDecimal(minAmountOutAtoms)
+        ? atomsToDecimal(minAmountOutAtoms, toDecimals)
         : toAmount;
 
   const fromNum = Number(fromAmount);
@@ -882,6 +891,7 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
       ? unwrapped.feeBreakdown
       : {}
   ) as Record<string, unknown>;
+  const feeDecimals = resolveSwapDecimals(fb.feeDecimals ?? unwrapped.feeDecimals, toDecimals);
 
   const spotTakerAtoms =
     typeof fb.spotTakerFeeAtoms === "string" && /^\d+$/.test(fb.spotTakerFeeAtoms)
@@ -891,15 +901,17 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
     typeof fb.rfqFeeAtoms === "string" && /^\d+$/.test(fb.rfqFeeAtoms)
       ? BigInt(fb.rfqFeeAtoms)
       : 0n;
-  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString());
+  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString(), feeDecimals);
   const edelRfqFeeBps =
     (typeof fb.spotTakerFeeBps === "number" ? fb.spotTakerFeeBps : 0) +
     (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
   const networkFeeAmount =
-    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms) : "0";
+    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms, feeDecimals) : "0";
   const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : toAsset;
   const integratorFeeAmount =
-    typeof fb.integratorFeeAtoms === "string" ? atomsToDecimal(fb.integratorFeeAtoms) : "0";
+    typeof fb.integratorFeeAtoms === "string"
+      ? atomsToDecimal(fb.integratorFeeAtoms, feeDecimals)
+      : "0";
   const integratorFeeBps = typeof fb.integratorFeeBps === "number" ? fb.integratorFeeBps : 0;
 
   const ttlMs = typeof unwrapped.ttlMs === "number" ? unwrapped.ttlMs : undefined;
@@ -942,8 +954,13 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
   };
 }
 
-function normalizeSwapFeeBreakdown(raw: unknown, fallbackAsset: string): SwapFeeBreakdown {
+function normalizeSwapFeeBreakdown(
+  raw: unknown,
+  fallbackAsset: string,
+  fallbackDecimals = DEFAULT_SWAP_ATOM_DECIMALS,
+): SwapFeeBreakdown {
   const fb = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const feeDecimals = resolveSwapDecimals(fb.feeDecimals, fallbackDecimals);
   const spotTakerAtoms =
     typeof fb.spotTakerFeeAtoms === "string" && /^\d+$/.test(fb.spotTakerFeeAtoms)
       ? BigInt(fb.spotTakerFeeAtoms)
@@ -952,15 +969,17 @@ function normalizeSwapFeeBreakdown(raw: unknown, fallbackAsset: string): SwapFee
     typeof fb.rfqFeeAtoms === "string" && /^\d+$/.test(fb.rfqFeeAtoms)
       ? BigInt(fb.rfqFeeAtoms)
       : 0n;
-  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString());
+  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString(), feeDecimals);
   const edelRfqFeeBps =
     (typeof fb.spotTakerFeeBps === "number" ? fb.spotTakerFeeBps : 0) +
     (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
   const networkFeeAmount =
-    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms) : "0";
+    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms, feeDecimals) : "0";
   const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : fallbackAsset;
   const integratorFeeAmount =
-    typeof fb.integratorFeeAtoms === "string" ? atomsToDecimal(fb.integratorFeeAtoms) : "0";
+    typeof fb.integratorFeeAtoms === "string"
+      ? atomsToDecimal(fb.integratorFeeAtoms, feeDecimals)
+      : "0";
   const integratorFeeBps = typeof fb.integratorFeeBps === "number" ? fb.integratorFeeBps : 0;
 
   return {
@@ -1064,17 +1083,21 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
 
   const fromAsset = typeof unwrapped.fromAsset === "string" ? unwrapped.fromAsset : "";
   const toAsset = typeof unwrapped.toAsset === "string" ? unwrapped.toAsset : "";
+  const fromDecimals = resolveSwapDecimals(
+    unwrapped.fromDecimals ?? allocationInstructions?.decimals,
+  );
+  const toDecimals = resolveSwapDecimals(unwrapped.toDecimals);
   const fromAmount =
     typeof unwrapped.fromAmount === "string"
       ? unwrapped.fromAmount
       : typeof unwrapped.fromAmountAtoms === "string"
-        ? atomsToDecimal(unwrapped.fromAmountAtoms)
+        ? atomsToDecimal(unwrapped.fromAmountAtoms, fromDecimals)
         : "0";
   const toAmount =
     typeof unwrapped.toAmount === "string"
       ? unwrapped.toAmount
       : typeof unwrapped.toAmountAtoms === "string"
-        ? atomsToDecimal(unwrapped.toAmountAtoms)
+        ? atomsToDecimal(unwrapped.toAmountAtoms, toDecimals)
         : "0";
   const minAmountOutAtoms =
     typeof unwrapped.minAmountOutAtoms === "string" ? unwrapped.minAmountOutAtoms : undefined;
@@ -1082,7 +1105,7 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
     typeof unwrapped.minReceived === "string"
       ? unwrapped.minReceived
       : minAmountOutAtoms
-        ? atomsToDecimal(minAmountOutAtoms)
+        ? atomsToDecimal(minAmountOutAtoms, toDecimals)
         : toAmount;
 
   const settlementTxId =
@@ -1141,7 +1164,7 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
     fees:
       unwrapped.fees && typeof unwrapped.fees === "object"
         ? (unwrapped.fees as SwapFeeBreakdown)
-        : normalizeSwapFeeBreakdown(unwrapped.feeBreakdown, toAsset),
+        : normalizeSwapFeeBreakdown(unwrapped.feeBreakdown, toAsset, toDecimals),
     createdAtEpochMs:
       typeof unwrapped.createdAtEpochMs === "number" ? unwrapped.createdAtEpochMs : now,
     updatedAtEpochMs:

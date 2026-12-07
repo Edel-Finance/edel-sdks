@@ -6,11 +6,12 @@ export const DEFAULT_MAX_SLIPPAGE_BPS = 100;
 export const MIN_SLIPPAGE_BPS = 1;
 export const MAX_SLIPPAGE_BPS = 5_000;
 export const DEFAULT_QUOTE_TTL_SECONDS = 20;
-export const DEFAULT_SWAP_ATOM_DECIMALS = 8;
+export const DEFAULT_SWAP_ATOM_DECIMALS = 10;
+export const DEFAULT_SWAP_DECIMALS = DEFAULT_SWAP_ATOM_DECIMALS;
 
 /**
  * Convert a human-readable decimal amount string (e.g. "100" or "0.25") into
- * base integer atom units (10^decimals, default 10^8) without floating-point loss.
+ * base integer atom units (10^decimals, default 10^10) without floating-point loss.
  */
 export function decimalToAtoms(amount: string, decimals = DEFAULT_SWAP_ATOM_DECIMALS): string {
   const trimmed = amount.trim();
@@ -24,7 +25,7 @@ export function decimalToAtoms(amount: string, decimals = DEFAULT_SWAP_ATOM_DECI
 }
 
 /**
- * Convert a base integer atom string (10^decimals, default 10^8) into a
+ * Convert a base integer atom string (10^decimals, default 10^10) into a
  * trimmed human-readable decimal string.
  */
 export function atomsToDecimal(atoms: string, decimals = DEFAULT_SWAP_ATOM_DECIMALS): string {
@@ -75,11 +76,11 @@ export interface SwapPair {
   toAsset: SwapAsset;
   minFromAmount: string;
   maxFromAmount: string;
-  /** Minimum base quantity in atomic units (1e8 scale) from /v2/swaps/pairs. */
+  /** Minimum base quantity in atomic units (1e10 scale) from /v2/swaps/pairs. */
   minQuantityAtoms?: string;
-  /** Base asset lot size increment in atomic units (1e8 scale) from /v2/swaps/pairs. */
+  /** Base asset lot size increment in atomic units (1e10 scale) from /v2/swaps/pairs. */
   lotSizeAtoms?: string;
-  /** Flat network fee in atomic units (1e8 scale, denominated in networkFeeAsset / quoteAsset). */
+  /** Flat network fee in atomic units (1e10 scale, denominated in networkFeeAsset / quoteAsset). */
   networkFeeAtoms?: string;
   /** Asset symbol in which networkFeeAtoms is denominated (defaults to quoteAsset, e.g. USDCx). */
   networkFeeAsset?: string;
@@ -89,9 +90,9 @@ export interface SwapPair {
 export interface SwapQuoteRequest {
   fromAsset: string;
   toAsset: string;
-  /** Human-readable input amount (converted to 1e8 amountAtoms when amountAtoms is omitted). */
+  /** Human-readable input amount (converted to 1e10 amountAtoms when amountAtoms is omitted). */
   fromAmount: string;
-  /** Optional explicit input amount in base atomic units (1e8 scale). */
+  /** Optional explicit input amount in base atomic units (1e10 scale). */
   amountAtoms?: string;
   /** Maximum allowed slippage in basis points (1..5000). Defaults to 100 (1.0%). */
   maxSlippageBps?: number;
@@ -412,7 +413,7 @@ export function floorAmountToLotSize(
 
 /**
  * Floor a wallet balance down to the nearest valid `lotSizeAtoms` multiple for
- * a base-input swap pair (e.g. `57.46 CC` -> `57` when `lotSizeAtoms = 100000000`).
+ * a base-input swap pair (e.g. `57.46 CC` -> `57` when `lotSizeAtoms = 10000000000`).
  */
 export function floorMaxAmountForPair(
   pairs: readonly SwapPair[],

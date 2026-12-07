@@ -270,7 +270,7 @@ async def test_hardened_swap_slippage_submit_and_earnings_async_and_sync() -> No
         {
             "fromAsset": "CC",
             "toAsset": "USDCx",
-            "fromAmount": "100",
+            "amountAtoms": "1000000000000",
             "maxSlippageBps": 100,
         },
     )
@@ -403,3 +403,18 @@ async def test_business_id_maps_to_integrator_id_and_takes_precedence() -> None:
         captured_urls[3]
         == "https://mainnet.edel-api.xyz/v2/swaps/earnings?integratorId=edel-internal&asset=USDCx"
     )
+
+
+def test_swap_atom_conversions_default_to_10_canton_decimals() -> None:
+    from edel_finance import (
+        DEFAULT_SWAP_ATOM_DECIMALS,
+        DEFAULT_SWAP_DECIMALS,
+        atoms_to_decimal,
+        decimal_to_atoms,
+    )
+
+    assert DEFAULT_SWAP_ATOM_DECIMALS == 10
+    assert DEFAULT_SWAP_DECIMALS == 10
+    assert decimal_to_atoms("100") == "1000000000000"
+    assert atoms_to_decimal("10000000000") == "1"
+    assert atoms_to_decimal("1000000000000") == "100"

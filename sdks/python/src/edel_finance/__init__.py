@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import urllib.parse
 import uuid
@@ -66,6 +67,37 @@ DEFAULT_MAX_SLIPPAGE_BPS = 100
 MIN_SLIPPAGE_BPS = 1
 MAX_SLIPPAGE_BPS = 5000
 DEFAULT_QUOTE_TTL_SECONDS = 20
+DEFAULT_SWAP_ATOM_DECIMALS = 10
+DEFAULT_SWAP_DECIMALS = DEFAULT_SWAP_ATOM_DECIMALS
+
+_DECIMAL_AMOUNT_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_DIGITS_ONLY_RE = re.compile(r"^\d+$")
+
+
+def decimal_to_atoms(amount: str, decimals: int = DEFAULT_SWAP_ATOM_DECIMALS) -> str:
+    """Convert a decimal amount string (e.g. '100' or '0.25') to integer atom units (default 10^10)."""
+    trimmed = amount.strip()
+    if not _DECIMAL_AMOUNT_RE.match(trimmed):
+        raise ValueError(f"Invalid decimal swap amount: {amount}")
+    if decimals < 0:
+        raise ValueError(f"decimals must be non-negative (got {decimals})")
+    parts = trimmed.split(".", 1)
+    whole = parts[0]
+    frac = parts[1] if len(parts) > 1 else ""
+    padded_frac = frac[:decimals].ljust(decimals, "0") if decimals > 0 else ""
+    combined = f"{whole}{padded_frac}".lstrip("0")
+    return combined or "0"
+
+
+def atoms_to_decimal(atoms: str, decimals: int = DEFAULT_SWAP_ATOM_DECIMALS) -> str:
+    """Convert a base integer atom string (default 10^10) to a trimmed decimal string."""
+    trimmed = atoms.strip()
+    if not _DIGITS_ONLY_RE.match(trimmed) or decimals <= 0:
+        return trimmed
+    padded = trimmed.zfill(decimals + 1)
+    whole = padded[:-decimals]
+    frac = padded[-decimals:].rstrip("0")
+    return f"{whole}.{frac}" if frac else whole
 
 
 def validate_max_slippage_bps(bps: int | None = None) -> int:
@@ -97,8 +129,30 @@ def _with_default_slippage(body: dict[str, Any]) -> dict[str, Any]:
     normalized = {
         k: v
         for k, v in body.items()
-        if k not in ("businessId", "business_id", "integrator_id", "integratorId")
+        if k
+        not in (
+            "businessId",
+            "business_id",
+            "integrator_id",
+            "integratorId",
+            "fromAmount",
+            "from_amount",
+            "amount_atoms",
+        )
     }
+    raw_amount_atoms = body.get("amountAtoms")
+    if raw_amount_atoms is None:
+        raw_amount_atoms = body.get("amount_atoms")
+    if isinstance(raw_amount_atoms, str) and raw_amount_atoms.strip():
+        normalized["amountAtoms"] = raw_amount_atoms.strip()
+    else:
+        raw_from_amount = body.get("fromAmount")
+        if raw_from_amount is None:
+            raw_from_amount = body.get("from_amount")
+        if isinstance(raw_from_amount, str) and raw_from_amount.strip():
+            normalized["amountAtoms"] = decimal_to_atoms(
+                raw_from_amount, DEFAULT_SWAP_ATOM_DECIMALS
+            )
     normalized["maxSlippageBps"] = validate_max_slippage_bps(raw_bps)
     resolved_integrator = _resolve_integrator_id(body)
     if resolved_integrator is not None:
@@ -794,6 +848,8 @@ __all__ = [
     "AsyncOperationsApi",
     "DEFAULT_MAX_SLIPPAGE_BPS",
     "DEFAULT_QUOTE_TTL_SECONDS",
+    "DEFAULT_SWAP_ATOM_DECIMALS",
+    "DEFAULT_SWAP_DECIMALS",
     "EdelApiError",
     "EdelClient",
     "EdelEndpoints",
@@ -808,7 +864,9 @@ __all__ = [
     "SyncEdelClient",
     "SyncOperationsApi",
     "asyncapi_channels",
+    "atoms_to_decimal",
     "build_subscribe_frame",
+    "decimal_to_atoms",
     "proto_models",
     "resolve_operation_path",
     "rest_models",

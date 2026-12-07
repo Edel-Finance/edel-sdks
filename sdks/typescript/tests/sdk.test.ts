@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
 import {
+  atomsToDecimal,
   DEFAULT_MAX_SLIPPAGE_BPS,
   DEFAULT_QUOTE_TTL_SECONDS,
+  DEFAULT_SWAP_ATOM_DECIMALS,
+  DEFAULT_SWAP_DECIMALS,
+  decimalToAtoms,
   EdelApiError,
   EdelClient,
   EdelRealtimeClient,
@@ -329,9 +333,9 @@ describe("EdelClient core & typed REST methods", () => {
               quoteAsset: "USDCx",
               active: true,
               halted: false,
-              minQuantityAtoms: "100000000",
-              maxSellBaseAtoms: "364342700000000",
-              networkFeeAtoms: "150000000",
+              minQuantityAtoms: "10000000000",
+              maxSellBaseAtoms: "36434270000000000",
+              networkFeeAtoms: "15000000000",
             },
           ],
         });
@@ -344,9 +348,9 @@ describe("EdelClient core & typed REST methods", () => {
             pairId: "CC/USDCx",
             fromAsset: "CC",
             toAsset: "USDCx",
-            fromAmountAtoms: "10000000000",
-            toAmountAtoms: "664833750",
-            minAmountOutAtoms: "658185412",
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "66483375000",
+            minAmountOutAtoms: "65818541200",
             maxSlippageBps: 100,
             priceImpactBps: 0,
             estimatedSeconds: 18,
@@ -355,11 +359,11 @@ describe("EdelClient core & typed REST methods", () => {
               spotTakerFeeBps: 2.5,
               rfqFeeBps: 0,
               integratorFeeBps: 10,
-              spotTakerFeeAtoms: "166250",
+              spotTakerFeeAtoms: "16625000",
               rfqFeeAtoms: "0",
               networkFeeAtoms: "0",
-              integratorFeeAtoms: "665000",
-              totalFeeAtoms: "831250",
+              integratorFeeAtoms: "66500000",
+              totalFeeAtoms: "83125000",
             },
             expiresAtEpochMs: 1_800_000_020_000,
             ttlMs: 20_000,
@@ -373,10 +377,12 @@ describe("EdelClient core & typed REST methods", () => {
     const pairs = await client.getSwapPairs();
     expect(pairs).toHaveLength(1);
     expect(pairs[0].fromAsset.symbol).toBe("CC");
+    expect(pairs[0].fromAsset.decimals).toBe(10);
     expect(pairs[0].toAsset.symbol).toBe("USDCx");
+    expect(pairs[0].toAsset.decimals).toBe(10);
     expect(pairs[0].minFromAmount).toBe("1");
-    expect(pairs[0].minQuantityAtoms).toBe("100000000");
-    expect(pairs[0].networkFeeAtoms).toBe("150000000");
+    expect(pairs[0].minQuantityAtoms).toBe("10000000000");
+    expect(pairs[0].networkFeeAtoms).toBe("15000000000");
     expect(pairs[0].networkFeeAsset).toBe("USDCx");
 
     const quote = await client.getSwapQuote({
@@ -390,7 +396,7 @@ describe("EdelClient core & typed REST methods", () => {
     expect(sentQuoteBody).toEqual({
       fromAsset: "CC",
       toAsset: "USDCx",
-      amountAtoms: "10000000000",
+      amountAtoms: "1000000000000",
       maxSlippageBps: 100,
       integratorId: "edel-storybook",
       integratorFeeBps: 10,
@@ -688,21 +694,21 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
               side: "sell",
               fromAsset: "CC",
               toAsset: "USDCx",
-              fromAmountAtoms: "10000000000",
-              toAmountAtoms: "4180000000",
-              minAmountOutAtoms: "4138200000",
+              fromAmountAtoms: "1000000000000",
+              toAmountAtoms: "418000000000",
+              minAmountOutAtoms: "413820000000",
               maxSlippageBps: 100,
-              worstFillPriceAtoms: "41382000",
+              worstFillPriceAtoms: "4138200000",
               priceImpactBps: 12,
               estimatedSeconds: 18,
               feeBreakdown: {
                 spotTakerFeeBps: 2.5,
-                spotTakerFeeAtoms: "1045000",
+                spotTakerFeeAtoms: "104500000",
                 rfqFeeBps: 25,
-                rfqFeeAtoms: "10450000",
-                networkFeeAtoms: "150000000",
+                rfqFeeAtoms: "1045000000",
+                networkFeeAtoms: "15000000000",
                 integratorFeeBps: 10,
-                integratorFeeAtoms: "4180000",
+                integratorFeeAtoms: "418000000",
                 feeAsset: "USDCx",
               },
               senderPartyId: body.senderPartyId,
@@ -714,7 +720,7 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
                 sender: { owner: String(body.senderPartyId), provider: null, id: "" },
                 receiver: { owner: "canton::edel-vault", provider: null, id: "" },
                 asset: "CC",
-                amountAtoms: "10000000000",
+                amountAtoms: "1000000000000",
                 lockExpiresAtEpochMs: 1_760_000_300_000,
                 memo: "swap_strict_1",
               },
@@ -743,21 +749,21 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
             side: "sell",
             fromAsset: "CC",
             toAsset: "USDCx",
-            fromAmountAtoms: "10000000000",
-            toAmountAtoms: "4180000000",
-            minAmountOutAtoms: "4138200000",
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "418000000000",
+            minAmountOutAtoms: "413820000000",
             maxSlippageBps: 100,
-            worstFillPriceAtoms: "41382000",
+            worstFillPriceAtoms: "4138200000",
             priceImpactBps: 12,
             estimatedSeconds: 18,
             feeBreakdown: {
               spotTakerFeeBps: 2.5,
-              spotTakerFeeAtoms: "1045000",
+              spotTakerFeeAtoms: "104500000",
               rfqFeeBps: 25,
-              rfqFeeAtoms: "10450000",
-              networkFeeAtoms: "150000000",
+              rfqFeeAtoms: "1045000000",
+              networkFeeAtoms: "15000000000",
               integratorFeeBps: 10,
-              integratorFeeAtoms: "4180000",
+              integratorFeeAtoms: "418000000",
               feeAsset: "USDCx",
             },
             senderPartyId: "canton::alice",
@@ -769,11 +775,11 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
               sender: { owner: "canton::alice", provider: null, id: "" },
               receiver: { owner: "canton::edel-vault", provider: null, id: "" },
               asset: "CC",
-              amountAtoms: "10000000000",
+              amountAtoms: "1000000000000",
               lockExpiresAtEpochMs: 1_760_000_300_000,
               memo: "swap_strict_1",
             },
-            filledAmountOutAtoms: "4180000000",
+            filledAmountOutAtoms: "418000000000",
             settlementTxId: "tx_settle_1",
             unwindTxId: null,
             failureReason: null,
@@ -878,18 +884,18 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
             quoteAsset: "USDCx",
             active: true,
             halted: false,
-            minQuantityAtoms: "100000000",
-            lotSizeAtoms: "100000000",
-            maxSellBaseAtoms: "364342700000000",
-            networkFeeAtoms: "150000000",
+            minQuantityAtoms: "10000000000",
+            lotSizeAtoms: "10000000000",
+            maxSellBaseAtoms: "36434270000000000",
+            networkFeeAtoms: "15000000000",
           },
         ],
       })) as typeof fetch;
 
     const client = new EdelClient({ fetchImpl: fakeFetch });
     const pairs = await client.getSwapPairs();
-    expect(pairs[0].lotSizeAtoms).toBe("100000000");
-    expect(pairs[0].networkFeeAtoms).toBe("150000000");
+    expect(pairs[0].lotSizeAtoms).toBe("10000000000");
+    expect(pairs[0].networkFeeAtoms).toBe("15000000000");
 
     // USD formatting
     expect(formatApproximateUsd(0.71)).toBe("~$0.71");
@@ -897,7 +903,8 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(formatApproximateUsd(0.002)).toBe("<$0.01");
     expect(formatApproximateUsd(0)).toBeNull();
 
-    // Lot-size flooring
+    // Lot-size flooring (10 Canton decimals default + explicit override)
+    expect(floorAmountToLotSize("57.46", "10000000000")).toBe("57");
     expect(floorAmountToLotSize("57.46", "100000000", 8)).toBe("57");
     expect(floorMaxAmountForPair(pairs, "CC", "USDCx", "57.46")).toBe("57");
     expect(floorMaxAmountForPair(pairs, "USDCx", "CC", "57.46")).toBe("57.46");
@@ -1149,5 +1156,83 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(preapproval.supported).toBe(true);
     expect(preapproval.transactionPayload?.commands).toHaveLength(1);
     expect(preapproval.transactionPayload?.synchronizerId).toBe("global-domain::1220sync");
+  });
+
+  test("uses 10 Canton decimals (10^10) by default for swap atom conversions and respects explicit API decimals", async () => {
+    expect(DEFAULT_SWAP_ATOM_DECIMALS).toBe(10);
+    expect(DEFAULT_SWAP_DECIMALS).toBe(10);
+    expect(decimalToAtoms("100")).toBe("1000000000000");
+    expect(atomsToDecimal("10000000000")).toBe("1");
+    expect(atomsToDecimal("1000000000000")).toBe("100");
+
+    let capturedQuoteBody: Record<string, unknown> | undefined;
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/v2/swaps/pairs")) {
+        return mockJsonResponse({
+          pairs: [
+            {
+              pairId: "EDELx/USDCx",
+              baseAsset: "EDELx",
+              quoteAsset: "USDCx",
+              minQuantityAtoms: "10000000000",
+              maxSellBaseAtoms: "100000000000000",
+            },
+            {
+              pairId: "CUSTOM/USDCx",
+              baseAsset: "CUSTOM",
+              quoteAsset: "USDCx",
+              baseDecimals: 6,
+              quoteDecimals: 10,
+              minQuantityAtoms: "1000000",
+              maxSellBaseAtoms: "500000000",
+            },
+          ],
+        });
+      }
+      capturedQuoteBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return mockJsonResponse({
+        quote: {
+          quoteId: "q_10dec",
+          fromAsset: "USDCx",
+          toAsset: "EDELx",
+          fromAmountAtoms: "1000000000000",
+          toAmountAtoms: "10000000000",
+          minAmountOutAtoms: "9900000000",
+          maxSlippageBps: 100,
+          priceImpactBps: 0,
+          feeBreakdown: {
+            feeAsset: "USDCx",
+            spotTakerFeeAtoms: "10000000000",
+            rfqFeeAtoms: "0",
+            networkFeeAtoms: "10000000000",
+            integratorFeeAtoms: "0",
+          },
+          expiresAtEpochMs: 1_800_000_020_000,
+          ttlMs: 20_000,
+        },
+      });
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+    const pairs = await client.getSwapPairs();
+    expect(pairs[0].fromAsset.decimals).toBe(10);
+    expect(pairs[0].toAsset.decimals).toBe(10);
+    expect(pairs[0].minFromAmount).toBe("1");
+    expect(pairs[1].fromAsset.decimals).toBe(6);
+    expect(pairs[1].toAsset.decimals).toBe(10);
+    expect(pairs[1].minFromAmount).toBe("1");
+
+    const quote = await client.getSwapQuote({
+      fromAsset: "USDCx",
+      toAsset: "EDELx",
+      fromAmount: "100",
+    });
+    expect(capturedQuoteBody?.amountAtoms).toBe("1000000000000");
+    expect(quote.fromAmount).toBe("100");
+    expect(quote.toAmount).toBe("1");
+    expect(quote.minReceived).toBe("0.99");
+    expect(quote.fees.edelRfqFeeAmount).toBe("1");
+    expect(quote.fees.networkFeeAmount).toBe("1");
   });
 });
