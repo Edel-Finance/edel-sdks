@@ -500,6 +500,84 @@ class EdelClient:
         encoded = urllib.parse.quote(order_id, safe="")
         return await self.request("GET", f"/v2/swaps/orders/{encoded}")
 
+    async def list_swap_orders(
+        self,
+        *,
+        business_id: str | None = None,
+        integrator_id: str | None = None,
+        party_id: str | None = None,
+        status: str | None = None,
+        limit: int | None = None,
+        history_token: str | None = None,
+    ) -> Any:
+        resolved_integrator = (
+            business_id.strip()
+            if isinstance(business_id, str) and business_id.strip()
+            else (
+                integrator_id.strip()
+                if isinstance(integrator_id, str) and integrator_id.strip()
+                else None
+            )
+        )
+        resolved_party_id = (
+            party_id.strip() if isinstance(party_id, str) and party_id.strip() else None
+        )
+        resolved_history_token = (
+            history_token.strip()
+            if isinstance(history_token, str) and history_token.strip()
+            else None
+        )
+        headers = (
+            {"X-Edel-Swap-History-Token": resolved_history_token}
+            if resolved_history_token
+            else None
+        )
+        return await self.request(
+            "GET",
+            "/v2/swaps/orders",
+            params={
+                "integratorId": resolved_integrator,
+                "partyId": resolved_party_id,
+                "status": status,
+                "limit": limit,
+            },
+            headers=headers,
+        )
+
+    async def create_swap_history_challenge(
+        self,
+        party_id: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.request(
+            "POST",
+            "/v2/swaps/history/challenge",
+            json_body={"partyId": party_id.strip()},
+            idempotency_key=idempotency_key,
+        )
+
+    async def verify_swap_history_challenge(
+        self,
+        party_id: str,
+        public_key: str,
+        signature: str,
+        challenge_token: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.request(
+            "POST",
+            "/v2/swaps/history/verify",
+            json_body={
+                "partyId": party_id.strip(),
+                "publicKey": public_key.strip(),
+                "signature": signature.strip(),
+                "challengeToken": challenge_token.strip(),
+            },
+            idempotency_key=idempotency_key,
+        )
+
     async def submit_swap_order(
         self,
         swap_id: str,
@@ -694,6 +772,84 @@ class SyncEdelClient:
     def get_swap_order(self, order_id: str) -> Any:
         encoded = urllib.parse.quote(order_id, safe="")
         return self.request("GET", f"/v2/swaps/orders/{encoded}")
+
+    def list_swap_orders(
+        self,
+        *,
+        business_id: str | None = None,
+        integrator_id: str | None = None,
+        party_id: str | None = None,
+        status: str | None = None,
+        limit: int | None = None,
+        history_token: str | None = None,
+    ) -> Any:
+        resolved_integrator = (
+            business_id.strip()
+            if isinstance(business_id, str) and business_id.strip()
+            else (
+                integrator_id.strip()
+                if isinstance(integrator_id, str) and integrator_id.strip()
+                else None
+            )
+        )
+        resolved_party_id = (
+            party_id.strip() if isinstance(party_id, str) and party_id.strip() else None
+        )
+        resolved_history_token = (
+            history_token.strip()
+            if isinstance(history_token, str) and history_token.strip()
+            else None
+        )
+        headers = (
+            {"X-Edel-Swap-History-Token": resolved_history_token}
+            if resolved_history_token
+            else None
+        )
+        return self.request(
+            "GET",
+            "/v2/swaps/orders",
+            params={
+                "integratorId": resolved_integrator,
+                "partyId": resolved_party_id,
+                "status": status,
+                "limit": limit,
+            },
+            headers=headers,
+        )
+
+    def create_swap_history_challenge(
+        self,
+        party_id: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.request(
+            "POST",
+            "/v2/swaps/history/challenge",
+            json_body={"partyId": party_id.strip()},
+            idempotency_key=idempotency_key,
+        )
+
+    def verify_swap_history_challenge(
+        self,
+        party_id: str,
+        public_key: str,
+        signature: str,
+        challenge_token: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.request(
+            "POST",
+            "/v2/swaps/history/verify",
+            json_body={
+                "partyId": party_id.strip(),
+                "publicKey": public_key.strip(),
+                "signature": signature.strip(),
+                "challengeToken": challenge_token.strip(),
+            },
+            idempotency_key=idempotency_key,
+        )
 
     def submit_swap_order(
         self,

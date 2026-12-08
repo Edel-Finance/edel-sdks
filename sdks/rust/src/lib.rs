@@ -365,6 +365,53 @@ pub struct SwapEarningsQuery {
     pub asset: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSwapHistoryChallengeRequest {
+    pub party_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSwapHistoryChallengeResponse {
+    pub challenge_token: String,
+    pub message: String,
+    pub expires_at_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifySwapHistoryRequest {
+    pub party_id: String,
+    pub public_key: String,
+    pub signature: String,
+    pub challenge_token: String,
+}
+
+pub type VerifySwapHistoryChallengeRequest = VerifySwapHistoryRequest;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifySwapHistoryResponse {
+    pub token: String,
+    pub party_id: String,
+    pub expires_at_epoch_ms: u64,
+}
+
+pub type VerifySwapHistoryChallengeResponse = VerifySwapHistoryResponse;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListSwapOrdersQuery {
+    pub business_id: Option<String>,
+    pub integrator_id: Option<String>,
+    pub party_id: Option<String>,
+    pub status: Option<String>,
+    pub limit: Option<u32>,
+    #[serde(skip_serializing)]
+    pub history_token: Option<String>,
+}
+
 pub struct EdelClient {
     http: Client,
     base_url: String,
@@ -414,6 +461,22 @@ impl EdelClient {
         B: Serialize + ?Sized,
         R: DeserializeOwned,
     {
+        self.request_with_headers(method, path, body, None, idempotency_key)
+            .await
+    }
+
+    pub async fn request_with_headers<B, R>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+        extra_headers: Option<&[(&str, &str)]>,
+        idempotency_key: Option<String>,
+    ) -> Result<R, EdelError>
+    where
+        B: Serialize + ?Sized,
+        R: DeserializeOwned,
+    {
         let normalized_path = if path.starts_with('/') {
             path.to_string()
         } else {
@@ -432,6 +495,11 @@ impl EdelClient {
                 .request(method.clone(), &url)
                 .header("Accept", "application/json");
 
+            if let Some(headers) = extra_headers {
+                for (name, value) in headers {
+                    req = req.header(*name, *value);
+                }
+            }
             if let Some(ref token) = self.bearer_token {
                 req = req.bearer_auth(token);
             }
@@ -629,6 +697,102 @@ impl EdelClient {
             Method::GET,
             &format!("/v2/swaps/orders/{encoded}"),
             None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn list_swap_orders(
+        &self,
+        query: Option<&ListSwapOrdersQuery>,
+    ) -> Result<Value, EdelError> {
+        let mut path = "/v2/swaps/orders".to_string();
+        let mut history_token: Option<&str> = None;
+        if let Some(q) = query {
+            let mut params: Vec<String> = Vec::new();
+            let resolved_integrator_id = q
+                .business_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    q.integrator_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                });
+            if let Some(id) = resolved_integrator_id {
+                params.push(format!("integratorId={}", percent_encode_component(id)));
+            }
+            if let Some(party_id) = q
+                .party_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                params.push(format!("partyId={}", percent_encode_component(party_id)));
+            }
+            if let Some(status) = q
+                .status
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                params.push(format!("status={}", percent_encode_component(status)));
+            }
+            if let Some(limit) = q.limit {
+                params.push(format!("limit={limit}"));
+            }
+            if !params.is_empty() {
+                path.push('?');
+                path.push_str(&params.join("&"));
+            }
+            history_token = q
+                .history_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+        }
+        if let Some(token) = history_token {
+            let headers = [("X-Edel-Swap-History-Token", token)];
+            self.request_with_headers::<(), Value>(Method::GET, &path, None, Some(&headers), None)
+                .await
+        } else {
+            self.request::<(), Value>(Method::GET, &path, None, None)
+                .await
+        }
+    }
+
+    pub async fn create_swap_history_challenge(
+        &self,
+        party_id: &str,
+    ) -> Result<CreateSwapHistoryChallengeResponse, EdelError> {
+        let payload = CreateSwapHistoryChallengeRequest {
+            party_id: party_id.trim().to_string(),
+        };
+        self.request(
+            Method::POST,
+            "/v2/swaps/history/challenge",
+            Some(&payload),
+            None,
+        )
+        .await
+    }
+
+    pub async fn verify_swap_history_challenge(
+        &self,
+        req: &VerifySwapHistoryRequest,
+    ) -> Result<VerifySwapHistoryResponse, EdelError> {
+        let payload = VerifySwapHistoryRequest {
+            party_id: req.party_id.trim().to_string(),
+            public_key: req.public_key.trim().to_string(),
+            signature: req.signature.trim().to_string(),
+            challenge_token: req.challenge_token.trim().to_string(),
+        };
+        self.request(
+            Method::POST,
+            "/v2/swaps/history/verify",
+            Some(&payload),
             None,
         )
         .await
@@ -1375,5 +1539,95 @@ mod tests {
             atoms_to_decimal("1000000000000", DEFAULT_SWAP_ATOM_DECIMALS),
             "100"
         );
+    }
+
+    #[tokio::test]
+    async fn swap_history_auth_and_list_orders_with_party_id_and_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut captured: Vec<(String, String, String)> = Vec::new();
+            let responses = [
+                r#"{"challengeToken":"chal_rs_1","message":"Sign in to Edel Swap History","expiresAtEpochMs":1800000300000}"#,
+                r#"{"token":"hist_rs_1","partyId":"alice::1220abcd","expiresAtEpochMs":1800600000000}"#,
+                r#"{"orders":[],"accruedIntegratorFeeAtoms":"0"}"#,
+            ];
+            for resp_body in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("").to_string();
+                let head = req.split("\r\n\r\n").next().unwrap_or("").to_string();
+                let body = req.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                captured.push((first_line, head, body));
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+            captured
+        });
+
+        let client = EdelClient::new(EdelClientConfig {
+            base_url: Some(format!("http://{addr}")),
+            ..Default::default()
+        });
+
+        let challenge = client
+            .create_swap_history_challenge("  alice::1220abcd  ")
+            .await
+            .unwrap();
+        assert_eq!(challenge.challenge_token, "chal_rs_1");
+        assert_eq!(challenge.expires_at_epoch_ms, 1_800_000_300_000);
+
+        let verified = client
+            .verify_swap_history_challenge(&VerifySwapHistoryRequest {
+                party_id: " alice::1220abcd ".to_string(),
+                public_key: " pub_hex ".to_string(),
+                signature: " sig_hex ".to_string(),
+                challenge_token: " chal_rs_1 ".to_string(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(verified.token, "hist_rs_1");
+        assert_eq!(verified.party_id, "alice::1220abcd");
+
+        let listed = client
+            .list_swap_orders(Some(&ListSwapOrdersQuery {
+                business_id: Some("partner-1".to_string()),
+                party_id: Some(" alice::1220abcd ".to_string()),
+                status: Some("settled".to_string()),
+                limit: Some(25),
+                history_token: Some(" hist_rs_1 ".to_string()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        assert_eq!(listed["accruedIntegratorFeeAtoms"], "0");
+
+        let captured = server.await.unwrap();
+        assert_eq!(captured[0].0, "POST /v2/swaps/history/challenge HTTP/1.1");
+        let chal_body: Value = serde_json::from_str(&captured[0].2).unwrap();
+        assert_eq!(chal_body["partyId"], "alice::1220abcd");
+
+        assert_eq!(captured[1].0, "POST /v2/swaps/history/verify HTTP/1.1");
+        let verify_body: Value = serde_json::from_str(&captured[1].2).unwrap();
+        assert_eq!(verify_body["partyId"], "alice::1220abcd");
+        assert_eq!(verify_body["publicKey"], "pub_hex");
+        assert_eq!(verify_body["signature"], "sig_hex");
+        assert_eq!(verify_body["challengeToken"], "chal_rs_1");
+
+        assert_eq!(
+            captured[2].0,
+            "GET /v2/swaps/orders?integratorId=partner-1&partyId=alice%3A%3A1220abcd&status=settled&limit=25 HTTP/1.1"
+        );
+        assert!(captured[2]
+            .1
+            .to_ascii_lowercase()
+            .contains("x-edel-swap-history-token: hist_rs_1"));
     }
 }

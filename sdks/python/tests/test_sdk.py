@@ -418,3 +418,122 @@ def test_swap_atom_conversions_default_to_10_canton_decimals() -> None:
     assert decimal_to_atoms("100") == "1000000000000"
     assert atoms_to_decimal("10000000000") == "1"
     assert atoms_to_decimal("1000000000000") == "100"
+
+
+@pytest.mark.asyncio
+async def test_async_swap_history_auth_and_list_orders() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(
+            {
+                "method": request.method,
+                "url": str(request.url),
+                "headers": dict(request.headers),
+                "body": (
+                    json.loads(request.content.decode("utf-8"))
+                    if request.content
+                    else None
+                ),
+            }
+        )
+        if request.url.path == "/v2/swaps/history/challenge":
+            return httpx.Response(
+                200,
+                json={
+                    "challengeToken": "chal_tok_1",
+                    "message": "Sign in to Edel Swap History",
+                    "expiresAtEpochMs": 1_800_000_300_000,
+                },
+            )
+        if request.url.path == "/v2/swaps/history/verify":
+            return httpx.Response(
+                200,
+                json={
+                    "token": "hist_tok_1",
+                    "partyId": "alice::1220abcd",
+                    "expiresAtEpochMs": 1_800_600_000_000,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"orders": [], "accruedIntegratorFeeAtoms": "0"},
+        )
+
+    async with EdelClient(transport=httpx.MockTransport(handler)) as client:
+        chal = await client.create_swap_history_challenge("  alice::1220abcd  ")
+        assert chal["challengeToken"] == "chal_tok_1"
+        assert calls[0]["method"] == "POST"
+        assert calls[0]["body"] == {"partyId": "alice::1220abcd"}
+
+        verified = await client.verify_swap_history_challenge(
+            party_id=" alice::1220abcd ",
+            public_key=" pub_hex ",
+            signature=" sig_hex ",
+            challenge_token=" chal_tok_1 ",
+        )
+        assert verified["token"] == "hist_tok_1"
+        assert calls[1]["method"] == "POST"
+        assert calls[1]["body"] == {
+            "partyId": "alice::1220abcd",
+            "publicKey": "pub_hex",
+            "signature": "sig_hex",
+            "challengeToken": "chal_tok_1",
+        }
+
+        listed = await client.list_swap_orders(
+            business_id="partner-1",
+            party_id=" alice::1220abcd ",
+            status="settled",
+            limit=25,
+            history_token=" hist_tok_1 ",
+        )
+        assert listed == {"orders": [], "accruedIntegratorFeeAtoms": "0"}
+        assert calls[2]["method"] == "GET"
+        assert (
+            calls[2]["url"]
+            == "https://mainnet.edel-api.xyz/v2/swaps/orders?integratorId=partner-1&partyId=alice%3A%3A1220abcd&status=settled&limit=25"
+        )
+        assert calls[2]["headers"]["x-edel-swap-history-token"] == "hist_tok_1"
+
+
+def test_sync_swap_history_auth_and_list_orders() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(
+            {
+                "method": request.method,
+                "url": str(request.url),
+                "headers": dict(request.headers),
+                "body": (
+                    json.loads(request.content.decode("utf-8"))
+                    if request.content
+                    else None
+                ),
+            }
+        )
+        return httpx.Response(200, json={"ok": True})
+
+    with SyncEdelClient(transport=httpx.MockTransport(handler)) as client:
+        client.create_swap_history_challenge("alice::sync")
+        client.verify_swap_history_challenge(
+            "alice::sync", "pub_sync", "sig_sync", "chal_sync"
+        )
+        client.list_swap_orders(
+            party_id="alice::sync",
+            history_token="tok_sync",
+        )
+
+    assert calls[0]["body"] == {"partyId": "alice::sync"}
+    assert calls[1]["body"] == {
+        "partyId": "alice::sync",
+        "publicKey": "pub_sync",
+        "signature": "sig_sync",
+        "challengeToken": "chal_sync",
+    }
+    assert (
+        calls[2]["url"]
+        == "https://mainnet.edel-api.xyz/v2/swaps/orders?partyId=alice%3A%3Async"
+    )
+    assert calls[2]["headers"]["x-edel-swap-history-token"] == "tok_sync"

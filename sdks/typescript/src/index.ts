@@ -19,10 +19,15 @@ import {
 } from "./generated/operations.js";
 import {
   atomsToDecimal,
+  type CreateSwapHistoryChallengeRequest,
+  type CreateSwapHistoryChallengeResponse,
   type CreateSwapOrderRequest,
   DEFAULT_QUOTE_TTL_SECONDS,
   DEFAULT_SWAP_ATOM_DECIMALS,
   decimalToAtoms,
+  type ListSwapOrdersOptions,
+  type ListSwapOrdersQuery,
+  type ListSwapOrdersResponse,
   type PrepareSwapPreapprovalRequest,
   type PrepareSwapPreapprovalResponse,
   type SubmitSwapOrderRequest,
@@ -37,6 +42,8 @@ import {
   type SwapQuote,
   type SwapQuoteRequest,
   type SwapV2AllocationInstruction,
+  type VerifySwapHistoryChallengeRequest,
+  type VerifySwapHistoryChallengeResponse,
   validateMaxSlippageBps,
 } from "./swap.js";
 
@@ -433,6 +440,81 @@ export class EdelClient {
   async getSwapOrder(orderId: string): Promise<SwapOrder> {
     const raw = await this.request<unknown>(`/v2/swaps/orders/${encodeURIComponent(orderId)}`);
     return unwrapSwapOrder(raw);
+  }
+
+  async listSwapOrders(
+    query?: ListSwapOrdersQuery,
+    options?: ListSwapOrdersOptions,
+  ): Promise<ListSwapOrdersResponse> {
+    const resolvedIntegratorId =
+      typeof query?.businessId === "string" && query.businessId.trim().length > 0
+        ? query.businessId.trim()
+        : typeof query?.integratorId === "string" && query.integratorId.trim().length > 0
+          ? query.integratorId.trim()
+          : undefined;
+    const resolvedPartyId =
+      typeof query?.partyId === "string" && query.partyId.trim().length > 0
+        ? query.partyId.trim()
+        : undefined;
+    const rawHistoryToken = options?.historyToken ?? query?.historyToken;
+    const resolvedHistoryToken =
+      typeof rawHistoryToken === "string" && rawHistoryToken.trim().length > 0
+        ? rawHistoryToken.trim()
+        : undefined;
+
+    const raw = await this.request<{ orders?: unknown[]; accruedIntegratorFeeAtoms?: unknown }>(
+      "/v2/swaps/orders",
+      {
+        query: query
+          ? {
+              integratorId: resolvedIntegratorId,
+              partyId: resolvedPartyId,
+              status: query.status,
+              limit: query.limit,
+            }
+          : undefined,
+        headers: resolvedHistoryToken
+          ? { "X-Edel-Swap-History-Token": resolvedHistoryToken }
+          : undefined,
+      },
+    );
+    const orders = Array.isArray(raw?.orders)
+      ? raw.orders.map((entry) => unwrapSwapOrder(entry))
+      : [];
+    return {
+      orders,
+      accruedIntegratorFeeAtoms:
+        typeof raw?.accruedIntegratorFeeAtoms === "string" ? raw.accruedIntegratorFeeAtoms : "0",
+    };
+  }
+
+  createSwapHistoryChallenge(
+    params: CreateSwapHistoryChallengeRequest,
+    idempotencyKey?: string,
+  ): Promise<CreateSwapHistoryChallengeResponse> {
+    return this.request<CreateSwapHistoryChallengeResponse>("/v2/swaps/history/challenge", {
+      method: "POST",
+      body: {
+        partyId: params.partyId.trim(),
+      },
+      idempotencyKey,
+    });
+  }
+
+  verifySwapHistoryChallenge(
+    params: VerifySwapHistoryChallengeRequest,
+    idempotencyKey?: string,
+  ): Promise<VerifySwapHistoryChallengeResponse> {
+    return this.request<VerifySwapHistoryChallengeResponse>("/v2/swaps/history/verify", {
+      method: "POST",
+      body: {
+        partyId: params.partyId.trim(),
+        publicKey: params.publicKey.trim(),
+        signature: params.signature.trim(),
+        challengeToken: params.challengeToken.trim(),
+      },
+      idempotencyKey,
+    });
   }
 
   async submitSwapOrder(
