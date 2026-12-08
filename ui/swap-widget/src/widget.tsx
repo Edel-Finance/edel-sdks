@@ -173,6 +173,23 @@ function isRecipientPreapprovalRequiredError(err: unknown): boolean {
   return /TransferPreapproval/i.test(message);
 }
 
+const INSUFFICIENT_LIQUIDITY_ERROR_PATTERN = /insufficient live spot order\s*book liquidity/i;
+
+export function normalizeWidgetErrorMessage(err: unknown, fallbackMessage?: string): string {
+  const message = fallbackMessage ?? (err instanceof Error ? err.message : String(err));
+  const code =
+    err && typeof err === "object" && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  if (
+    code === "swap_insufficient_liquidity" ||
+    INSUFFICIENT_LIQUIDITY_ERROR_PATTERN.test(message)
+  ) {
+    return "Insufficient liquidity";
+  }
+  return message;
+}
+
 export interface EdelSwapWidgetProps {
   /** Business / partner identifier for fee attribution (SuperNova, Loop, etc.). */
   businessId?: string;
@@ -1535,9 +1552,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         loadingQuoteRef.current = false;
         setQuote(null);
         setQuoteError(
-          formatSwapQuoteError(err, pairsRef.current, fromAsset, toAsset, debouncedFromAmount, {
-            fromAssetPriceInFeeAsset: fromAssetPriceInFeeAssetRef.current,
-          }),
+          normalizeWidgetErrorMessage(
+            err,
+            formatSwapQuoteError(err, pairsRef.current, fromAsset, toAsset, debouncedFromAmount, {
+              fromAssetPriceInFeeAsset: fromAssetPriceInFeeAssetRef.current,
+            }),
+          ),
         );
         onError?.(e);
       })
@@ -2086,7 +2106,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           });
           onError?.(e);
         } else {
-          setQuoteError(displayErrorMessage);
+          setQuoteError(normalizeWidgetErrorMessage(err, displayErrorMessage));
           onError?.(displayErrorMessage === e.message ? e : new Error(displayErrorMessage));
         }
       }
@@ -2151,11 +2171,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       }
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
-      setQuoteError(e.message);
       if (isRecipientPreapprovalRequiredError(err)) {
         setPreapprovalRequiredAsset(toAsset);
+        setQuoteError("Canton TransferPreapproval required");
       } else {
         setPreapprovalRequiredAsset(null);
+        setQuoteError(normalizeWidgetErrorMessage(err, e.message));
       }
       onError?.(e);
     } finally {
@@ -3208,12 +3229,19 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           )}
 
           {quoteError && !walletSheetOpen && (
-            <div className="edel-sw-error" role="alert" data-testid="quote-error">
+            <div
+              className={
+                canEnablePreapproval ? "edel-sw-error edel-sw-error-stacked" : "edel-sw-error"
+              }
+              role="alert"
+              data-testid="quote-error"
+              data-layout={canEnablePreapproval ? "stacked" : "inline"}
+            >
               <span className="edel-sw-error-body">{quoteError}</span>
               {canEnablePreapproval ? (
                 <button
                   type="button"
-                  className="edel-sw-error-action"
+                  className="edel-sw-error-action edel-sw-error-action-full"
                   data-testid="enable-preapproval-action"
                   disabled={enablingPreapproval}
                   onClick={handleEnablePreapproval}

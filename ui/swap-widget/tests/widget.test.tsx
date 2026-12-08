@@ -42,6 +42,7 @@ import {
   KNOWN_TOKEN_LOGO_SYMBOLS,
   LoopWalletNotFoundError,
   MAINNET_SPOT_LOGO_URLS,
+  normalizeWidgetErrorMessage,
   parseCustomSlippagePercent,
   recalculateQuoteWithLiveRate,
   resolveInitialSlippageBps,
@@ -3608,16 +3609,23 @@ describe("@edel-finance/swap-widget", () => {
       const getCta = () =>
         container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
 
-      // Attempt 1 fails with recipient_preapproval_required -> renders inline Enable USDCx Pre-approval button
+      // Attempt 1 fails with recipient_preapproval_required -> renders stacked pre-approval banner
       await act(async () => {
         getCta()?.click();
       });
 
       expect(createAttempts).toBe(1);
+      const quoteErrorEl = container.querySelector('[data-testid="quote-error"]');
+      expect(quoteErrorEl?.getAttribute("data-layout")).toBe("stacked");
+      expect(quoteErrorEl?.classList.contains("edel-sw-error-stacked")).toBe(true);
+      expect(quoteErrorEl?.querySelector(".edel-sw-error-body")?.textContent).toBe(
+        "Canton TransferPreapproval required",
+      );
       const enableBtn = container.querySelector(
         '[data-testid="enable-preapproval-action"]',
       ) as HTMLButtonElement | null;
       expect(enableBtn).not.toBeNull();
+      expect(enableBtn?.classList.contains("edel-sw-error-action-full")).toBe(true);
       expect(enableBtn?.textContent).toBe("Enable USDCx Pre-approval");
 
       // Click 1-click button -> prepareSwapPreapproval -> adapter.submitTransaction -> immediate swap retry -> settled!
@@ -4224,6 +4232,88 @@ describe("@edel-finance/swap-widget", () => {
       const errText = container.querySelector('[data-testid="quote-error"]')?.textContent ?? "";
       expect(errText).toContain("Order notional below minimum after fees");
       expect(errText).not.toContain("awaiting_lock");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("normalizes swap_insufficient_liquidity and verbose Spot liquidity errors to 'Insufficient liquidity'", async () => {
+    expect(
+      normalizeWidgetErrorMessage(
+        new EdelApiError(
+          422,
+          "swap_insufficient_liquidity",
+          "Insufficient live Spot order book liquidity for the requested swap size.",
+        ),
+      ),
+    ).toBe("Insufficient liquidity");
+    expect(
+      normalizeWidgetErrorMessage(
+        new Error("Insufficient live Spot order book liquidity for the requested swap size."),
+      ),
+    ).toBe("Insufficient liquidity");
+    expect(normalizeWidgetErrorMessage(new Error("Some other quote failure"))).toBe(
+      "Some other quote failure",
+    );
+
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => {
+        throw new EdelApiError(
+          422,
+          "swap_insufficient_liquidity",
+          "Insufficient live Spot order book liquidity for the requested swap size.",
+        );
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(<EdelSwapWidget client={mockClient} defaultFrom="CC" defaultTo="USDCx" />);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toBe(
+        "Insufficient liquidity",
+      );
     } finally {
       await act(async () => {
         root.unmount();

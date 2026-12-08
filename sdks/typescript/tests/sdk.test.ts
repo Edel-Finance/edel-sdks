@@ -1353,4 +1353,96 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     await client.listSwapOrders({ partyId: "alice::1220abcd" }, { historyToken: "opt_tok_789" });
     expect(calls[3].headers["X-Edel-Swap-History-Token"]).toBe("opt_tok_789");
   });
+
+  test("unwrapSwapOrder prefers filledAmountOutAtoms over toAmountAtoms when present and falls back when null or absent", async () => {
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v2/swaps/orders/swap_settled_fill")) {
+        return mockJsonResponse({
+          order: {
+            swapId: "swap_settled_fill",
+            quoteId: "q_1",
+            status: "settled",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "418000000000",
+            filledAmountOutAtoms: "421500000000",
+            minAmountOutAtoms: "413820000000",
+            feeBreakdown: {
+              rfqFeeBps: 25,
+              rfqFeeAtoms: "1045000000",
+              networkFeeAtoms: "15000000000",
+              integratorFeeBps: 0,
+              integratorFeeAtoms: "0",
+              feeAsset: "USDCx",
+            },
+            createdAtEpochMs: 1_800_000_000_000,
+            updatedAtEpochMs: 1_800_000_010_000,
+            expiresAtEpochMs: 1_800_000_300_000,
+          },
+        });
+      }
+      if (url.endsWith("/v2/swaps/orders/swap_null_fill")) {
+        return mockJsonResponse({
+          order: {
+            swapId: "swap_null_fill",
+            quoteId: "q_2",
+            status: "awaiting_lock",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "418000000000",
+            filledAmountOutAtoms: null,
+            minAmountOutAtoms: "413820000000",
+            feeBreakdown: {
+              rfqFeeBps: 25,
+              rfqFeeAtoms: "1045000000",
+              networkFeeAtoms: "15000000000",
+              integratorFeeBps: 0,
+              integratorFeeAtoms: "0",
+              feeAsset: "USDCx",
+            },
+            createdAtEpochMs: 1_800_000_000_000,
+            updatedAtEpochMs: 1_800_000_000_000,
+            expiresAtEpochMs: 1_800_000_300_000,
+          },
+        });
+      }
+      return mockJsonResponse({
+        order: {
+          swapId: "swap_absent_fill",
+          quoteId: "q_3",
+          status: "quoted",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+          fromAmountAtoms: "1000000000000",
+          toAmountAtoms: "418000000000",
+          minAmountOutAtoms: "413820000000",
+          feeBreakdown: {
+            rfqFeeBps: 25,
+            rfqFeeAtoms: "1045000000",
+            networkFeeAtoms: "15000000000",
+            integratorFeeBps: 0,
+            integratorFeeAtoms: "0",
+            feeAsset: "USDCx",
+          },
+          createdAtEpochMs: 1_800_000_000_000,
+          updatedAtEpochMs: 1_800_000_000_000,
+          expiresAtEpochMs: 1_800_000_300_000,
+        },
+      });
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    const settledOrder = await client.getSwapOrder("swap_settled_fill");
+    expect(settledOrder.toAmount).toBe("42.15");
+
+    const nullFillOrder = await client.getSwapOrder("swap_null_fill");
+    expect(nullFillOrder.toAmount).toBe("41.8");
+
+    const absentFillOrder = await client.getSwapOrder("swap_absent_fill");
+    expect(absentFillOrder.toAmount).toBe("41.8");
+  });
 });

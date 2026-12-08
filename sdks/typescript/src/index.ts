@@ -1175,12 +1175,19 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
       : typeof unwrapped.fromAmountAtoms === "string"
         ? atomsToDecimal(unwrapped.fromAmountAtoms, fromDecimals)
         : "0";
+  const filledAmountOutAtoms =
+    typeof unwrapped.filledAmountOutAtoms === "string" &&
+    unwrapped.filledAmountOutAtoms.trim().length > 0
+      ? unwrapped.filledAmountOutAtoms.trim()
+      : undefined;
   const toAmount =
     typeof unwrapped.toAmount === "string"
       ? unwrapped.toAmount
-      : typeof unwrapped.toAmountAtoms === "string"
-        ? atomsToDecimal(unwrapped.toAmountAtoms, toDecimals)
-        : "0";
+      : filledAmountOutAtoms
+        ? atomsToDecimal(filledAmountOutAtoms, toDecimals)
+        : typeof unwrapped.toAmountAtoms === "string"
+          ? atomsToDecimal(unwrapped.toAmountAtoms, toDecimals)
+          : "0";
   const minAmountOutAtoms =
     typeof unwrapped.minAmountOutAtoms === "string" ? unwrapped.minAmountOutAtoms : undefined;
   const minReceived =
