@@ -145,6 +145,7 @@ const SUPA_BALANCE_SCALE = 10n ** BigInt(SUPA_BALANCE_SCALE_DECIMALS);
 
 const SUPA_SYMBOL_ALIASES: Readonly<Record<string, string>> = {
   amulet: "CC",
+  "canton coin": "CC",
   cc: "CC",
   usdcx: "USDCx",
   edelx: "EDELx",
@@ -212,11 +213,15 @@ function formatScaledBalance(value: bigint): string {
 
 function extractEntryAmount(entry: Record<string, unknown>): bigint | null {
   const amountCandidates = [
+    entry.totalUnlockedBalance,
+    entry.total_unlocked_balance,
     entry.unlocked,
     entry.available,
     entry.total_unlocked_coin,
     entry.amount,
     entry.balance,
+    entry.totalBalance,
+    entry.total_balance,
   ];
   for (const candidate of amountCandidates) {
     const parsed = parseBalanceToScaledBigInt(candidate);
@@ -253,7 +258,9 @@ export function normalizeSupaBalances(raw: unknown): Record<string, string> {
     processArray(raw);
   } else {
     const record = raw as Record<string, unknown>;
-    if (Array.isArray(record.balances)) {
+    if (Array.isArray(record.tokens)) {
+      processArray(record.tokens);
+    } else if (Array.isArray(record.balances)) {
       processArray(record.balances);
     } else if (record.balances && typeof record.balances === "object") {
       return normalizeSupaBalances(record.balances);
