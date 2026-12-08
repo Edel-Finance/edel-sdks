@@ -1283,9 +1283,17 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   line-height: 18px;
   color: ${t.danger};
 }
+.edel-sw-error-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
 .edel-sw-error-body {
   min-width: 0;
   flex: 1 1 auto;
+}
+.edel-sw-error-stacked .edel-sw-error-body {
+  font-weight: 500;
 }
 .edel-sw-error-action {
   flex: none;
@@ -1306,6 +1314,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   outline: 0;
   white-space: nowrap;
   transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-error-action-full {
+  width: 100%;
+  height: 32px;
+  border-radius: 10px;
 }
 .edel-sw-error-action:hover,
 .edel-sw-error-action:focus-visible {

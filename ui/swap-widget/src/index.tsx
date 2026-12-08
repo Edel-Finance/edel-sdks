@@ -101,6 +101,7 @@ export {
   hasActivePair,
   isValidCantonPartyId,
   type LiveMarketTick,
+  normalizeWidgetErrorMessage,
   parseCustomSlippagePercent,
   type ResolvedSpotMarket,
   recalculateQuoteWithLiveRate,
