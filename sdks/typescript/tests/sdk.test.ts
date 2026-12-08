@@ -1235,4 +1235,122 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(quote.fees.edelRfqFeeAmount).toBe("1");
     expect(quote.fees.networkFeeAmount).toBe("1");
   });
+
+  test("supports swap history auth challenge, verify, and listSwapOrders with partyId and historyToken", async () => {
+    const calls: Array<{
+      url: string;
+      method: string;
+      headers: Record<string, string>;
+      body?: Record<string, unknown>;
+    }> = [];
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : undefined;
+      calls.push({ url, method, headers, body });
+
+      if (url.endsWith("/v2/swaps/history/challenge")) {
+        return mockJsonResponse({
+          challengeToken: "chal_tok_123",
+          message: "Sign in to Edel Swap History",
+          expiresAtEpochMs: 1_800_000_300_000,
+        });
+      }
+      if (url.endsWith("/v2/swaps/history/verify")) {
+        return mockJsonResponse({
+          token: "hist_tok_456",
+          partyId: "alice::1220abcd",
+          expiresAtEpochMs: 1_800_600_000_000,
+        });
+      }
+      return mockJsonResponse({
+        orders: [
+          {
+            swapId: "swap_hist_1",
+            quoteId: "q_hist_1",
+            status: "settled",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromAmountAtoms: "100000000000",
+            toAmountAtoms: "42000000000",
+            minAmountOutAtoms: "41500000000",
+            maxSlippageBps: 100,
+            priceImpactBps: 5,
+            senderPartyId: "alice::1220abcd",
+            receiverPartyId: "alice::1220abcd",
+            feeBreakdown: {
+              spotTakerFeeAtoms: "0",
+              rfqFeeAtoms: "0",
+              networkFeeAtoms: "0",
+              integratorFeeAtoms: "0",
+              feeAsset: "USDCx",
+            },
+            createdAtEpochMs: 1_800_000_000_000,
+            updatedAtEpochMs: 1_800_000_010_000,
+            expiresAtEpochMs: 1_800_000_300_000,
+          },
+        ],
+        accruedIntegratorFeeAtoms: "500000000",
+      });
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    const challenge = await client.createSwapHistoryChallenge({
+      partyId: "  alice::1220abcd  ",
+    });
+    expect(challenge).toEqual({
+      challengeToken: "chal_tok_123",
+      message: "Sign in to Edel Swap History",
+      expiresAtEpochMs: 1_800_000_300_000,
+    });
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].url).toBe("https://mainnet.edel-api.xyz/v2/swaps/history/challenge");
+    expect(calls[0].body).toEqual({ partyId: "alice::1220abcd" });
+
+    const verified = await client.verifySwapHistoryChallenge({
+      partyId: " alice::1220abcd ",
+      publicKey: " pub_hex ",
+      signature: " sig_hex ",
+      challengeToken: " chal_tok_123 ",
+    });
+    expect(verified).toEqual({
+      token: "hist_tok_456",
+      partyId: "alice::1220abcd",
+      expiresAtEpochMs: 1_800_600_000_000,
+    });
+    expect(calls[1].method).toBe("POST");
+    expect(calls[1].url).toBe("https://mainnet.edel-api.xyz/v2/swaps/history/verify");
+    expect(calls[1].body).toEqual({
+      partyId: "alice::1220abcd",
+      publicKey: "pub_hex",
+      signature: "sig_hex",
+      challengeToken: "chal_tok_123",
+    });
+
+    const listed = await client.listSwapOrders({
+      partyId: " alice::1220abcd ",
+      status: "settled",
+      limit: 25,
+      businessId: "partner-1",
+      historyToken: " hist_tok_456 ",
+    });
+    expect(listed.accruedIntegratorFeeAtoms).toBe("500000000");
+    expect(listed.orders).toHaveLength(1);
+    expect(listed.orders[0].orderId).toBe("swap_hist_1");
+    expect(listed.orders[0].fromAmount).toBe("10");
+    expect(listed.orders[0].toAmount).toBe("4.2");
+    expect(calls[2].method).toBe("GET");
+    expect(calls[2].url).toBe(
+      "https://mainnet.edel-api.xyz/v2/swaps/orders?integratorId=partner-1&partyId=alice%3A%3A1220abcd&status=settled&limit=25",
+    );
+    expect(calls[2].headers["X-Edel-Swap-History-Token"]).toBe("hist_tok_456");
+
+    await client.listSwapOrders({ partyId: "alice::1220abcd" }, { historyToken: "opt_tok_789" });
+    expect(calls[3].headers["X-Edel-Swap-History-Token"]).toBe("opt_tok_789");
+  });
 });

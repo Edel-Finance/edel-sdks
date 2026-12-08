@@ -312,6 +312,65 @@ export interface SwapEarningsResponse {
   [key: string]: unknown;
 }
 
+export interface CreateSwapHistoryChallengeRequest {
+  /** Canton Party ID requesting a swap history sign-in challenge. */
+  partyId: string;
+}
+
+export interface CreateSwapHistoryChallengeResponse {
+  /** Short-lived HMAC-signed challenge token. */
+  challengeToken: string;
+  /** Human-readable challenge message to sign with the party's Ed25519 key. */
+  message: string;
+  /** Epoch milliseconds when the challenge expires. */
+  expiresAtEpochMs: number;
+}
+
+export interface VerifySwapHistoryChallengeRequest {
+  /** Canton Party ID matching the Ed25519 public key fingerprint. */
+  partyId: string;
+  /** Ed25519 public key (hex or base64). */
+  publicKey: string;
+  /** Ed25519 signature over the challenge message. */
+  signature: string;
+  /** Challenge token returned by `createSwapHistoryChallenge`. */
+  challengeToken: string;
+}
+
+export interface VerifySwapHistoryChallengeResponse {
+  /** Verified swap history session token to pass in `X-Edel-Swap-History-Token`. */
+  token: string;
+  /** Verified Canton Party ID scoped to this token. */
+  partyId: string;
+  /** Epoch milliseconds when the session token expires. */
+  expiresAtEpochMs: number;
+}
+
+export interface ListSwapOrdersQuery {
+  /** Business / integrator identifier filter. */
+  businessId?: string;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
+  integratorId?: string;
+  /** Optional Canton Party ID filter matching senderPartyId or receiverPartyId. */
+  partyId?: string;
+  /** Optional swap lifecycle status filter. */
+  status?: SwapOrderStatus;
+  /** Maximum number of swap orders to return (1 to 200, default 50). */
+  limit?: number;
+  /** Optional verified swap history session token sent in `X-Edel-Swap-History-Token`. */
+  historyToken?: string;
+}
+
+export interface ListSwapOrdersOptions {
+  /** Optional verified swap history session token sent in `X-Edel-Swap-History-Token`. */
+  historyToken?: string;
+}
+
+export interface ListSwapOrdersResponse {
+  orders: SwapOrder[];
+  accruedIntegratorFeeAtoms: string;
+}
+
 const USD_STABLECOIN_SYMBOLS = new Set(["USDCX", "USDC", "USDT", "USD"]);
 
 /**
