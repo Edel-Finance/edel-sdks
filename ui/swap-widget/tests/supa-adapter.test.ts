@@ -272,6 +272,38 @@ describe("createSupaSdkWalletAdapter native useCanton() methods", () => {
       USDCx: "12",
     });
 
+    expect(
+      normalizeSupaBalances({
+        partyId: "supa1::12205eb00f9",
+        tokens: [
+          {
+            instrumentId: { admin: "DSO::1220...", id: "Amulet" },
+            totalUnlockedBalance: "499.82",
+            totalLockedBalance: "0",
+            totalBalance: "499.82",
+            unlockedUtxoCount: 2,
+            lockedUtxoCount: 0,
+            unlockedUtxos: [],
+            lockedUtxos: [],
+          },
+          {
+            instrumentId: { admin: "decentralized-usdcx::1220...", id: "USDCx" },
+            totalUnlockedBalance: "25.50",
+            totalLockedBalance: "10.00",
+            totalBalance: "35.50",
+            unlockedUtxoCount: 1,
+            lockedUtxoCount: 1,
+            unlockedUtxos: [],
+            lockedUtxos: [],
+          },
+        ],
+        fetchedAt: "2026-12-08T01:35:00.000Z",
+      }),
+    ).toEqual({
+      CC: "499.82",
+      USDCx: "25.5",
+    });
+
     expect(normalizeSupaBalances(null)).toEqual({});
     expect(normalizeSupaBalances([])).toEqual({});
   });
