@@ -413,7 +413,7 @@ describe("createSupaWalletAdapter (@edel-finance/supanova-connect)", () => {
     expect(DEFAULT_SUPANOVA_PROJECT_ID).toBe("prj_5f2e83c0254e60d89a3456f4b342b005");
 
     const adapter = createSupaWalletAdapter();
-    expect(adapter.name).toBe("Supa Wallet");
+    expect(adapter.name).toBe("Supanova");
     expect(adapter.subtitle).toBe("Canton Wallet");
     expect(adapter.supanovaOptions).toEqual({
       network: "canton:mainnet",
