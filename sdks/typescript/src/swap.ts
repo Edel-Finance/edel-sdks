@@ -131,6 +131,8 @@ export interface SwapQuote {
   priceImpactBps: number;
   /** Estimated end-to-end settlement duration in seconds. */
   estimatedSeconds?: number;
+  /** Asset hop route for the swap (e.g. ["CC", "USDCx", "ANTe"] for a 2-hop cross-asset swap). */
+  route?: string[];
   fees: SwapFeeBreakdown;
   /** Epoch milliseconds when the backend generated this quote. */
   quotedAtEpochMs?: number;

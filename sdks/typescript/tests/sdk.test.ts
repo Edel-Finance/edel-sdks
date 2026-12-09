@@ -1445,4 +1445,44 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     const absentFillOrder = await client.getSwapOrder("swap_absent_fill");
     expect(absentFillOrder.toAmount).toBe("41.8");
   });
+
+  test("preserves 2-hop route array in normalizeSwapQuote", async () => {
+    const fakeFetch: typeof fetch = (async () =>
+      mockJsonResponse({
+        quote: {
+          quoteId: "q_2hop_1",
+          fromAsset: "CC",
+          toAsset: "ANTe",
+          fromAmountAtoms: "1000000000000",
+          toAmountAtoms: "250000000000",
+          minAmountOutAtoms: "247500000000",
+          priceImpactBps: 18,
+          ttlMs: 20_000,
+          route: ["CC", "USDCx", "ANTe"],
+          feeBreakdown: {
+            spotTakerFeeBps: 10,
+            spotTakerFeeAtoms: "250000000",
+            rfqFeeBps: 15,
+            rfqFeeAtoms: "375000000",
+            networkFeeAtoms: "1000000000",
+            integratorFeeBps: 0,
+            integratorFeeAtoms: "0",
+            feeAsset: "ANTe",
+          },
+          expiresAtEpochMs: 1_800_000_020_000,
+        },
+      })) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+    const quote = await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "ANTe",
+      fromAmount: "100",
+    });
+
+    expect(quote.quoteId).toBe("q_2hop_1");
+    expect(quote.fromAsset).toBe("CC");
+    expect(quote.toAsset).toBe("ANTe");
+    expect(quote.route).toEqual(["CC", "USDCx", "ANTe"]);
+  });
 });
