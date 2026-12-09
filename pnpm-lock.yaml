@@ -7,6 +7,7 @@ settings:
 overrides:
   cross-spawn: '>=7.1.1'
   js-yaml: '>=4.3.0'
+  uuid: '>=11.1.1'
 
 importers:
 
@@ -1473,9 +1474,8 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
-  uuid@9.0.1:
-    resolution: {integrity: sha512-b+1eJOlsR9K8HJpow9Ok3fiWOWSIcIzXodvv0rQjVoOVNpWMpxf1wZNpt4y9h10odCNrqnYp1OBzRktckBe3sA==}
-    deprecated: uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).
+  uuid@14.0.3:
+    resolution: {integrity: sha512-Sc5u1VVln93y1Xnz4R+CunOZc7R9LUcTmhj7Rc7Eg3HVcf7rVn2FOoa812fe0W8p3jD7xeoGSYbfqCGGH2B6xw==}
     hasBin: true
 
   vite@8.4.1:
@@ -1894,7 +1894,7 @@ snapshots:
       lodash: 4.18.1
       pony-cause: 2.1.11
       semver: 7.8.4
-      uuid: 9.0.1
+      uuid: 14.0.3
     transitivePeerDependencies:
       - supports-color
 
@@ -2675,7 +2675,7 @@ snapshots:
 
   undici-types@8.9.0: {}
 
-  uuid@9.0.1: {}
+  uuid@14.0.3: {}
 
   vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0):
     dependencies:

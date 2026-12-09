@@ -1816,11 +1816,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, [client, order, fromAsset, toAsset, spotMarketId, spotMarketInverted]);
 
-  // Countdown firm-quote TTL (20s window) ONLY during Review / Sign step
+  // Animate quote / firm-order TTL loading bar locally (no REST polling)
   useEffect(() => {
-    if (!isFirmReviewOrder) return;
-    const expiryMs = order?.expiresAtEpochMs ?? quote?.expiresAtEpochMs;
-    if (!expiryMs) return;
+    const isTerminalOrder =
+      order !== null &&
+      (order.status === "settled" ||
+        order.status === "failed" ||
+        order.status === "expired" ||
+        order.status === "refunded");
+    const expiryMs = isFirmReviewOrder
+      ? (order?.expiresAtEpochMs ?? quote?.expiresAtEpochMs)
+      : quote?.expiresAtEpochMs;
+    if (!expiryMs || isTerminalOrder) return;
     const tick = () => {
       const secs = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
       setRemainingSec(secs);
@@ -1828,7 +1835,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [isFirmReviewOrder, order?.expiresAtEpochMs, quote?.expiresAtEpochMs]);
+  }, [isFirmReviewOrder, order, quote?.expiresAtEpochMs]);
 
   // Subscribe to WebSocket live swap status transitions
   useEffect(() => {
@@ -3189,7 +3196,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     />
                   </svg>
                 </span>
-                {showFirmCountdown && (
+                {!orderTerminal && (
                   <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
                     <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
                   </span>

@@ -648,7 +648,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(container.querySelector('[data-testid="quote-gas-icon"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="quote-live-badge"]')?.textContent).toBe("Live");
       expect(container.querySelector('[data-testid="quote-ttl-countdown"]')).toBeNull();
-      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).not.toBeNull();
       expect(toggle?.textContent).toContain("1 CC = 0.418 USDCx");
       expect(toggle?.textContent).toContain("0.02 CC");
       expect(container.querySelector('[data-testid="quote-details-panel"]')).toBeNull();
@@ -1317,7 +1317,7 @@ describe("@edel-finance/swap-widget", () => {
       // Live emerald badge is shown; no dead 0s countdown or progress bar during browsing
       expect(container.querySelector('[data-testid="quote-live-badge"]')?.textContent).toBe("Live");
       expect(container.querySelector('[data-testid="quote-ttl-countdown"]')).toBeNull();
-      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-ttl-bar"]')).not.toBeNull();
 
       const getToInput = () =>
         container.querySelector('input[aria-label="To amount"]') as HTMLInputElement | null;
