@@ -1485,4 +1485,161 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(quote.toAsset).toBe("ANTe");
     expect(quote.route).toEqual(["CC", "USDCx", "ANTe"]);
   });
+
+  test("forwards senderPartyId and recipientPartyId on getSwapQuote and normalizes preapproval fields and fee breakdown", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const senderParty = `alice::1220${"a".repeat(64)}`;
+    const externalParty = `bob::1220${"b".repeat(64)}`;
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : undefined;
+      if (body) capturedBodies.push(body);
+
+      if (url.endsWith("/v2/swaps/quotes")) {
+        const isExternal = body?.recipientPartyId === externalParty;
+        return mockJsonResponse({
+          quote: {
+            quoteId: isExternal ? "q_ext_missing" : "q_self_missing",
+            fromAsset: "USDCx",
+            toAsset: "QQQe",
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "19900000000",
+            minAmountOutAtoms: "19701000000",
+            maxSlippageBps: 100,
+            priceImpactBps: 5,
+            estimatedSeconds: 18,
+            recipientPreapprovalStatus: "missing",
+            preapprovalRequired: true,
+            toInstrumentId: {
+              admin: `registry::1220${"9".repeat(64)}`,
+              id: "QQQe",
+            },
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 10,
+              rfqFeeBps: 0,
+              integratorFeeBps: 0,
+              spotTakerFeeAtoms: "1000000000",
+              rfqFeeAtoms: "0",
+              networkFeeAtoms: isExternal ? "150000000" : "300000000",
+              preapprovalNetworkFeeAtoms: isExternal ? "0" : "150000000",
+              integratorFeeAtoms: "0",
+              totalFeeAtoms: isExternal ? "1150000000" : "1300000000",
+            },
+            expiresAtEpochMs: 1_800_000_020_000,
+            ttlMs: 20_000,
+          },
+        });
+      }
+
+      if (url.endsWith("/v2/swaps/orders/swap_pre_1")) {
+        return mockJsonResponse({
+          order: {
+            swapId: "swap_pre_1",
+            quoteId: "q_self_missing",
+            status: "settled",
+            fromAsset: "USDCx",
+            toAsset: "QQQe",
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "19900000000",
+            filledAmountOutAtoms: "19900000000",
+            minAmountOutAtoms: "19701000000",
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 10,
+              spotTakerFeeAtoms: "1000000000",
+              rfqFeeBps: 0,
+              rfqFeeAtoms: "0",
+              networkFeeAtoms: "300000000",
+              preapprovalNetworkFeeAtoms: "150000000",
+              integratorFeeBps: 0,
+              integratorFeeAtoms: "0",
+            },
+            createdAtEpochMs: 1_800_000_000_000,
+            updatedAtEpochMs: 1_800_000_010_000,
+            expiresAtEpochMs: 1_800_000_300_000,
+          },
+        });
+      }
+
+      if (url.endsWith("/v2/swaps/preapprovals/prepare")) {
+        return mockJsonResponse({
+          supported: true,
+          alreadyActive: true,
+          transactionPayload: null,
+          instructions: null,
+        });
+      }
+
+      return mockJsonResponse({});
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    const selfQuote = await client.getSwapQuote({
+      fromAsset: "USDCx",
+      toAsset: "QQQe",
+      fromAmount: "100",
+      senderPartyId: `  ${senderParty}  `,
+      recipientPartyId: `  ${senderParty}  `,
+    });
+    expect(capturedBodies[0]).toMatchObject({
+      fromAsset: "USDCx",
+      toAsset: "QQQe",
+      senderPartyId: senderParty,
+      recipientPartyId: senderParty,
+    });
+    expect(selfQuote.recipientPreapprovalStatus).toBe("missing");
+    expect(selfQuote.preapprovalRequired).toBe(true);
+    expect(selfQuote.toInstrumentId).toEqual({
+      admin: `registry::1220${"9".repeat(64)}`,
+      id: "QQQe",
+    });
+    expect(selfQuote.fees.networkFeeAmount).toBe("0.03");
+    expect(selfQuote.fees.preapprovalNetworkFeeAtoms).toBe("150000000");
+    expect(selfQuote.fees.preapprovalNetworkFeeAmount).toBe("0.015");
+
+    const externalQuote = await client.getSwapQuote({
+      fromAsset: "USDCx",
+      toAsset: "QQQe",
+      fromAmount: "100",
+      senderPartyId: senderParty,
+      recipientPartyId: externalParty,
+    });
+    expect(capturedBodies[1]).toMatchObject({
+      senderPartyId: senderParty,
+      recipientPartyId: externalParty,
+    });
+    expect(externalQuote.recipientPreapprovalStatus).toBe("missing");
+    expect(externalQuote.preapprovalRequired).toBe(true);
+    expect(externalQuote.fees.networkFeeAmount).toBe("0.015");
+    expect(externalQuote.fees.preapprovalNetworkFeeAtoms).toBe("0");
+    expect(externalQuote.fees.preapprovalNetworkFeeAmount).toBe("0");
+
+    // Blank party IDs are omitted from wire payload
+    await client.getSwapQuote({
+      fromAsset: "USDCx",
+      toAsset: "QQQe",
+      fromAmount: "100",
+      senderPartyId: "   ",
+      recipientPartyId: "",
+    });
+    expect(capturedBodies[2].senderPartyId).toBeUndefined();
+    expect(capturedBodies[2].recipientPartyId).toBeUndefined();
+
+    const order = await client.getSwapOrder("swap_pre_1");
+    expect(order.fees.networkFeeAmount).toBe("0.03");
+    expect(order.fees.preapprovalNetworkFeeAtoms).toBe("150000000");
+    expect(order.fees.preapprovalNetworkFeeAmount).toBe("0.015");
+
+    const prepared = await client.prepareSwapPreapproval({
+      partyId: senderParty,
+      asset: "QQQe",
+    });
+    expect(prepared.alreadyActive).toBe(true);
+    expect(prepared.alreadyPreapproved).toBe(true);
+  });
 });

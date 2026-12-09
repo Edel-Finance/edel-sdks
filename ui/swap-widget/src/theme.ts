@@ -360,6 +360,27 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.34);
   color: ${theme === "dark" ? "#a2ffd9" : t.accent};
 }
+.edel-sw-recipient-status {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.edel-sw-recipient-status[data-status="active"] {
+  background: rgba(${t.accentRgb}, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.28);
+  color: ${t.success};
+}
+.edel-sw-recipient-status[data-status="missing"] {
+  background: rgba(240, 190, 109, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(240, 190, 109, 0.32);
+  color: ${t.warning};
+}
 .edel-sw-recipient-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1046,6 +1067,32 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
+}
+.edel-sw-fee-note {
+  padding: 0 0 6px;
+  color: ${t.accent};
+  font-size: 11px;
+  line-height: 15px;
+}
+.edel-sw-quote-preapproval-note {
+  padding: 6px 12px 8px;
+  border-top: 1px solid rgba(${t.tintRgb}, 0.06);
+  background: rgba(${t.accentRgb}, 0.05);
+  color: ${t.accent};
+  font-size: 11.5px;
+  line-height: 15px;
+}
+.edel-sw-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(240, 190, 109, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(240, 190, 109, 0.3);
+  color: ${t.warning};
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* Single-line Order Status Caption */
