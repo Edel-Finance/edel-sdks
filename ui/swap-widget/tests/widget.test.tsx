@@ -694,10 +694,15 @@ describe("@edel-finance/swap-widget", () => {
     }
   });
 
-  test("connects Supa Wallet, advances single CTA + 4-step rail through Swap -> Sign -> Settled -> Swap again, and handles missing provider", async () => {
+  test("connects Supa Wallet, advances single CTA + 4-step rail through Swap -> Sign -> Settled -> Swap again, and configures built-in Supa Wallet", async () => {
     const defaultAdapter = createSupaWalletAdapter();
     expect(defaultAdapter.name).toBe("Supa Wallet");
-    await expect(defaultAdapter.connect()).rejects.toThrow(SupaWalletNotFoundError);
+    expect(defaultAdapter.subtitle).toBe("Canton Wallet");
+    expect(defaultAdapter.supanovaOptions).toEqual({
+      network: "canton:mainnet",
+      projectId: "project_id_edel_swaps",
+      discovery: false,
+    });
     expect(SUPA_WALLET_INSTALL_URL).toBe("https://supanova.app");
     expect(formatPartyId("canton::short")).toBe("canton::short");
     expect(formatPartyId("canton::supa-demo-8f3a91c4e2b0")).toBe("canton::...c4e2b0");
@@ -794,9 +799,12 @@ describe("@edel-finance/swap-widget", () => {
       const sheet = container.querySelector('[data-testid="wallet-connect-sheet"]');
       expect(sheet).not.toBeNull();
       expect(sheet?.textContent).toContain("Supa Wallet");
-      expect(sheet?.textContent).toContain("Canton & Multi-Chain");
+      expect(sheet?.textContent).toContain("Canton Wallet");
       expect(sheet?.textContent).toContain("Loop");
       expect(sheet?.textContent).toContain("Five North Canton Wallet");
+      expect(sheet?.textContent).not.toContain("Supanova Connect");
+      const walletButtons = sheet?.querySelectorAll("[data-wallet-name]");
+      expect(walletButtons?.length).toBe(2);
 
       // Close sheet with the X button, then reopen
       const closeSheetBtn = container.querySelector(
@@ -4314,6 +4322,85 @@ describe("@edel-finance/swap-widget", () => {
       expect(container.querySelector('[data-testid="quote-error"]')?.textContent).toBe(
         "Insufficient liquidity",
       );
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("passes supanovaProjectId and network into built-in Supa Wallet and renders only Supa Wallet + Loop in Connect Wallet sheet", async () => {
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => SAMPLE_QUOTE,
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            network="testnet"
+            supanovaProjectId="custom_proj"
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      const cta = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        cta?.click();
+      });
+
+      const sheet = container.querySelector('[data-testid="wallet-connect-sheet"]');
+      expect(sheet).not.toBeNull();
+      const walletButtons = Array.from(sheet?.querySelectorAll("[data-wallet-name]") ?? []);
+      expect(walletButtons.map((b) => b.getAttribute("data-wallet-name"))).toEqual([
+        "Supa Wallet",
+        "Loop",
+      ]);
+      expect(sheet?.textContent).toContain("Canton Wallet");
+      expect(sheet?.textContent).toContain("Five North Canton Wallet");
+      expect(sheet?.textContent).not.toContain("Supanova Connect");
     } finally {
       await act(async () => {
         root.unmount();

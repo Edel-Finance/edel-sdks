@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import type { CreateSupaWalletOptions, SupaWallet } from "@edel-finance/supanova-connect";
 import {
   createSupaSdkWalletAdapter,
   normalizeSupaBalances,
   type SupaSdkSendCoinOptions,
 } from "../src/adapters/supa.js";
-import type {
-  InjectedCantonProvider,
-  SwapWidgetAllocationInstructions,
-  SwapWidgetTransactionPayload,
+import {
+  createSupaWalletAdapter,
+  DEFAULT_SUPANOVA_PROJECT_ID,
+  type InjectedCantonProvider,
+  normalizeSupanovaHoldings,
+  resolveSupaTransferInstrument,
+  resolveSupaWalletOptions,
+  type SwapWidgetAllocationInstructions,
+  type SwapWidgetTransactionPayload,
 } from "../src/wallet.js";
 
 const SAMPLE_CC_INSTRUCTIONS: SwapWidgetAllocationInstructions = {
@@ -399,5 +405,211 @@ describe("createSupaSdkWalletAdapter native useCanton() methods", () => {
     expect(cip103Signed?.contractIds).toEqual(["00cip103_cid"]);
     await cip103FallbackAdapter.submitTransaction?.(SAMPLE_PREAPPROVAL_PAYLOAD);
     expect(called).toEqual(["cip103:canton_signAllocation", "cip103:prepareExecute"]);
+  });
+});
+
+describe("createSupaWalletAdapter (@edel-finance/supanova-connect)", () => {
+  test("defaults projectId to project_id_edel_swaps, maps mainnet to canton:mainnet, and disables discovery", () => {
+    expect(DEFAULT_SUPANOVA_PROJECT_ID).toBe("project_id_edel_swaps");
+
+    const adapter = createSupaWalletAdapter();
+    expect(adapter.name).toBe("Supa Wallet");
+    expect(adapter.subtitle).toBe("Canton Wallet");
+    expect(adapter.supanovaOptions).toEqual({
+      network: "canton:mainnet",
+      projectId: "project_id_edel_swaps",
+      discovery: false,
+    });
+    expect(adapter.wallet.network).toBe("canton:mainnet");
+    expect(adapter.wallet.rpcUrl).toContain("project_id_edel_swaps");
+  });
+
+  test("overrides projectId when supanovaProjectId / projectId is provided and trims whitespace", () => {
+    const captured: CreateSupaWalletOptions[] = [];
+    const customAdapter = createSupaWalletAdapter({
+      projectId: "  custom_proj  ",
+      gatewayUrl: "https://gateway.custom.test",
+      createWallet(opts) {
+        captured.push(opts);
+        return {
+          network: opts.network ?? "canton:mainnet",
+          rpcUrl: `${opts.gatewayUrl}/rpc?projectId=${opts.projectId}`,
+        } as unknown as SupaWallet;
+      },
+    });
+
+    expect(captured).toEqual([
+      {
+        network: "canton:mainnet",
+        projectId: "custom_proj",
+        gatewayUrl: "https://gateway.custom.test",
+        discovery: false,
+      },
+    ]);
+    expect(customAdapter.supanovaOptions.projectId).toBe("custom_proj");
+    expect(customAdapter.supanovaOptions.gatewayUrl).toBe("https://gateway.custom.test");
+
+    // Blank projectId falls back to DEFAULT_SUPANOVA_PROJECT_ID
+    const fallbackOpts = resolveSupaWalletOptions({ projectId: "   " });
+    expect(fallbackOpts.projectId).toBe("project_id_edel_swaps");
+  });
+
+  test("maps mainnet to canton:mainnet and testnet to canton:devnet", () => {
+    const mainnetAdapter = createSupaWalletAdapter({ network: "mainnet" });
+    expect(mainnetAdapter.supanovaOptions.network).toBe("canton:mainnet");
+    expect(mainnetAdapter.wallet.network).toBe("canton:mainnet");
+
+    const testnetAdapter = createSupaWalletAdapter({
+      network: "testnet",
+      projectId: "custom_proj",
+    });
+    expect(testnetAdapter.supanovaOptions).toEqual({
+      network: "canton:devnet",
+      projectId: "custom_proj",
+      discovery: false,
+    });
+    expect(testnetAdapter.wallet.network).toBe("canton:devnet");
+    expect(testnetAdapter.wallet.rpcUrl).toContain("custom_proj");
+  });
+
+  test("delegates connect, disconnect, getBalances, signAllocation, submitTransaction, and signMessage to SupaWallet", async () => {
+    const transferCalls: unknown[] = [];
+    const prepareCalls: unknown[] = [];
+    let disconnected = false;
+
+    const fakeWallet = {
+      network: "canton:mainnet",
+      rpcUrl: "https://gateway.supanova.app/rpc?projectId=project_id_edel_swaps",
+      async connect() {
+        return { isConnected: true };
+      },
+      async getPrimaryAccount() {
+        return {
+          partyId: "supa::1220primaryparty",
+          publicKey: "pub_ed25519_abc",
+        };
+      },
+      async disconnect() {
+        disconnected = true;
+        return null;
+      },
+      async getHoldings() {
+        return {
+          holdings: [
+            {
+              instrument: {
+                symbol: "Amulet",
+                name: "Canton Coin",
+                decimals: 10,
+                instrumentId: { admin: "DSO::1220abc", id: "Amulet" },
+              },
+              unlocked: "42.500000",
+              locked: "0",
+            },
+            {
+              instrument: {
+                symbol: "USDCx",
+                name: "USDCx",
+                decimals: 6,
+                instrumentId: { admin: "usdcx::1220def", id: "USDCx" },
+              },
+              unlocked: "150.00",
+              locked: "10",
+            },
+          ],
+        };
+      },
+      async transfer(params: unknown) {
+        transferCalls.push(params);
+        return {
+          commandId: "cmd_fallback_1",
+          tx: { payload: { updateId: "upd_transfer_99" } },
+        };
+      },
+      async prepareExecuteAndWait(params: unknown) {
+        prepareCalls.push(params);
+        return {
+          tx: { payload: { updateId: "upd_preapproval_77", status: "committed" } },
+        };
+      },
+      async signMessage(message: string) {
+        return { signature: `sig:${message}` };
+      },
+      async getIncomingTransfers() {
+        return [];
+      },
+      async respondToTransfer() {
+        return { commandId: "cmd_resp_1", tx: { payload: { updateId: "upd_resp_1" } } };
+      },
+      async getPreapprovals() {
+        return [];
+      },
+      async setupPreapproval() {
+        return { preapproval: { provider: "prov::1220", expiresAt: null } };
+      },
+    } as unknown as SupaWallet;
+
+    const adapter = createSupaWalletAdapter({ wallet: fakeWallet });
+
+    const account = await adapter.connect();
+    expect(account).toEqual({
+      partyId: "supa::1220primaryparty",
+      address: "pub_ed25519_abc",
+    });
+
+    const balances = await adapter.getBalances?.();
+    expect(balances).toEqual({
+      CC: "42.5",
+      USDCx: "150",
+    });
+
+    const signed = await adapter.signAllocation?.(SAMPLE_USDCX_INSTRUCTIONS);
+    expect(transferCalls).toEqual([
+      {
+        to: "edel-escrow::1220abcdef",
+        amount: "100.5",
+        instrument: { admin: "usdcx-issuer::1220deadbeef", id: "USDCx" },
+        memo: "custom-swap-memo:usdcx",
+      },
+    ]);
+    expect(signed).toEqual({
+      contractIds: ["upd_transfer_99"],
+      expiresAtEpochMs: 1_900_000_100_000,
+    });
+
+    const txResult = await adapter.submitTransaction?.(SAMPLE_PREAPPROVAL_PAYLOAD);
+    expect(prepareCalls).toHaveLength(1);
+    expect(txResult).toEqual({ updateId: "upd_preapproval_77", status: "committed" });
+
+    const proof = await adapter.signMessage("hello-edel");
+    expect(proof).toEqual({
+      signature: "sig:hello-edel",
+      publicKey: "pub_ed25519_abc",
+    });
+
+    await adapter.disconnect?.();
+    expect(disconnected).toBe(true);
+  });
+
+  test("resolveSupaTransferInstrument and normalizeSupanovaHoldings handle edge cases", () => {
+    expect(resolveSupaTransferInstrument(SAMPLE_CC_INSTRUCTIONS)).toBe("CC");
+    expect(
+      resolveSupaTransferInstrument({
+        ...SAMPLE_CC_INSTRUCTIONS,
+        fromAsset: "USDCx",
+      }),
+    ).toBe("USDCx");
+    expect(() =>
+      resolveSupaTransferInstrument({
+        ...SAMPLE_CC_INSTRUCTIONS,
+        fromAsset: "NVDAe",
+      }),
+    ).toThrow(/explicit instrumentId/);
+
+    expect(
+      normalizeSupanovaHoldings({
+        holdings: [],
+      } as unknown as Parameters<typeof normalizeSupanovaHoldings>[0]),
+    ).toEqual({});
   });
 });

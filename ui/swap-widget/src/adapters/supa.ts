@@ -321,7 +321,7 @@ export function createSupaSdkWalletAdapter(
 
   return {
     name,
-    subtitle: "Canton & Multi-Chain",
+    subtitle: "Canton Wallet",
     icon: SUPA_WALLET_LOGO_DATA_URI,
     async connect(): Promise<SwapWidgetWalletAccount> {
       const auth = readAuth(bridge.auth);

@@ -23,6 +23,10 @@ export interface SwapWidgetEmbedOptions {
   ctaLabel?: string;
   /** Optional custom Canton Party ID to receive swap output. */
   receiverPartyId?: string;
+  /** Optional Supanova Connect project ID for the built-in Supa Wallet adapter. */
+  supanovaProjectId?: string;
+  /** Optional custom Supanova Connect gateway URL for the built-in Supa Wallet adapter. */
+  supanovaGatewayUrl?: string;
   /** Optional custom widget host origin (defaults to Edel hosted swap embed). */
   embedOrigin?: string;
 }
@@ -189,6 +193,12 @@ export function buildSwapWidgetUrl(options: SwapWidgetEmbedOptions = {}): string
   if (options.theme) url.searchParams.set("theme", options.theme);
   if (options.ctaLabel) url.searchParams.set("ctaLabel", options.ctaLabel);
   if (options.receiverPartyId) url.searchParams.set("receiverPartyId", options.receiverPartyId);
+  if (options.supanovaProjectId) {
+    url.searchParams.set("supanovaProjectId", options.supanovaProjectId);
+  }
+  if (options.supanovaGatewayUrl) {
+    url.searchParams.set("supanovaGatewayUrl", options.supanovaGatewayUrl);
+  }
   return url.toString();
 }
 
@@ -473,6 +483,10 @@ function readElementAttributeProps(el: HTMLElement): Partial<EdelSwapWidgetProps
   if (receiverPartyId) props.receiverPartyId = receiverPartyId;
   const ctaLabel = el.getAttribute("cta-label");
   if (ctaLabel) props.ctaLabel = ctaLabel;
+  const supanovaProjectId = el.getAttribute("supanova-project-id");
+  if (supanovaProjectId) props.supanovaProjectId = supanovaProjectId;
+  const supanovaGatewayUrl = el.getAttribute("supanova-gateway-url");
+  if (supanovaGatewayUrl) props.supanovaGatewayUrl = supanovaGatewayUrl;
   return props;
 }
 
@@ -511,6 +525,8 @@ export function registerEdelSwapWidgetElement(
         "recipient-address",
         "receiver-party-id",
         "cta-label",
+        "supanova-project-id",
+        "supanova-gateway-url",
       ];
     }
 

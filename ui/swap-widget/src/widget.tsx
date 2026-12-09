@@ -225,6 +225,10 @@ export interface EdelSwapWidgetProps {
   walletAdapter?: SwapWidgetWalletAdapter;
   /** Optional list of wallet adapters shown in the inline Connect Wallet sheet. */
   walletAdapters?: readonly SwapWidgetWalletAdapter[];
+  /** Optional Supanova Connect project ID for the built-in Supa Wallet adapter. Defaults to "project_id_edel_swaps". */
+  supanovaProjectId?: string;
+  /** Optional custom Supanova Connect gateway URL for the built-in Supa Wallet adapter. */
+  supanovaGatewayUrl?: string;
   /** Optional already-connected Canton party ID supplied by the host application. */
   connectedPartyId?: string;
   /** Callback fired when the built-in wallet connects. */
@@ -1106,7 +1110,7 @@ function getWalletAdapterSubtitle(adapter: SwapWidgetWalletAdapter): string {
   if (custom) return custom;
   const lower = adapter.name.toLowerCase();
   if (lower.includes("supa")) {
-    return "Canton & Multi-Chain";
+    return "Canton Wallet";
   }
   if (lower.includes("loop")) {
     return "Five North Canton Wallet";
@@ -1196,6 +1200,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     connectLabel,
     walletAdapter,
     walletAdapters,
+    supanovaProjectId,
+    supanovaGatewayUrl,
     connectedPartyId,
     onWalletConnect,
     onWalletDisconnect,
@@ -1280,7 +1286,15 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, []);
 
-  const defaultSupaAdapter = useMemo(() => createSupaWalletAdapter(), []);
+  const defaultSupaAdapter = useMemo(
+    () =>
+      createSupaWalletAdapter({
+        network,
+        projectId: supanovaProjectId,
+        gatewayUrl: supanovaGatewayUrl,
+      }),
+    [network, supanovaProjectId, supanovaGatewayUrl],
+  );
   const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
   const availableAdapters = useMemo<readonly SwapWidgetWalletAdapter[]>(() => {
     const defaults: SwapWidgetWalletAdapter[] = walletAdapter

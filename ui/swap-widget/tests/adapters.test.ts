@@ -3,6 +3,7 @@ import type { SwapOrder, SwapQuote } from "@edel-finance/sdk";
 import type { ReactElement } from "react";
 import {
   ALPINE_FOREST_THEMES,
+  buildSwapWidgetUrl,
   EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
   EDEL_SWAP_WIDGET_EVENTS,
   type EdelSwapWidgetProps,
@@ -528,5 +529,18 @@ describe("Iframe postMessage event helpers", () => {
       type: "ready",
     });
     expect(readyCount).toBe(1);
+  });
+
+  test("buildSwapWidgetUrl forwards supanovaProjectId and supanovaGatewayUrl query params", () => {
+    const url = new URL(
+      buildSwapWidgetUrl({
+        network: "testnet",
+        supanovaProjectId: "custom_proj",
+        supanovaGatewayUrl: "https://gateway.example.test",
+      }),
+    );
+    expect(url.searchParams.get("network")).toBe("testnet");
+    expect(url.searchParams.get("supanovaProjectId")).toBe("custom_proj");
+    expect(url.searchParams.get("supanovaGatewayUrl")).toBe("https://gateway.example.test");
   });
 });
