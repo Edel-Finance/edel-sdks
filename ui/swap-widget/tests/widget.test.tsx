@@ -4409,4 +4409,135 @@ describe("@edel-finance/swap-widget", () => {
       Object.assign(globalThis, prevGlobals);
     }
   });
+
+  test("auto-refreshes expired server quotes before createSwapOrder and retries once on quote-expired race", async () => {
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: (globalThis as Record<string, unknown>).window,
+      document: (globalThis as Record<string, unknown>).document,
+      HTMLElement: (globalThis as Record<string, unknown>).HTMLElement,
+      HTMLInputElement: (globalThis as Record<string, unknown>).HTMLInputElement,
+      Node: (globalThis as Record<string, unknown>).Node,
+      Event: (globalThis as Record<string, unknown>).Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const partyId = `supa1::1220${"a".repeat(64)}`;
+    let quoteCallCount = 0;
+    const submittedQuoteIds: string[] = [];
+
+    const freshQuote1: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      quoteId: "q_initial_server_expiring",
+      quotedAtEpochMs: Date.now(),
+      expiresAtEpochMs: Date.now() + 20_000,
+      ttlSeconds: 20,
+    };
+    const freshQuote2: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      quoteId: "q_auto_refreshed_on_retry",
+      quotedAtEpochMs: Date.now() + 1_000,
+      expiresAtEpochMs: Date.now() + 30_000,
+      ttlSeconds: 30,
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => {
+        quoteCallCount += 1;
+        return {
+          ...freshQuote2,
+          quoteId: `q_auto_refreshed_${quoteCallCount}`,
+          quotedAtEpochMs: Date.now(),
+          expiresAtEpochMs: Date.now() + 30_000,
+        };
+      },
+      createSwapOrder: async (req: { quoteId: string }) => {
+        submittedQuoteIds.push(req.quoteId);
+        if (submittedQuoteIds.length === 1) {
+          throw new Error("Swap quote has expired. Request a fresh quote.");
+        }
+        return {
+          orderId: "swap_retry_ok_1",
+          quoteId: req.quoteId,
+          status: "settled",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+          fromAmount: "10",
+          toAmount: "0.66729",
+          minToAmount: "0.660617",
+          expiresAtEpochMs: Date.now() + 60_000,
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Supa Wallet",
+      async connect() {
+        return { partyId };
+      },
+      async signAllocation() {
+        return { contractIds: ["cid_1"] };
+      },
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            network="mainnet"
+            walletAdapter={mockAdapter}
+            connectedPartyId={partyId}
+            recipient={partyId}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={freshQuote1}
+          />,
+        );
+      });
+
+      const cta = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      expect(cta).not.toBeNull();
+
+      await act(async () => {
+        cta?.click();
+      });
+
+      expect(submittedQuoteIds.length).toBe(2);
+      expect(submittedQuoteIds[1]).not.toBe(submittedQuoteIds[0]);
+      expect(submittedQuoteIds[1]).toBe(`q_auto_refreshed_${quoteCallCount}`);
+      expect(container.textContent).not.toContain("Swap quote has expired");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
 });

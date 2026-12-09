@@ -173,6 +173,17 @@ function isRecipientPreapprovalRequiredError(err: unknown): boolean {
   return /TransferPreapproval/i.test(message);
 }
 
+function isQuoteExpiredError(err: unknown): boolean {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = String((err as { code?: unknown }).code ?? "").toLowerCase();
+    if (code === "quote_expired" || code === "swap_quote_expired") {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return /quote\s+(?:has\s+)?expired/i.test(message);
+}
+
 const INSUFFICIENT_LIQUIDITY_ERROR_PATTERN = /insufficient live spot order\s*book liquidity/i;
 
 export function normalizeWidgetErrorMessage(err: unknown, fallbackMessage?: string): string {
@@ -2138,11 +2149,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     let createdOrder: SwapOrder | null = null;
     try {
-      let firmQuote = quote;
-      const needsFreshQuote =
-        quote.expiresAtEpochMs <= Date.now() || (order !== null && remainingSec === 0);
-      if (needsFreshQuote) {
-        firmQuote = await client.getSwapQuote({
+      const fetchFreshQuote = async (): Promise<SwapQuote> => {
+        const refreshed = await client.getSwapQuote({
           fromAsset,
           toAsset,
           fromAmount,
@@ -2151,16 +2159,28 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           integratorFeeBps,
           recipientAddress: recipient || undefined,
         });
-        baseQuoteRef.current = firmQuote;
-        const hold = resolveQuoteHoldWindow(firmQuote);
+        baseQuoteRef.current = refreshed;
+        const hold = resolveQuoteHoldWindow(refreshed);
         quoteExpiresAtRef.current = hold.expiresAtEpochMs;
         quoteWindowMsRef.current = hold.windowMs;
-        setQuote(firmQuote);
-        onQuote?.(firmQuote);
+        setQuote(refreshed);
+        onQuote?.(refreshed);
+        return refreshed;
+      };
+
+      let firmQuote = quote;
+      const serverQuoteExpiresAt = baseQuoteRef.current?.expiresAtEpochMs ?? quote.expiresAtEpochMs;
+      const nowMs = Date.now();
+      const needsFreshQuote =
+        serverQuoteExpiresAt <= nowMs + 2_000 ||
+        quote.expiresAtEpochMs <= nowMs + 2_000 ||
+        (order !== null && remainingSec === 0);
+      if (needsFreshQuote) {
+        firmQuote = await fetchFreshQuote();
       }
       const resolvedSenderPartyId = (activePartyId || recipient || "").trim();
-      const orderRequest: CreateSwapOrderRequest = {
-        quoteId: firmQuote.quoteId,
+      const buildOrderRequest = (targetQuote: SwapQuote): CreateSwapOrderRequest => ({
+        quoteId: targetQuote.quoteId,
         senderPartyId: resolvedSenderPartyId || "self",
         maxSlippageBps,
         ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}),
@@ -2169,8 +2189,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         normalizedCustomReceiver !== resolvedSenderPartyId
           ? { receiverPartyId: normalizedCustomReceiver }
           : {}),
-      };
-      const created = await client.createSwapOrder(orderRequest);
+      });
+      let created: SwapOrder;
+      try {
+        created = await client.createSwapOrder(buildOrderRequest(firmQuote));
+      } catch (createErr: unknown) {
+        if (!isQuoteExpiredError(createErr)) {
+          throw createErr;
+        }
+        firmQuote = await fetchFreshQuote();
+        created = await client.createSwapOrder(buildOrderRequest(firmQuote));
+      }
       createdOrder = created;
       const expiryMs = created.expiresAtEpochMs || firmQuote.expiresAtEpochMs;
       const fallbackTtl = firmQuote.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
