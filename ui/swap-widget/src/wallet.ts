@@ -20,7 +20,7 @@ import {
 
 export const SUPA_WALLET_INSTALL_URL = "https://supanova.app";
 export const LOOP_WALLET_INSTALL_URL = "https://cantonloop.com";
-export const DEFAULT_SUPANOVA_PROJECT_ID = "project_id_edel_swaps";
+export const DEFAULT_SUPANOVA_PROJECT_ID = "prj_5f2e83c0254e60d89a3456f4b342b005";
 
 /**
  * Bundled Supa Wallet logo SVG as an offline data URI (from app.supanova.app/favicon-dark.svg).
@@ -566,7 +566,7 @@ function trimSupanovaDecimalString(raw: string): string {
 export interface SupaWalletAdapterOptions {
   /** Active Edel network ("mainnet" or "testnet"). Defaults to "mainnet". */
   readonly network?: EdelNetwork;
-  /** Supanova Connect project ID. Defaults to `DEFAULT_SUPANOVA_PROJECT_ID` ("project_id_edel_swaps"). */
+  /** Supanova Connect project ID. Defaults to `DEFAULT_SUPANOVA_PROJECT_ID` ("prj_5f2e83c0254e60d89a3456f4b342b005"). */
   readonly projectId?: string;
   /** Optional custom Supanova Connect gateway URL. */
   readonly gatewayUrl?: string;
@@ -603,7 +603,7 @@ export interface SupaWalletAdapter extends SwapWidgetWalletAdapter {
 /**
  * Resolve `@edel-finance/supanova-connect` options from `SupaWalletAdapterOptions`.
  * Maps `"mainnet"` (default) to `"canton:mainnet"`, `"testnet"` to `"canton:devnet"`,
- * defaults `projectId` to `DEFAULT_SUPANOVA_PROJECT_ID` ("project_id_edel_swaps"),
+ * defaults `projectId` to `DEFAULT_SUPANOVA_PROJECT_ID` ("prj_5f2e83c0254e60d89a3456f4b342b005"),
  * and disables ambient provider discovery (`discovery: false`).
  */
 export function resolveSupaWalletOptions(

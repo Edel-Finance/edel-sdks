@@ -700,7 +700,7 @@ describe("@edel-finance/swap-widget", () => {
     expect(defaultAdapter.subtitle).toBe("Canton Wallet");
     expect(defaultAdapter.supanovaOptions).toEqual({
       network: "canton:mainnet",
-      projectId: "project_id_edel_swaps",
+      projectId: "prj_5f2e83c0254e60d89a3456f4b342b005",
       discovery: false,
     });
     expect(SUPA_WALLET_INSTALL_URL).toBe("https://supanova.app");

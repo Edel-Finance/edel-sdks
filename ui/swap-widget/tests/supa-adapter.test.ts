@@ -409,19 +409,19 @@ describe("createSupaSdkWalletAdapter native useCanton() methods", () => {
 });
 
 describe("createSupaWalletAdapter (@edel-finance/supanova-connect)", () => {
-  test("defaults projectId to project_id_edel_swaps, maps mainnet to canton:mainnet, and disables discovery", () => {
-    expect(DEFAULT_SUPANOVA_PROJECT_ID).toBe("project_id_edel_swaps");
+  test("defaults projectId to prj_5f2e83c0254e60d89a3456f4b342b005, maps mainnet to canton:mainnet, and disables discovery", () => {
+    expect(DEFAULT_SUPANOVA_PROJECT_ID).toBe("prj_5f2e83c0254e60d89a3456f4b342b005");
 
     const adapter = createSupaWalletAdapter();
     expect(adapter.name).toBe("Supa Wallet");
     expect(adapter.subtitle).toBe("Canton Wallet");
     expect(adapter.supanovaOptions).toEqual({
       network: "canton:mainnet",
-      projectId: "project_id_edel_swaps",
+      projectId: "prj_5f2e83c0254e60d89a3456f4b342b005",
       discovery: false,
     });
     expect(adapter.wallet.network).toBe("canton:mainnet");
-    expect(adapter.wallet.rpcUrl).toContain("project_id_edel_swaps");
+    expect(adapter.wallet.rpcUrl).toContain("prj_5f2e83c0254e60d89a3456f4b342b005");
   });
 
   test("overrides projectId when supanovaProjectId / projectId is provided and trims whitespace", () => {
@@ -451,7 +451,7 @@ describe("createSupaWalletAdapter (@edel-finance/supanova-connect)", () => {
 
     // Blank projectId falls back to DEFAULT_SUPANOVA_PROJECT_ID
     const fallbackOpts = resolveSupaWalletOptions({ projectId: "   " });
-    expect(fallbackOpts.projectId).toBe("project_id_edel_swaps");
+    expect(fallbackOpts.projectId).toBe("prj_5f2e83c0254e60d89a3456f4b342b005");
   });
 
   test("maps mainnet to canton:mainnet and testnet to canton:devnet", () => {
@@ -479,7 +479,7 @@ describe("createSupaWalletAdapter (@edel-finance/supanova-connect)", () => {
 
     const fakeWallet = {
       network: "canton:mainnet",
-      rpcUrl: "https://gateway.supanova.app/rpc?projectId=project_id_edel_swaps",
+      rpcUrl: "https://gateway.supanova.app/rpc?projectId=prj_5f2e83c0254e60d89a3456f4b342b005",
       async connect() {
         return { isConnected: true };
       },
