@@ -317,6 +317,8 @@ export function extractMarketLogoUrls(markets: readonly MarketSummary[]): Record
   return map;
 }
 
+const SWAP_HUB_ASSET = "USDCx";
+
 /**
  * Check whether an active swap pair exists between assets `a` and `b` in either direction.
  */
@@ -330,6 +332,66 @@ export function hasActivePair(pairs: readonly SwapPair[], a: string, b: string):
     const to = pair.toAsset.symbol.trim().toUpperCase();
     return (from === aNorm && to === bNorm) || (from === bNorm && to === aNorm);
   });
+}
+
+/**
+ * Resolve the active swap route between `fromAsset` and `toAsset`:
+ * - Direct 1-hop `[fromAsset, toAsset]` when an active pair exists.
+ * - Cross-asset 2-hop `[fromAsset, hubAsset, toAsset]` when both legs through `hubAsset`
+ *   (default `USDCx`) are active and non-halted.
+ * - `null` when no active 1-hop or 2-hop path exists.
+ */
+export function resolveSwapRoute(
+  pairs: readonly SwapPair[],
+  fromAsset: string,
+  toAsset: string,
+  hubAsset = SWAP_HUB_ASSET,
+): string[] | null {
+  const fromNorm = fromAsset.trim().toUpperCase();
+  const toNorm = toAsset.trim().toUpperCase();
+  const hubNorm = hubAsset.trim().toUpperCase();
+  if (!fromNorm || !toNorm || fromNorm === toNorm) return null;
+
+  if (hasActivePair(pairs, fromAsset, toAsset)) {
+    return [fromAsset, toAsset];
+  }
+
+  if (
+    hubNorm &&
+    fromNorm !== hubNorm &&
+    toNorm !== hubNorm &&
+    hasActivePair(pairs, fromAsset, hubAsset) &&
+    hasActivePair(pairs, hubAsset, toAsset)
+  ) {
+    let canonicalHub = hubAsset;
+    for (const pair of pairs) {
+      if (!pair.active) continue;
+      if (pair.fromAsset.symbol.trim().toUpperCase() === hubNorm) {
+        canonicalHub = pair.fromAsset.symbol;
+        break;
+      }
+      if (pair.toAsset.symbol.trim().toUpperCase() === hubNorm) {
+        canonicalHub = pair.toAsset.symbol;
+        break;
+      }
+    }
+    return [fromAsset, canonicalHub, toAsset];
+  }
+
+  return null;
+}
+
+/**
+ * Check whether an active direct 1-hop pair or 2-hop cross-asset route through `USDCx`
+ * exists between assets `a` and `b`.
+ */
+export function hasSwapRoute(
+  pairs: readonly SwapPair[],
+  a: string,
+  b: string,
+  hubAsset = SWAP_HUB_ASSET,
+): boolean {
+  return resolveSwapRoute(pairs, a, b, hubAsset) !== null;
 }
 
 /**
@@ -1614,9 +1676,40 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const isFirmReviewOrder =
     order !== null && (order.status === "quoted" || order.status === "awaiting_lock");
 
+  const activeSwapRoute = useMemo<string[] | null>(() => {
+    if (pairs.length > 0) {
+      return resolveSwapRoute(pairs, fromAsset, toAsset);
+    }
+    const f = fromAsset.trim().toUpperCase();
+    const t = toAsset.trim().toUpperCase();
+    if (!f || !t || f === t) return null;
+    if (f !== "USDCX" && t !== "USDCX") {
+      const hasDirectMarket = markets.some((m) => {
+        const b = typeof m.base === "string" ? m.base.trim().toUpperCase() : "";
+        const q = typeof m.quote === "string" ? m.quote.trim().toUpperCase() : "";
+        return (b === f && q === t) || (b === t && q === f);
+      });
+      if (!hasDirectMarket) {
+        return [fromAsset, SWAP_HUB_ASSET, toAsset];
+      }
+    }
+    return [fromAsset, toAsset];
+  }, [pairs, markets, fromAsset, toAsset]);
+
+  const twoHopHubAsset =
+    activeSwapRoute && activeSwapRoute.length === 3 ? (activeSwapRoute[1] ?? null) : null;
+
   const { marketId: spotMarketId, inverted: spotMarketInverted } = useMemo(
     () => resolveSpotMarketForPair(fromAsset, toAsset, markets),
     [fromAsset, toAsset, markets],
+  );
+  const twoHopLeg1Market = useMemo(
+    () => (twoHopHubAsset ? resolveSpotMarketForPair(fromAsset, twoHopHubAsset, markets) : null),
+    [twoHopHubAsset, fromAsset, markets],
+  );
+  const twoHopLeg2Market = useMemo(
+    () => (twoHopHubAsset ? resolveSpotMarketForPair(twoHopHubAsset, toAsset, markets) : null),
+    [twoHopHubAsset, toAsset, markets],
   );
   const marketUsdPrices = useMemo(() => extractMarketUsdPrices(markets), [markets]);
   const fromUpper = fromAsset.trim().toUpperCase();
@@ -1722,84 +1815,219 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
     const rt = client.realtime();
     const unsubs: Array<() => void> = [];
+    const isTwoHop =
+      twoHopHubAsset !== null && twoHopLeg1Market !== null && twoHopLeg2Market !== null;
 
-    if (typeof rt.subscribe === "function") {
-      unsubs.push(rt.subscribe({ channel: "market.ticker", marketId: spotMarketId }));
-      unsubs.push(rt.subscribe({ channel: "market.book", marketId: spotMarketId }));
-    }
+    const applyLiveTick = (tick: LiveMarketTick, frame: unknown) => {
+      latestWsFrameRef.current = frame;
 
-    if (typeof rt.onMessage === "function") {
-      unsubs.push(
-        rt.onMessage((frame) => {
-          const midRate = extractLiveMidPriceFromFrame(
-            frame,
-            fromAsset,
-            toAsset,
-            spotMarketId,
-            spotMarketInverted,
-          );
-          if (midRate !== null) {
-            setLivePairMidRate((prev) => (prev === midRate ? prev : midRate));
-            if (isUsdStablecoin(toAsset)) {
-              const key = fromAsset.trim().toUpperCase();
-              setCachedUsdPrices((prev) =>
-                prev[key] === midRate ? prev : { ...prev, [key]: midRate },
-              );
-            } else if (isUsdStablecoin(fromAsset)) {
-              const key = toAsset.trim().toUpperCase();
-              const inv = 1 / midRate;
-              setCachedUsdPrices((prev) => (prev[key] === inv ? prev : { ...prev, [key]: inv }));
-            }
-          }
+      const now = Date.now();
+      if (
+        loadingQuoteRef.current ||
+        quoteExpiresAtRef.current === 0 ||
+        now < quoteExpiresAtRef.current
+      ) {
+        return;
+      }
 
-          const parsedAmount = Number(fromAmountRef.current);
-          const tick = extractLiveBookQuoteFromFrame(
-            frame,
-            fromAsset,
-            toAsset,
-            spotMarketId,
-            spotMarketInverted,
-            Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : undefined,
-          );
-          if (!tick) return;
+      const nextExpiresAt = now + quoteWindowMsRef.current;
+      quoteExpiresAtRef.current = nextExpiresAt;
 
-          latestWsFrameRef.current = frame;
+      if (tick.insufficientLiquidity) {
+        setQuote(null);
+        setQuoteError("Insufficient orderbook liquidity for this amount");
+        return;
+      }
+      setQuoteError(null);
+      setQuote((prev) => {
+        const base = prev ?? baseQuoteRef.current;
+        if (!base) return null;
+        const next = recalculateQuoteWithLiveRate(
+          base,
+          tick.rate,
+          maxSlippageBpsRef.current,
+          tick.priceImpactBps,
+        );
+        return {
+          ...next,
+          quotedAtEpochMs: now,
+          expiresAtEpochMs: nextExpiresAt,
+        };
+      });
+    };
 
-          const now = Date.now();
-          if (
-            loadingQuoteRef.current ||
-            quoteExpiresAtRef.current === 0 ||
-            now < quoteExpiresAtRef.current
-          ) {
-            return;
-          }
+    if (isTwoHop) {
+      const hub = twoHopHubAsset;
+      const leg1 = twoHopLeg1Market;
+      const leg2 = twoHopLeg2Market;
 
-          const nextExpiresAt = now + quoteWindowMsRef.current;
-          quoteExpiresAtRef.current = nextExpiresAt;
+      if (typeof rt.subscribe === "function") {
+        unsubs.push(rt.subscribe({ channel: "market.ticker", marketId: leg1.marketId }));
+        unsubs.push(rt.subscribe({ channel: "market.book", marketId: leg1.marketId }));
+        if (leg2.marketId !== leg1.marketId) {
+          unsubs.push(rt.subscribe({ channel: "market.ticker", marketId: leg2.marketId }));
+          unsubs.push(rt.subscribe({ channel: "market.book", marketId: leg2.marketId }));
+        }
+      }
 
-          if (tick.insufficientLiquidity) {
-            setQuote(null);
-            setQuoteError("Insufficient orderbook liquidity for this amount");
-            return;
-          }
-          setQuoteError(null);
-          setQuote((prev) => {
-            const base = prev ?? baseQuoteRef.current;
-            if (!base) return null;
-            const next = recalculateQuoteWithLiveRate(
-              base,
-              tick.rate,
-              maxSlippageBpsRef.current,
-              tick.priceImpactBps,
+      if (typeof rt.onMessage === "function") {
+        let leg1Mid: number | null = null;
+        let leg2Mid: number | null = null;
+        let leg1Tick: LiveMarketTick | null = null;
+        let leg2Tick: LiveMarketTick | null = null;
+
+        unsubs.push(
+          rt.onMessage((frame) => {
+            const mid1 = extractLiveMidPriceFromFrame(
+              frame,
+              fromAsset,
+              hub,
+              leg1.marketId,
+              leg1.inverted,
             );
-            return {
-              ...next,
-              quotedAtEpochMs: now,
-              expiresAtEpochMs: nextExpiresAt,
-            };
-          });
-        }),
-      );
+            if (mid1 !== null) {
+              leg1Mid = mid1;
+              if (isUsdStablecoin(hub)) {
+                const key = fromAsset.trim().toUpperCase();
+                setCachedUsdPrices((prev) =>
+                  prev[key] === mid1 ? prev : { ...prev, [key]: mid1 },
+                );
+              }
+            }
+
+            const mid2 = extractLiveMidPriceFromFrame(
+              frame,
+              hub,
+              toAsset,
+              leg2.marketId,
+              leg2.inverted,
+            );
+            if (mid2 !== null) {
+              leg2Mid = mid2;
+              if (isUsdStablecoin(hub) && mid2 > 0) {
+                const key = toAsset.trim().toUpperCase();
+                const inv = 1 / mid2;
+                setCachedUsdPrices((prev) => (prev[key] === inv ? prev : { ...prev, [key]: inv }));
+              }
+            }
+
+            if (leg1Mid !== null && leg2Mid !== null) {
+              const crossMid = leg1Mid * leg2Mid;
+              if (Number.isFinite(crossMid) && crossMid > 0) {
+                setLivePairMidRate((prev) => (prev === crossMid ? prev : crossMid));
+              }
+            }
+
+            const parsedAmount = Number(fromAmountRef.current);
+            const validFromAmount =
+              Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : undefined;
+
+            const nextLeg1Tick = extractLiveBookQuoteFromFrame(
+              frame,
+              fromAsset,
+              hub,
+              leg1.marketId,
+              leg1.inverted,
+              validFromAmount,
+            );
+            if (nextLeg1Tick) {
+              leg1Tick = nextLeg1Tick;
+            }
+
+            const intermediateAmount =
+              validFromAmount !== undefined &&
+              leg1Tick &&
+              !leg1Tick.insufficientLiquidity &&
+              leg1Tick.rate > 0
+                ? validFromAmount * leg1Tick.rate
+                : undefined;
+
+            const nextLeg2Tick = extractLiveBookQuoteFromFrame(
+              frame,
+              hub,
+              toAsset,
+              leg2.marketId,
+              leg2.inverted,
+              intermediateAmount,
+            );
+            if (nextLeg2Tick) {
+              leg2Tick = nextLeg2Tick;
+            }
+
+            if ((!nextLeg1Tick && !nextLeg2Tick) || !leg1Tick || !leg2Tick) {
+              return;
+            }
+
+            if (leg1Tick.insufficientLiquidity || leg2Tick.insufficientLiquidity) {
+              applyLiveTick({ rate: 0, insufficientLiquidity: true }, frame);
+              return;
+            }
+
+            const crossRate = leg1Tick.rate * leg2Tick.rate;
+            if (!Number.isFinite(crossRate) || crossRate <= 0) {
+              return;
+            }
+            const combinedImpact =
+              leg1Tick.priceImpactBps !== undefined || leg2Tick.priceImpactBps !== undefined
+                ? (leg1Tick.priceImpactBps ?? 0) + (leg2Tick.priceImpactBps ?? 0)
+                : undefined;
+
+            applyLiveTick(
+              {
+                rate: crossRate,
+                priceImpactBps: combinedImpact,
+                insufficientLiquidity: false,
+              },
+              frame,
+            );
+          }),
+        );
+      }
+    } else {
+      if (typeof rt.subscribe === "function") {
+        unsubs.push(rt.subscribe({ channel: "market.ticker", marketId: spotMarketId }));
+        unsubs.push(rt.subscribe({ channel: "market.book", marketId: spotMarketId }));
+      }
+
+      if (typeof rt.onMessage === "function") {
+        unsubs.push(
+          rt.onMessage((frame) => {
+            const midRate = extractLiveMidPriceFromFrame(
+              frame,
+              fromAsset,
+              toAsset,
+              spotMarketId,
+              spotMarketInverted,
+            );
+            if (midRate !== null) {
+              setLivePairMidRate((prev) => (prev === midRate ? prev : midRate));
+              if (isUsdStablecoin(toAsset)) {
+                const key = fromAsset.trim().toUpperCase();
+                setCachedUsdPrices((prev) =>
+                  prev[key] === midRate ? prev : { ...prev, [key]: midRate },
+                );
+              } else if (isUsdStablecoin(fromAsset)) {
+                const key = toAsset.trim().toUpperCase();
+                const inv = 1 / midRate;
+                setCachedUsdPrices((prev) => (prev[key] === inv ? prev : { ...prev, [key]: inv }));
+              }
+            }
+
+            const parsedAmount = Number(fromAmountRef.current);
+            const tick = extractLiveBookQuoteFromFrame(
+              frame,
+              fromAsset,
+              toAsset,
+              spotMarketId,
+              spotMarketInverted,
+              Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : undefined,
+            );
+            if (!tick) return;
+
+            applyLiveTick(tick, frame);
+          }),
+        );
+      }
     }
 
     if (typeof rt.connect === "function") {
@@ -1814,7 +2042,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         rt.close();
       }
     };
-  }, [client, order, fromAsset, toAsset, spotMarketId, spotMarketInverted]);
+  }, [
+    client,
+    order,
+    fromAsset,
+    toAsset,
+    spotMarketId,
+    spotMarketInverted,
+    twoHopHubAsset,
+    twoHopLeg1Market,
+    twoHopLeg2Market,
+  ]);
 
   // Animate quote / firm-order TTL loading bar locally (no REST polling)
   useEffect(() => {
@@ -1892,7 +2130,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     if (nextFrom === toAsset) {
       setToAsset(fromAsset);
-    } else if (pairs.length > 0 && !hasActivePair(pairs, nextFrom, toAsset)) {
+    } else if (pairs.length > 0 && !hasSwapRoute(pairs, nextFrom, toAsset)) {
       const snappedTo = findValidCounterpartAsset(pairs, nextFrom, ["USDCx"]);
       if (snappedTo) {
         setToAsset(snappedTo);
@@ -1907,7 +2145,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     if (nextTo === fromAsset) {
       setFromAsset(toAsset);
-    } else if (pairs.length > 0 && !hasActivePair(pairs, fromAsset, nextTo)) {
+    } else if (pairs.length > 0 && !hasSwapRoute(pairs, fromAsset, nextTo)) {
       const snappedFrom = findValidCounterpartAsset(pairs, nextTo, ["USDCx", "CC"]);
       if (snappedFrom) {
         setFromAsset(snappedFrom);
@@ -3211,6 +3449,37 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                       1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
                     </strong>
                   </div>
+                  {(() => {
+                    const qFromUpper = quote.fromAsset.trim().toUpperCase();
+                    const qToUpper = quote.toAsset.trim().toUpperCase();
+                    let routeToShow: string[] | null = null;
+                    if (Array.isArray(quote.route) && quote.route.length > 2) {
+                      routeToShow = quote.route;
+                    } else if (
+                      qFromUpper &&
+                      qToUpper &&
+                      qFromUpper !== "USDCX" &&
+                      qToUpper !== "USDCX"
+                    ) {
+                      if (pairs.length > 0) {
+                        const resolved = resolveSwapRoute(pairs, quote.fromAsset, quote.toAsset);
+                        if (resolved && resolved.length > 2) {
+                          routeToShow = resolved;
+                        } else if (!hasActivePair(pairs, quote.fromAsset, quote.toAsset)) {
+                          routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
+                        }
+                      } else {
+                        routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
+                      }
+                    }
+                    if (!routeToShow) return null;
+                    return (
+                      <div className="edel-sw-fee-line" data-testid="quote-route-row">
+                        <span>Route</span>
+                        <strong data-testid="quote-route-value">{routeToShow.join(" → ")}</strong>
+                      </div>
+                    );
+                  })()}
                   <div className="edel-sw-fee-line">
                     <span>Edel RFQ fee ({formatBps(quote.fees.edelRfqFeeBps)})</span>
                     <strong>

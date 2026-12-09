@@ -37,6 +37,7 @@ import {
   getTokenDisplayName,
   getTokenMonogram,
   hasActivePair,
+  hasSwapRoute,
   isValidCantonPartyId,
   isValidHttpsLogoUrl,
   KNOWN_TOKEN_LOGO_SYMBOLS,
@@ -47,6 +48,7 @@ import {
   recalculateQuoteWithLiveRate,
   resolveInitialSlippageBps,
   resolveSpotMarketForPair,
+  resolveSwapRoute,
   SLIPPAGE_PRESETS_BPS,
   SUPA_WALLET_INSTALL_URL,
   SupaWalletNotFoundError,
@@ -1397,6 +1399,7 @@ describe("@edel-finance/swap-widget", () => {
         container.querySelector('[data-testid="swap-primary-cta"]') as HTMLButtonElement | null;
       await act(async () => {
         getCta()?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
       });
 
       expect(container.querySelector('[data-testid="quote-live-badge"]')).toBeNull();
@@ -1485,39 +1488,40 @@ describe("@edel-finance/swap-widget", () => {
     await expect(unreadyAdapter.connect()).rejects.toThrow("still initializing");
   });
 
-  test("automatically snaps counterpart asset to a valid active pair when selecting an unpaired token", async () => {
+  test("automatically snaps counterpart asset to a valid active pair when selecting an unpaired token with no 2-hop route", async () => {
     const activePairs: SwapPair[] = [
       {
-        pairId: "NVDAe-USDCx",
-        fromAsset: { symbol: "NVDAe", name: "NVIDIA Token", decimals: 6 },
-        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
-        minFromAmount: "1",
-        maxFromAmount: "100000",
+        pairId: "BTC-ETH",
+        fromAsset: { symbol: "BTC", name: "Bitcoin", decimals: 8, chain: "canton" },
+        toAsset: { symbol: "ETH", name: "Ethereum", decimals: 8, chain: "canton" },
+        minFromAmount: "0.01",
+        maxFromAmount: "100",
         active: true,
       },
       {
         pairId: "CC-USDCx",
-        fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 6 },
-        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6 },
+        fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 6, chain: "canton" },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 6, chain: "canton" },
         minFromAmount: "1",
         maxFromAmount: "100000",
         active: true,
       },
       {
-        pairId: "NVDAe-CC",
-        fromAsset: { symbol: "NVDAe", name: "NVIDIA Token", decimals: 6 },
-        toAsset: { symbol: "CC", name: "Canton Coin", decimals: 6 },
+        pairId: "BTC-CC",
+        fromAsset: { symbol: "BTC", name: "Bitcoin", decimals: 8, chain: "canton" },
+        toAsset: { symbol: "CC", name: "Canton Coin", decimals: 6, chain: "canton" },
         minFromAmount: "1",
         maxFromAmount: "100000",
         active: false,
       },
     ];
 
-    expect(hasActivePair(activePairs, "NVDAe", "USDCx")).toBe(true);
-    expect(hasActivePair(activePairs, "USDCx", "NVDAe")).toBe(true);
+    expect(hasActivePair(activePairs, "BTC", "ETH")).toBe(true);
+    expect(hasActivePair(activePairs, "ETH", "BTC")).toBe(true);
     expect(hasActivePair(activePairs, "CC", "USDCx")).toBe(true);
-    expect(hasActivePair(activePairs, "NVDAe", "CC")).toBe(false);
-    expect(findValidCounterpartAsset(activePairs, "NVDAe", ["USDCx"])).toBe("USDCx");
+    expect(hasActivePair(activePairs, "BTC", "CC")).toBe(false);
+    expect(hasSwapRoute(activePairs, "BTC", "CC")).toBe(false);
+    expect(findValidCounterpartAsset(activePairs, "BTC", ["USDCx"])).toBe("ETH");
     expect(findValidCounterpartAsset(activePairs, "CC", ["USDCx"])).toBe("USDCx");
 
     const win = new Window({ url: "https://app.edel.finance/" });
@@ -1551,7 +1555,7 @@ describe("@edel-finance/swap-widget", () => {
       getMarkets: async () => [],
       getSwapQuote: async (params: { fromAsset: string; toAsset: string }) => {
         quotedPairs.push({ fromAsset: params.fromAsset, toAsset: params.toAsset });
-        if (!hasActivePair(activePairs, params.fromAsset, params.toAsset)) {
+        if (!hasSwapRoute(activePairs, params.fromAsset, params.toAsset)) {
           throw new Error("Swap pair not found.");
         }
         return {
@@ -1567,7 +1571,7 @@ describe("@edel-finance/swap-widget", () => {
         root.render(<EdelSwapWidget client={mockClient} defaultFrom="USDCx" defaultTo="CC" />);
       });
 
-      // Open From asset picker and select NVDAe while toAsset is CC
+      // Open From asset picker and select BTC while toAsset is CC (neither direct nor 2-hop via USDCx)
       const fromTrigger = container.querySelector(
         '[data-testid="from-asset-selector"] button',
       ) as HTMLButtonElement | null;
@@ -1575,29 +1579,29 @@ describe("@edel-finance/swap-widget", () => {
         fromTrigger?.click();
       });
 
-      const nvdaOption = container.querySelector(
-        '[data-testid="from-asset-dropdown"] [data-token-option="NVDAe"]',
+      const btcOption = container.querySelector(
+        '[data-testid="from-asset-dropdown"] [data-token-option="BTC"]',
       ) as HTMLButtonElement | null;
-      expect(nvdaOption).not.toBeNull();
+      expect(btcOption).not.toBeNull();
 
       await act(async () => {
-        nvdaOption?.click();
+        btcOption?.click();
       });
 
-      // toAsset automatically snapped from CC to USDCx so NVDAe/USDCx is quoted cleanly
+      // toAsset automatically snapped from CC to ETH so BTC/ETH is quoted cleanly
       const selectedFrom = container
         .querySelector('[data-testid="from-asset-selector"] button')
         ?.getAttribute("data-selected-asset");
       const selectedTo = container
         .querySelector('[data-testid="to-asset-selector"] button')
         ?.getAttribute("data-selected-asset");
-      expect(selectedFrom).toBe("NVDAe");
-      expect(selectedTo).toBe("USDCx");
-      expect(quotedPairs).not.toContainEqual({ fromAsset: "NVDAe", toAsset: "CC" });
-      expect(quotedPairs).toContainEqual({ fromAsset: "NVDAe", toAsset: "USDCx" });
+      expect(selectedFrom).toBe("BTC");
+      expect(selectedTo).toBe("ETH");
+      expect(quotedPairs).not.toContainEqual({ fromAsset: "BTC", toAsset: "CC" });
+      expect(quotedPairs).toContainEqual({ fromAsset: "BTC", toAsset: "ETH" });
       expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
 
-      // Reverse: switch fromAsset back to CC (which pairs with USDCx), then pick toAsset = NVDAe
+      // Reverse: switch fromAsset back to CC (which pairs with USDCx), then pick toAsset = BTC
       await act(async () => {
         (
           container.querySelector(
@@ -1623,22 +1627,22 @@ describe("@edel-finance/swap-widget", () => {
       await act(async () => {
         (
           container.querySelector(
-            '[data-testid="to-asset-dropdown"] [data-token-option="NVDAe"]',
+            '[data-testid="to-asset-dropdown"] [data-token-option="BTC"]',
           ) as HTMLButtonElement | null
         )?.click();
       });
 
-      // fromAsset automatically snapped from CC to USDCx so USDCx/NVDAe is quoted cleanly
+      // fromAsset automatically snapped from CC to ETH so ETH/BTC is quoted cleanly
       expect(
         container
           .querySelector('[data-testid="from-asset-selector"] button')
           ?.getAttribute("data-selected-asset"),
-      ).toBe("USDCx");
+      ).toBe("ETH");
       expect(
         container
           .querySelector('[data-testid="to-asset-selector"] button')
           ?.getAttribute("data-selected-asset"),
-      ).toBe("NVDAe");
+      ).toBe("BTC");
       expect(container.querySelector('[data-testid="quote-error"]')).toBeNull();
     } finally {
       await act(async () => {
@@ -4532,6 +4536,223 @@ describe("@edel-finance/swap-widget", () => {
       expect(submittedQuoteIds[1]).not.toBe(submittedQuoteIds[0]);
       expect(submittedQuoteIds[1]).toBe(`q_auto_refreshed_${quoteCallCount}`);
       expect(container.textContent).not.toContain("Swap quote has expired");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("supports cross-asset 2-hop swaps (CC -> ANTe) via USDCx, renders Route row, subscribes to both leg books, and preserves 1-hop CC -> USDCx", async () => {
+    const activePairs: SwapPair[] = [
+      {
+        pairId: "CC-USDCx",
+        fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 10, chain: "canton" },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10, chain: "canton" },
+        minFromAmount: "1",
+        maxFromAmount: "100000",
+        active: true,
+      },
+      {
+        pairId: "ANTe-USDCx",
+        fromAsset: { symbol: "ANTe", name: "Anthropic Token", decimals: 10, chain: "canton" },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10, chain: "canton" },
+        minFromAmount: "0.01",
+        maxFromAmount: "10000",
+        active: true,
+      },
+      {
+        pairId: "HALTED-USDCx",
+        fromAsset: { symbol: "HALTED", name: "Halted Asset", decimals: 10, chain: "canton" },
+        toAsset: { symbol: "USDCx", name: "USD Coin (Canton)", decimals: 10, chain: "canton" },
+        minFromAmount: "1",
+        maxFromAmount: "1000",
+        active: false,
+      },
+    ];
+
+    expect(resolveSwapRoute(activePairs, "CC", "USDCx")).toEqual(["CC", "USDCx"]);
+    expect(resolveSwapRoute(activePairs, "CC", "ANTe")).toEqual(["CC", "USDCx", "ANTe"]);
+    expect(resolveSwapRoute(activePairs, "ANTe", "CC")).toEqual(["ANTe", "USDCx", "CC"]);
+    expect(resolveSwapRoute(activePairs, "CC", "HALTED")).toBeNull();
+    expect(hasSwapRoute(activePairs, "CC", "ANTe")).toBe(true);
+    expect(hasSwapRoute(activePairs, "CC", "HALTED")).toBe(false);
+
+    const win = new Window({ url: "https://app.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const quotedRequests: Array<{ fromAsset: string; toAsset: string; fromAmount: string }> = [];
+    const subscribedMarkets: string[] = [];
+    const messageListeners = new Set<(frame: unknown) => void>();
+
+    const mockClient = {
+      getSwapPairs: async () => activePairs,
+      getMarkets: async () => [],
+      getSwapQuote: async (params: {
+        fromAsset: string;
+        toAsset: string;
+        fromAmount: string;
+      }): Promise<SwapQuote> => {
+        quotedRequests.push({
+          fromAsset: params.fromAsset,
+          toAsset: params.toAsset,
+          fromAmount: params.fromAmount,
+        });
+        const isTwoHop = params.fromAsset !== "USDCx" && params.toAsset !== "USDCx";
+        return {
+          ...SAMPLE_QUOTE,
+          quoteId: `q_${params.fromAsset}_${params.toAsset}`,
+          fromAsset: params.fromAsset,
+          toAsset: params.toAsset,
+          fromAmount: params.fromAmount,
+          toAmount: isTwoHop ? "25.0" : "41.80",
+          rate: isTwoHop ? "0.25" : "0.418",
+          minReceived: isTwoHop ? "24.75" : "41.38",
+          route: isTwoHop ? [params.fromAsset, "USDCx", params.toAsset] : undefined,
+          quotedAtEpochMs: Date.now(),
+          expiresAtEpochMs: Date.now() + 20_000,
+        };
+      },
+      realtime: () => ({
+        connect: () => {},
+        close: () => {
+          messageListeners.clear();
+        },
+        subscribe: (sub: { channel: string; marketId?: string }) => {
+          if (sub.marketId) {
+            subscribedMarkets.push(`${sub.channel}:${sub.marketId}`);
+          }
+          return () => {};
+        },
+        onMessage: (listener: (frame: unknown) => void) => {
+          messageListeners.add(listener);
+          return () => {
+            messageListeners.delete(listener);
+          };
+        },
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(<EdelSwapWidget client={mockClient} defaultFrom="CC" defaultTo="USDCx" />);
+      });
+
+      // 1) Initial 1-hop CC -> USDCx works with zero regressions and no Route row
+      expect(quotedRequests).toContainEqual({
+        fromAsset: "CC",
+        toAsset: "USDCx",
+        fromAmount: "100",
+      });
+      const detailsToggle = container.querySelector(
+        '[data-testid="quote-details-toggle"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        detailsToggle?.click();
+      });
+      expect(container.querySelector('[data-testid="quote-details-panel"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="quote-route-row"]')).toBeNull();
+
+      // 2) Select ANTe as To while From is CC -> keeps CC -> ANTe intact (never snaps to USDCx)
+      subscribedMarkets.length = 0;
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="to-asset-selector"] button',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="to-asset-dropdown"] [data-token-option="ANTe"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+
+      expect(
+        container
+          .querySelector('[data-testid="from-asset-selector"] button')
+          ?.getAttribute("data-selected-asset"),
+      ).toBe("CC");
+      expect(
+        container
+          .querySelector('[data-testid="to-asset-selector"] button')
+          ?.getAttribute("data-selected-asset"),
+      ).toBe("ANTe");
+      expect(quotedRequests).toContainEqual({
+        fromAsset: "CC",
+        toAsset: "ANTe",
+        fromAmount: "100",
+      });
+
+      // Route row displays CC → USDCx → ANTe inside quote-details-panel
+      const routeRow = container.querySelector('[data-testid="quote-route-row"]');
+      expect(routeRow).not.toBeNull();
+      expect(routeRow?.textContent).toContain("Route");
+      expect(container.querySelector('[data-testid="quote-route-value"]')?.textContent).toBe(
+        "CC → USDCx → ANTe",
+      );
+
+      // WebSocket subscribes to both leg spot markets (CC-USDCx and ANTe-USDCx), never CC-ANTe
+      expect(subscribedMarkets).toContain("market.book:CC-USDCx");
+      expect(subscribedMarkets).toContain("market.book:ANTe-USDCx");
+      expect(subscribedMarkets.some((s) => s.includes("CC-ANTe"))).toBe(false);
+
+      // 3) Selecting fromAsset === toAsset (ANTe) flips cleanly to ANTe -> CC
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="from-asset-selector"] button',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="from-asset-dropdown"] [data-token-option="ANTe"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+
+      expect(
+        container
+          .querySelector('[data-testid="from-asset-selector"] button')
+          ?.getAttribute("data-selected-asset"),
+      ).toBe("ANTe");
+      expect(
+        container
+          .querySelector('[data-testid="to-asset-selector"] button')
+          ?.getAttribute("data-selected-asset"),
+      ).toBe("CC");
+      expect(container.querySelector('[data-testid="quote-route-value"]')?.textContent).toBe(
+        "ANTe → USDCx → CC",
+      );
     } finally {
       await act(async () => {
         root.unmount();

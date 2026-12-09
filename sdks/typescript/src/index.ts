@@ -1004,6 +1004,14 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
         ? Math.max(1, Math.round(ttlMs / 1000))
         : DEFAULT_QUOTE_TTL_SECONDS;
 
+  const route =
+    Array.isArray(unwrapped.route) &&
+    unwrapped.route.every(
+      (item): item is string => typeof item === "string" && item.trim().length > 0,
+    )
+      ? unwrapped.route.map((item) => item.trim())
+      : undefined;
+
   return {
     quoteId: typeof unwrapped.quoteId === "string" ? unwrapped.quoteId : "",
     fromAsset,
@@ -1018,6 +1026,7 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
     priceImpactBps: typeof unwrapped.priceImpactBps === "number" ? unwrapped.priceImpactBps : 0,
     estimatedSeconds:
       typeof unwrapped.estimatedSeconds === "number" ? unwrapped.estimatedSeconds : undefined,
+    ...(route && route.length > 0 ? { route } : {}),
     fees: {
       edelRfqFeeAmount,
       edelRfqFeeBps,
