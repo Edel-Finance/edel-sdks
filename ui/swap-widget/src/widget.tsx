@@ -669,10 +669,15 @@ function formatWalletBalance(raw: string): string {
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
     const [wholeRaw, fracRaw = ""] = trimmed.split(".");
     const whole = wholeRaw.replace(/^0+(?=\d)/, "") || "0";
-    const frac = fracRaw.slice(0, 6).replace(/0+$/, "");
-    return frac ? `${whole}.${frac}` : whole;
+    // Always preserve full positive precision (up to 10 Canton decimals) so small
+    // non-zero balances like 0.0045 or 0.00000045 never display as "0".
+    const frac = fracRaw.slice(0, 10).replace(/0+$/, "");
+    if (frac) return `${whole}.${frac}`;
+    if (whole !== "0") return whole;
+    const fullFrac = fracRaw.replace(/0+$/, "");
+    return fullFrac ? `0.${fullFrac}` : "0";
   }
-  return formatLiveDecimal(num);
+  return num.toFixed(10).replace(/\.?0+$/, "") || "0";
 }
 
 export interface ResolvedSpotMarket {
@@ -1416,9 +1421,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     normalizedCustomReceiver && normalizedCustomReceiver !== (activePartyId?.trim() ?? ""),
   );
 
-  // Fetch wallet balances once on connect (and once after settlement); clear on disconnect
+  // Fetch wallet balances on connect, asset switch, and after settlement; clear on disconnect
   useEffect(() => {
     void balanceRefreshNonce;
+    void fromAsset;
     if (!isWalletConnected || !activePartyId) {
       setWalletBalances(null);
       return;
@@ -1442,7 +1448,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     return () => {
       cancelled = true;
     };
-  }, [isWalletConnected, activePartyId, effectiveAdapter, balanceRefreshNonce]);
+  }, [isWalletConnected, activePartyId, effectiveAdapter, balanceRefreshNonce, fromAsset]);
 
   // Sync custom recipient when host updates the receiverPartyId prop
   useEffect(() => {

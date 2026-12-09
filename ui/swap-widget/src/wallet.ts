@@ -631,13 +631,18 @@ export function normalizeSupanovaHoldings(holdings: Holdings): Record<string, st
   }
 
   for (const entry of holdings.holdings) {
-    const symbol =
-      normalizeSupanovaSymbol(entry.instrument.symbol) ??
-      normalizeSupanovaSymbol(entry.instrument.instrumentId.id) ??
-      normalizeSupanovaSymbol(entry.instrument.name);
-    if (!symbol) continue;
     if (typeof entry.unlocked !== "string" || entry.unlocked.trim().length === 0) continue;
-    balances[symbol] = trimSupanovaDecimalString(entry.unlocked);
+    const formatted = trimSupanovaDecimalString(entry.unlocked);
+    const keys = new Set<string>();
+    const bySymbol = normalizeSupanovaSymbol(entry.instrument.symbol);
+    const byInstrumentId = normalizeSupanovaSymbol(entry.instrument.instrumentId.id);
+    const byName = normalizeSupanovaSymbol(entry.instrument.name);
+    if (bySymbol) keys.add(bySymbol);
+    if (byInstrumentId) keys.add(byInstrumentId);
+    if (keys.size === 0 && byName) keys.add(byName);
+    for (const key of keys) {
+      balances[key] = formatted;
+    }
   }
 
   return balances;
