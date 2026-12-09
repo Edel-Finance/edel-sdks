@@ -46,6 +46,32 @@ export interface SwapWidgetInstrumentId {
   readonly id: string;
 }
 
+export type SwapWidgetPreapprovalInstrument = "CC" | "USDCx" | SwapWidgetInstrumentId;
+
+/**
+ * Resolve the pre-approval instrument descriptor for native wallet `setupPreapproval` calls
+ * (e.g. Supanova Connect). Prefers explicit `{ admin, id }` metadata when present, and falls
+ * back to `"CC"` or `"USDCx"` symbol shorthands when metadata is omitted.
+ */
+export function resolvePreapprovalInstrument(
+  toAsset: string,
+  toInstrumentId?: SwapWidgetInstrumentId | null,
+): SwapWidgetPreapprovalInstrument | null {
+  const admin = typeof toInstrumentId?.admin === "string" ? toInstrumentId.admin.trim() : "";
+  const id = typeof toInstrumentId?.id === "string" ? toInstrumentId.id.trim() : "";
+  if (admin && id) {
+    return { admin, id };
+  }
+  const normalized = toAsset.trim().toUpperCase();
+  if (normalized === "CC" || normalized === "AMULET") {
+    return "CC";
+  }
+  if (normalized === "USDCX") {
+    return "USDCx";
+  }
+  return null;
+}
+
 export interface SwapWidgetAllocationInstructions {
   swapId: string;
   quoteId: string;
@@ -112,6 +138,8 @@ export interface SwapWidgetWalletAdapter {
     payload: SwapWidgetTransactionPayload,
     options?: SwapWidgetSubmitTransactionOptions,
   ): Promise<unknown>;
+  /** Optional native TransferPreapproval setup hook (e.g. Supanova Connect). Invoke synchronously on user click. */
+  setupPreapproval?(instrument: SwapWidgetPreapprovalInstrument): Promise<unknown>;
 }
 
 export class SupaWalletNotFoundError extends Error {

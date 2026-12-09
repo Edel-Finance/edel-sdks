@@ -41,6 +41,7 @@ import {
   type SwapPair,
   type SwapQuote,
   type SwapQuoteRequest,
+  type SwapRecipientPreapprovalStatus,
   type SwapV2AllocationInstruction,
   type VerifySwapHistoryChallengeRequest,
   type VerifySwapHistoryChallengeResponse,
@@ -389,6 +390,20 @@ export class EdelClient {
     if (body.integratorFeeBps !== undefined) {
       payload.integratorFeeBps = body.integratorFeeBps;
     }
+    const resolvedSenderPartyId =
+      typeof body.senderPartyId === "string" && body.senderPartyId.trim().length > 0
+        ? body.senderPartyId.trim()
+        : undefined;
+    if (resolvedSenderPartyId) {
+      payload.senderPartyId = resolvedSenderPartyId;
+    }
+    const resolvedRecipientPartyId =
+      typeof body.recipientPartyId === "string" && body.recipientPartyId.trim().length > 0
+        ? body.recipientPartyId.trim()
+        : undefined;
+    if (resolvedRecipientPartyId) {
+      payload.recipientPartyId = resolvedRecipientPartyId;
+    }
     const raw = await this.request<unknown>("/v2/swaps/quotes", {
       method: "POST",
       body: payload,
@@ -565,11 +580,26 @@ export class EdelClient {
     if (resolvedIntegratorId) {
       payload.integratorId = resolvedIntegratorId;
     }
-    return this.request<PrepareSwapPreapprovalResponse>("/v2/swaps/preapprovals/prepare", {
-      method: "POST",
-      body: payload,
-      idempotencyKey,
-    });
+    const raw = await this.request<PrepareSwapPreapprovalResponse>(
+      "/v2/swaps/preapprovals/prepare",
+      {
+        method: "POST",
+        body: payload,
+        idempotencyKey,
+      },
+    );
+    if (
+      raw &&
+      typeof raw === "object" &&
+      raw.alreadyPreapproved === undefined &&
+      raw.alreadyActive !== undefined
+    ) {
+      return {
+        ...raw,
+        alreadyPreapproved: raw.alreadyActive,
+      };
+    }
+    return raw;
   }
 
   getSwapEarnings(query?: SwapEarningsQuery): Promise<SwapEarningsResponse> {
@@ -989,6 +1019,14 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
     (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
   const networkFeeAmount =
     typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms, feeDecimals) : "0";
+  const preapprovalNetworkFeeAtoms =
+    typeof fb.preapprovalNetworkFeeAtoms === "string" && /^\d+$/.test(fb.preapprovalNetworkFeeAtoms)
+      ? fb.preapprovalNetworkFeeAtoms
+      : undefined;
+  const preapprovalNetworkFeeAmount =
+    preapprovalNetworkFeeAtoms !== undefined
+      ? atomsToDecimal(preapprovalNetworkFeeAtoms, feeDecimals)
+      : undefined;
   const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : toAsset;
   const integratorFeeAmount =
     typeof fb.integratorFeeAtoms === "string"
@@ -1012,6 +1050,18 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
       ? unwrapped.route.map((item) => item.trim())
       : undefined;
 
+  const recipientPreapprovalStatus: SwapRecipientPreapprovalStatus | undefined =
+    unwrapped.recipientPreapprovalStatus === "active" ||
+    unwrapped.recipientPreapprovalStatus === "missing" ||
+    unwrapped.recipientPreapprovalStatus === "unknown"
+      ? unwrapped.recipientPreapprovalStatus
+      : undefined;
+  const preapprovalRequired =
+    typeof unwrapped.preapprovalRequired === "boolean" ? unwrapped.preapprovalRequired : undefined;
+  const toInstrumentId = normalizeInstrumentId(
+    unwrapped.toInstrumentId ?? unwrapped.to_instrument_id,
+  );
+
   return {
     quoteId: typeof unwrapped.quoteId === "string" ? unwrapped.quoteId : "",
     fromAsset,
@@ -1027,11 +1077,17 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
     estimatedSeconds:
       typeof unwrapped.estimatedSeconds === "number" ? unwrapped.estimatedSeconds : undefined,
     ...(route && route.length > 0 ? { route } : {}),
+    ...(recipientPreapprovalStatus !== undefined ? { recipientPreapprovalStatus } : {}),
+    ...(preapprovalRequired !== undefined ? { preapprovalRequired } : {}),
+    ...(toInstrumentId ? { toInstrumentId } : {}),
     fees: {
       edelRfqFeeAmount,
       edelRfqFeeBps,
       networkFeeAmount,
       networkFeeAsset,
+      ...(preapprovalNetworkFeeAtoms !== undefined
+        ? { preapprovalNetworkFeeAtoms, preapprovalNetworkFeeAmount }
+        : {}),
       integratorFeeAmount,
       integratorFeeBps,
     },
@@ -1066,6 +1122,14 @@ function normalizeSwapFeeBreakdown(
     (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
   const networkFeeAmount =
     typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms, feeDecimals) : "0";
+  const preapprovalNetworkFeeAtoms =
+    typeof fb.preapprovalNetworkFeeAtoms === "string" && /^\d+$/.test(fb.preapprovalNetworkFeeAtoms)
+      ? fb.preapprovalNetworkFeeAtoms
+      : undefined;
+  const preapprovalNetworkFeeAmount =
+    preapprovalNetworkFeeAtoms !== undefined
+      ? atomsToDecimal(preapprovalNetworkFeeAtoms, feeDecimals)
+      : undefined;
   const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : fallbackAsset;
   const integratorFeeAmount =
     typeof fb.integratorFeeAtoms === "string"
@@ -1078,6 +1142,9 @@ function normalizeSwapFeeBreakdown(
     edelRfqFeeBps,
     networkFeeAmount,
     networkFeeAsset,
+    ...(preapprovalNetworkFeeAtoms !== undefined
+      ? { preapprovalNetworkFeeAtoms, preapprovalNetworkFeeAmount }
+      : {}),
     integratorFeeAmount,
     integratorFeeBps,
   };

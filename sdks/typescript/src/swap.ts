@@ -87,6 +87,8 @@ export interface SwapPair {
   active: boolean;
 }
 
+export type SwapRecipientPreapprovalStatus = "active" | "missing" | "unknown";
+
 export interface SwapQuoteRequest {
   fromAsset: string;
   toAsset: string;
@@ -103,6 +105,10 @@ export interface SwapQuoteRequest {
   /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string;
   integratorFeeBps?: number;
+  /** Optional Canton Party ID of the sender requesting the quote. */
+  senderPartyId?: string;
+  /** Optional Canton Party ID of the recipient for TransferPreapproval verification. */
+  recipientPartyId?: string;
   recipientAddress?: string;
 }
 
@@ -111,6 +117,10 @@ export interface SwapFeeBreakdown {
   edelRfqFeeBps: number;
   networkFeeAmount: string;
   networkFeeAsset: string;
+  /** Optional one-time Canton pre-approval traffic fee included inside `networkFeeAmount` (decimal string). */
+  preapprovalNetworkFeeAmount?: string;
+  /** Optional raw one-time Canton pre-approval traffic fee in atomic units. */
+  preapprovalNetworkFeeAtoms?: string;
   integratorFeeAmount: string;
   integratorFeeBps: number;
   totalFeeUsd?: string;
@@ -133,6 +143,12 @@ export interface SwapQuote {
   estimatedSeconds?: number;
   /** Asset hop route for the swap (e.g. ["CC", "USDCx", "ANTe"] for a 2-hop cross-asset swap). */
   route?: string[];
+  /** Live TransferPreapproval status for `recipientPartyId` on `toAsset` when checked. */
+  recipientPreapprovalStatus?: SwapRecipientPreapprovalStatus;
+  /** True when the recipient does not yet have direct TransferPreapproval for `toAsset`. */
+  preapprovalRequired?: boolean;
+  /** Optional CIP-56 instrument identifier for `toAsset` returned when pre-approval setup is needed. */
+  toInstrumentId?: SwapInstrumentId;
   fees: SwapFeeBreakdown;
   /** Epoch milliseconds when the backend generated this quote. */
   quotedAtEpochMs?: number;
@@ -200,6 +216,8 @@ export interface PrepareSwapPreapprovalResponse {
   supported: boolean;
   /** True when the party already has an active TransferPreapproval for the asset. */
   alreadyPreapproved?: boolean;
+  /** Raw backend alias indicating the TransferPreapproval is already active. */
+  alreadyActive?: boolean;
   /** Canton DAML transaction payload to submit via the user's wallet when supported. */
   transactionPayload?: SwapTransactionPayload | null;
   /** Human-readable fallback instructions when 1-click submission is not supported. */
