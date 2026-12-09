@@ -31,11 +31,13 @@ import {
   findValidCounterpartAsset,
   formatBps,
   formatPartyId,
+  formatWalletBalance,
   getIsolatedWidgetCss,
   getStepState,
   getSwapRailProgress,
   getTokenDisplayName,
   getTokenMonogram,
+  getWalletAdapterFamilyKey,
   hasActivePair,
   hasSwapRoute,
   isValidCantonPartyId,
@@ -43,9 +45,11 @@ import {
   KNOWN_TOKEN_LOGO_SYMBOLS,
   LoopWalletNotFoundError,
   MAINNET_SPOT_LOGO_URLS,
+  normalizeDecimalInput,
   normalizeWidgetErrorMessage,
   parseCustomSlippagePercent,
   recalculateQuoteWithLiveRate,
+  resolveAvailableWalletAdapters,
   resolveInitialSlippageBps,
   resolveSpotMarketForPair,
   resolveSwapRoute,
@@ -202,7 +206,7 @@ describe("@edel-finance/swap-widget", () => {
     expect(htmlCustom).toContain('data-slippage-bps="100" data-active="false"');
   });
 
-  test("renders single Sign in Supa Wallet CTA for awaiting_lock orders and wires submitSwapOrder via EdelClient", async () => {
+  test("renders single Sign in Supanova CTA for awaiting_lock orders and wires submitSwapOrder via EdelClient", async () => {
     const awaitingOrder: SwapOrder = {
       ...SAMPLE_ORDER,
       status: "awaiting_lock",
@@ -216,7 +220,7 @@ describe("@edel-finance/swap-widget", () => {
       />,
     );
     expect(htmlAwaiting).toContain('data-testid="swap-primary-cta"');
-    expect(htmlAwaiting).toContain(">Sign in Supa Wallet</button>");
+    expect(htmlAwaiting).toContain(">Sign in Supanova</button>");
     expect(htmlAwaiting).toContain('data-testid="swap-status-caption"');
     expect(htmlAwaiting).not.toContain('data-testid="submit-swap-order-btn"');
     expect(htmlAwaiting).not.toContain('data-testid="swap-status-tracker"');
@@ -696,9 +700,9 @@ describe("@edel-finance/swap-widget", () => {
     }
   });
 
-  test("connects Supa Wallet, advances single CTA + 4-step rail through Swap -> Sign -> Settled -> Swap again, and configures built-in Supa Wallet", async () => {
+  test("connects Supa Wallet, advances single CTA + 4-step rail through Swap -> Sign -> Settled -> Swap again, and configures built-in Supanova", async () => {
     const defaultAdapter = createSupaWalletAdapter();
-    expect(defaultAdapter.name).toBe("Supa Wallet");
+    expect(defaultAdapter.name).toBe("Supanova");
     expect(defaultAdapter.subtitle).toBe("Canton Wallet");
     expect(defaultAdapter.supanovaOptions).toEqual({
       network: "canton:mainnet",
@@ -4399,7 +4403,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(sheet).not.toBeNull();
       const walletButtons = Array.from(sheet?.querySelectorAll("[data-wallet-name]") ?? []);
       expect(walletButtons.map((b) => b.getAttribute("data-wallet-name"))).toEqual([
-        "Supa Wallet",
+        "Supanova",
         "Loop",
       ]);
       expect(sheet?.textContent).toContain("Canton Wallet");
@@ -4753,6 +4757,325 @@ describe("@edel-finance/swap-widget", () => {
       expect(container.querySelector('[data-testid="quote-route-value"]')?.textContent).toBe(
         "ANTe → USDCx → CC",
       );
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("deduplicates Supanova / Supa Wallet adapters to strictly 2 wallets and supports replaceBuiltInAdapters", async () => {
+    const defaultSupa = createSupaWalletAdapter();
+    const defaultLoop: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      subtitle: "Five North Canton Wallet",
+      async connect() {
+        return { partyId: "loop::1220test" };
+      },
+    };
+    const hostSupanova: SwapWidgetWalletAdapter = {
+      name: "Supanova",
+      subtitle: "Canton Wallet",
+      async connect() {
+        return { partyId: "supanova::1220host" };
+      },
+    };
+    const hostLegacySupa: SwapWidgetWalletAdapter = {
+      name: "Supa Wallet",
+      subtitle: "Canton Wallet",
+      async connect() {
+        return { partyId: "supa::1220legacy" };
+      },
+    };
+    const hostLoop: SwapWidgetWalletAdapter = {
+      name: "Loop",
+      subtitle: "Five North Canton Wallet",
+      async connect() {
+        return { partyId: "loop::1220host" };
+      },
+    };
+
+    expect(getWalletAdapterFamilyKey(defaultSupa)).toBe("supanova");
+    expect(getWalletAdapterFamilyKey(hostSupanova)).toBe("supanova");
+    expect(getWalletAdapterFamilyKey(hostLegacySupa)).toBe("supanova");
+    expect(getWalletAdapterFamilyKey(hostLoop)).toBe("loop");
+
+    // Passing host [Supanova, Loop] replaces defaults cleanly -> strictly 2 wallets
+    const mergedHost = resolveAvailableWalletAdapters({
+      defaultSupaAdapter: defaultSupa,
+      defaultLoopAdapter: defaultLoop,
+      walletAdapters: [hostSupanova, hostLoop],
+    });
+    expect(mergedHost.map((a) => a.name)).toEqual(["Supanova", "Loop"]);
+    expect(mergedHost[0]).toBe(hostSupanova);
+    expect(mergedHost[1]).toBe(hostLoop);
+
+    // Even if both "Supa Wallet" and "Supanova" are passed, they collapse into 1 entry
+    const dedupedMixed = resolveAvailableWalletAdapters({
+      defaultSupaAdapter: defaultSupa,
+      defaultLoopAdapter: defaultLoop,
+      walletAdapters: [hostLegacySupa, hostSupanova, hostLoop],
+    });
+    expect(dedupedMixed.map((a) => a.name)).toEqual(["Supanova", "Loop"]);
+
+    // replaceBuiltInAdapters keeps only host-provided adapters
+    const replaced = resolveAvailableWalletAdapters({
+      defaultSupaAdapter: defaultSupa,
+      defaultLoopAdapter: defaultLoop,
+      walletAdapters: [hostSupanova],
+      replaceBuiltInAdapters: true,
+    });
+    expect(replaced.map((a) => a.name)).toEqual(["Supanova"]);
+
+    // Verify rendered Connect Wallet sheet shows strictly 2 wallets (Supanova + Loop)
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => SAMPLE_QUOTE,
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapters={[hostSupanova, hostLoop]}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={SAMPLE_QUOTE}
+          />,
+        );
+      });
+
+      const cta = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        cta?.click();
+      });
+
+      const sheet = container.querySelector('[data-testid="wallet-connect-sheet"]');
+      const buttons = Array.from(sheet?.querySelectorAll("[data-wallet-name]") ?? []);
+      expect(buttons.map((b) => b.getAttribute("data-wallet-name"))).toEqual(["Supanova", "Loop"]);
+      expect(sheet?.textContent).not.toContain("Supa Wallet");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("TokenOnChainLogo embeds self-contained inline badge positioning styles for standalone rendering", () => {
+    const html = renderToStaticMarkup(
+      <TokenOnChainLogo
+        symbol="ANTe"
+        size={32}
+        logoUrl="https://cdn.edel.finance/logos/ante.png"
+      />,
+    );
+    expect(html).toContain('class="edel-sw-on-chain"');
+    expect(html).toContain("position:relative");
+    expect(html).toContain("display:inline-flex");
+    expect(html).toContain('class="edel-sw-on-chain-badge"');
+    expect(html).toContain("position:absolute");
+    expect(html).toContain("right:-2px");
+    expect(html).toContain("bottom:-2px");
+    expect(html).toContain('src="https://cdn.edel.finance/logos/ante.png"');
+    expect(html).toContain('data-chain-badge="canton"');
+  });
+
+  test("normalizes comma decimal input (0,0045 -> 0.0045), preserves small balance precision, and refreshes balances on balanceRefreshTrigger", async () => {
+    expect(normalizeDecimalInput("0,0045")).toBe("0.0045");
+    expect(normalizeDecimalInput("0,058")).toBe("0.058");
+    expect(normalizeDecimalInput(",5")).toBe(".5");
+    expect(normalizeDecimalInput("10,")).toBe("10.");
+    expect(normalizeDecimalInput("1,234.56")).toBe("1234.56");
+    expect(normalizeDecimalInput("0.0045,")).toBe("0.0045");
+    expect(parseCustomSlippagePercent("1,5")).toBe(150);
+
+    expect(formatWalletBalance("0.058")).toBe("0.058");
+    expect(formatWalletBalance("0.0580000000")).toBe("0.058");
+    expect(formatWalletBalance("0.0045")).toBe("0.0045");
+    expect(formatWalletBalance("0.0045000000")).toBe("0.0045");
+    expect(formatWalletBalance("0.00000045")).toBe("0.00000045");
+    expect(formatWalletBalance("0.0000000001")).toBe("0.0000000001");
+    expect(formatWalletBalance("4.5e-7")).toBe("0.00000045");
+    expect(formatWalletBalance("1e-12")).toBe("0.000000000001");
+    expect(formatWalletBalance("0")).toBe("0");
+
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const requestedAmounts: string[] = [];
+    let balanceFetchCount = 0;
+    const balanceAdapter: SwapWidgetWalletAdapter = {
+      name: "Supanova",
+      subtitle: "Canton Wallet",
+      async connect() {
+        return { partyId: "supanova::1220test" };
+      },
+      async getBalances() {
+        balanceFetchCount += 1;
+        return balanceFetchCount === 1
+          ? { QQQe: "0", ANTe: "0.0580000000" }
+          : { QQQe: "0.0045000000", ANTe: "0.0580000000" };
+      },
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [
+        {
+          id: "QQQe-USDCx",
+          symbol: "QQQe/USDCx",
+          base: "QQQe",
+          quote: "USDCx",
+          spot: true,
+          active: true,
+          last: 500,
+        },
+      ],
+      getSwapQuote: async (params: { fromAmount: string }) => {
+        requestedAmounts.push(params.fromAmount);
+        return {
+          ...SAMPLE_QUOTE,
+          fromAsset: "QQQe",
+          toAsset: "USDCx",
+          fromAmount: params.fromAmount,
+          toAmount: String(Number(params.fromAmount) * 500),
+          rate: "500",
+        };
+      },
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={balanceAdapter}
+            connectedPartyId="supanova::1220test"
+            defaultFrom="QQQe"
+            defaultTo="USDCx"
+            balanceRefreshTrigger={0}
+          />,
+        );
+      });
+
+      expect(container.querySelector('[data-testid="from-asset-balance"]')?.textContent).toBe(
+        "Balance: 0",
+      );
+
+      // Increment balanceRefreshTrigger (e.g. after accepting pending transfer) -> displays 0.0045 QQQe
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={balanceAdapter}
+            connectedPartyId="supanova::1220test"
+            defaultFrom="QQQe"
+            defaultTo="USDCx"
+            balanceRefreshTrigger={1}
+          />,
+        );
+      });
+
+      expect(balanceFetchCount).toBe(2);
+      expect(container.querySelector('[data-testid="from-asset-balance"]')?.textContent).toBe(
+        "Balance: 0.0045",
+      );
+
+      const fireInputChange = (el: HTMLInputElement | null, nextVal: string) => {
+        expect(el).not.toBeNull();
+        if (!el) return;
+        const reactPropsKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+        expect(reactPropsKey).toBeDefined();
+        const props = (
+          el as unknown as Record<string, { onChange?: (e: { target: { value: string } }) => void }>
+        )[reactPropsKey as string];
+        props?.onChange?.({ target: { value: nextVal } });
+      };
+
+      // Type European comma decimal "0,0045" -> normalizes immediately to "0.0045" and computes USD + quote
+      const fromInput = container.querySelector(
+        'input[aria-label="From amount"]',
+      ) as HTMLInputElement | null;
+      await act(async () => {
+        fireInputChange(fromInput, "0,0045");
+      });
+
+      expect(fromInput?.value).toBe("0.0045");
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "~$2.25",
+      );
+
+      // Type comma decimal "1,5" in custom slippage -> updates to 150 bps (1.50%)
+      const slippageInput = container.querySelector(
+        'input[aria-label="Custom slippage percent"]',
+      ) as HTMLInputElement | null;
+      await act(async () => {
+        fireInputChange(slippageInput, "1,5");
+      });
+      expect(slippageInput?.value).toBe("1.5");
+      expect(container.querySelector(".edel-sw-root")?.getAttribute("data-max-slippage-bps")).toBe(
+        "150",
+      );
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 360));
+      });
+      expect(requestedAmounts).toContain("0.0045");
     } finally {
       await act(async () => {
         root.unmount();

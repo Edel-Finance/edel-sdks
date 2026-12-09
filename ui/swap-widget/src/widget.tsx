@@ -122,11 +122,26 @@ export function resolveInitialSlippageBps(bps?: number): number {
 }
 
 /**
- * Parse a user-entered custom slippage percentage string (e.g. "1.5" -> 150 bps).
+ * Normalize a user-typed decimal string so comma decimal separators (e.g. "0,0045" on
+ * European keyboards) behave identically to dot decimals ("0.0045"). Preserves pasted
+ * US thousands grouping (e.g. "1,234.56" -> "1234.56") and collapses extra dots.
+ */
+export function normalizeDecimalInput(raw: string): string {
+  if (/^\d{1,3}(?:,\d{3})+\.\d*$/.test(raw.trim())) {
+    return raw.trim().replace(/,/g, "");
+  }
+  const replaced = raw.replace(/,/g, ".");
+  const firstDot = replaced.indexOf(".");
+  if (firstDot === -1) return replaced;
+  return `${replaced.slice(0, firstDot + 1)}${replaced.slice(firstDot + 1).replace(/\./g, "")}`;
+}
+
+/**
+ * Parse a user-entered custom slippage percentage string (e.g. "1.5" or "1,5" -> 150 bps).
  * Returns null if the input is outside 0.01%..50.00% (1..5000 bps).
  */
 export function parseCustomSlippagePercent(raw: string): number | null {
-  const trimmed = raw.trim();
+  const trimmed = normalizeDecimalInput(raw).trim();
   if (!trimmed) return null;
   const pct = Number(trimmed);
   if (!Number.isFinite(pct) || pct <= 0) return null;
@@ -232,16 +247,20 @@ export interface EdelSwapWidgetProps {
   ctaLabel?: string;
   /** Custom label for the disconnected Connect Wallet CTA button. Defaults to "Connect Wallet". */
   connectLabel?: string;
-  /** Optional custom wallet adapter (defaults to built-in Supa Wallet connector). */
+  /** Optional custom wallet adapter (defaults to built-in Supanova connector). */
   walletAdapter?: SwapWidgetWalletAdapter;
   /** Optional list of wallet adapters shown in the inline Connect Wallet sheet. */
   walletAdapters?: readonly SwapWidgetWalletAdapter[];
-  /** Optional Supanova Connect project ID for the built-in Supa Wallet adapter. Defaults to "project_id_edel_swaps". */
+  /** When true and `walletAdapters` is non-empty, use only the host-provided adapters instead of merging with built-ins. */
+  replaceBuiltInAdapters?: boolean;
+  /** Optional Supanova Connect project ID for the built-in Supanova adapter. Defaults to `DEFAULT_SUPANOVA_PROJECT_ID`. */
   supanovaProjectId?: string;
-  /** Optional custom Supanova Connect gateway URL for the built-in Supa Wallet adapter. */
+  /** Optional custom Supanova Connect gateway URL for the built-in Supanova adapter. */
   supanovaGatewayUrl?: string;
   /** Optional already-connected Canton party ID supplied by the host application. */
   connectedPartyId?: string;
+  /** Optional host-controlled counter; increment to refresh wallet balances in place without remounting the widget. */
+  balanceRefreshTrigger?: number;
   /** Callback fired when the built-in wallet connects. */
   onWalletConnect?: (account: SwapWidgetWalletAccount) => void;
   /** Callback fired when the wallet disconnects. */
@@ -661,7 +680,7 @@ function lookupWalletBalance(
   return "0";
 }
 
-function formatWalletBalance(raw: string): string {
+export function formatWalletBalance(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "0";
   const num = Number(trimmed);
@@ -670,14 +689,16 @@ function formatWalletBalance(raw: string): string {
     const [wholeRaw, fracRaw = ""] = trimmed.split(".");
     const whole = wholeRaw.replace(/^0+(?=\d)/, "") || "0";
     // Always preserve full positive precision (up to 10 Canton decimals) so small
-    // non-zero balances like 0.0045 or 0.00000045 never display as "0".
+    // non-zero balances like 0.058, 0.0045, or 0.00000045 never display as "0".
     const frac = fracRaw.slice(0, 10).replace(/0+$/, "");
     if (frac) return `${whole}.${frac}`;
     if (whole !== "0") return whole;
     const fullFrac = fracRaw.replace(/0+$/, "");
     return fullFrac ? `0.${fullFrac}` : "0";
   }
-  return num.toFixed(10).replace(/\.?0+$/, "") || "0";
+  const fixed = num.toFixed(10).replace(/\.?0+$/, "");
+  if (fixed && fixed !== "0") return fixed;
+  return num.toFixed(18).replace(/\.?0+$/, "") || trimmed;
 }
 
 export interface ResolvedSpotMarket {
@@ -1183,6 +1204,89 @@ function TokenDropdown({
   );
 }
 
+/**
+ * Canonical deduplication family key for Canton wallet adapters so aliases such as
+ * "Supa Wallet" and "Supanova" (or `SupaWalletAdapter` instances) never appear twice.
+ */
+export function getWalletAdapterFamilyKey(adapter: SwapWidgetWalletAdapter): string {
+  const lower = adapter.name.trim().toLowerCase();
+  if (
+    lower === "supanova" ||
+    lower === "supa wallet" ||
+    lower === "supa" ||
+    lower.includes("supanova") ||
+    lower.includes("supa wallet") ||
+    "supanovaOptions" in adapter ||
+    ("wallet" in adapter &&
+      typeof (adapter as { getIncomingTransfers?: unknown }).getIncomingTransfers === "function")
+  ) {
+    return "supanova";
+  }
+  if (lower === "loop" || lower === "loop wallet") {
+    return "loop";
+  }
+  return lower;
+}
+
+/**
+ * Resolve and deduplicate the wallet adapters shown in the Connect Wallet sheet.
+ * Ensures built-in Supanova and host-provided Supanova / Supa Wallet adapters
+ * collapse into a single entry rather than showing duplicate wallet rows.
+ */
+export function resolveAvailableWalletAdapters(params: {
+  readonly defaultSupaAdapter: SwapWidgetWalletAdapter;
+  readonly defaultLoopAdapter: SwapWidgetWalletAdapter;
+  readonly walletAdapter?: SwapWidgetWalletAdapter;
+  readonly walletAdapters?: readonly SwapWidgetWalletAdapter[];
+  readonly replaceBuiltInAdapters?: boolean;
+}): readonly SwapWidgetWalletAdapter[] {
+  const {
+    defaultSupaAdapter,
+    defaultLoopAdapter,
+    walletAdapter,
+    walletAdapters,
+    replaceBuiltInAdapters = false,
+  } = params;
+
+  const dedupeInsert = (
+    list: SwapWidgetWalletAdapter[],
+    candidate: SwapWidgetWalletAdapter,
+  ): void => {
+    const familyKey = getWalletAdapterFamilyKey(candidate);
+    const idx = list.findIndex((a) => getWalletAdapterFamilyKey(a) === familyKey);
+    if (idx >= 0) {
+      list[idx] = candidate;
+    } else {
+      list.push(candidate);
+    }
+  };
+
+  if (replaceBuiltInAdapters && walletAdapters && walletAdapters.length > 0) {
+    const result: SwapWidgetWalletAdapter[] = [];
+    for (const custom of walletAdapters) {
+      dedupeInsert(result, custom);
+    }
+    return result;
+  }
+
+  const defaults: SwapWidgetWalletAdapter[] =
+    walletAdapter && (!walletAdapters || walletAdapters.length === 0)
+      ? getWalletAdapterFamilyKey(walletAdapter) === "loop"
+        ? [defaultSupaAdapter, walletAdapter]
+        : [walletAdapter, defaultLoopAdapter]
+      : [defaultSupaAdapter, defaultLoopAdapter];
+
+  if (!walletAdapters || walletAdapters.length === 0) {
+    return defaults;
+  }
+
+  const merged: SwapWidgetWalletAdapter[] = [...defaults];
+  for (const custom of walletAdapters) {
+    dedupeInsert(merged, custom);
+  }
+  return merged;
+}
+
 function getWalletAdapterSubtitle(adapter: SwapWidgetWalletAdapter): string {
   const custom = adapter.subtitle?.trim();
   if (custom) return custom;
@@ -1278,9 +1382,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     connectLabel,
     walletAdapter,
     walletAdapters,
+    replaceBuiltInAdapters = false,
     supanovaProjectId,
     supanovaGatewayUrl,
     connectedPartyId,
+    balanceRefreshTrigger = 0,
     onWalletConnect,
     onWalletDisconnect,
     client: providedClient,
@@ -1374,31 +1480,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     [network, supanovaProjectId, supanovaGatewayUrl],
   );
   const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
-  const availableAdapters = useMemo<readonly SwapWidgetWalletAdapter[]>(() => {
-    const defaults: SwapWidgetWalletAdapter[] = walletAdapter
-      ? walletAdapter.name.toLowerCase().includes("loop")
-        ? [defaultSupaAdapter, walletAdapter]
-        : [walletAdapter, defaultLoopAdapter]
-      : [defaultSupaAdapter, defaultLoopAdapter];
-
-    if (!walletAdapters || walletAdapters.length === 0) {
-      return defaults;
-    }
-
-    const existingNames = new Set(defaults.map((a) => a.name.trim().toLowerCase()));
-    const merged: SwapWidgetWalletAdapter[] = [...defaults];
-    for (const custom of walletAdapters) {
-      const key = custom.name.trim().toLowerCase();
-      const idx = merged.findIndex((a) => a.name.trim().toLowerCase() === key);
-      if (idx >= 0) {
-        merged[idx] = custom;
-      } else if (!existingNames.has(key)) {
-        existingNames.add(key);
-        merged.push(custom);
-      }
-    }
-    return merged;
-  }, [walletAdapters, walletAdapter, defaultSupaAdapter, defaultLoopAdapter]);
+  const availableAdapters = useMemo<readonly SwapWidgetWalletAdapter[]>(
+    () =>
+      resolveAvailableWalletAdapters({
+        defaultSupaAdapter,
+        defaultLoopAdapter,
+        walletAdapter,
+        walletAdapters,
+        replaceBuiltInAdapters,
+      }),
+    [walletAdapters, walletAdapter, replaceBuiltInAdapters, defaultSupaAdapter, defaultLoopAdapter],
+  );
 
   const effectiveAdapter = useMemo(() => {
     if (selectedAdapter && availableAdapters.includes(selectedAdapter)) {
@@ -1409,7 +1501,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     }
     return availableAdapters[0] ?? defaultSupaAdapter;
   }, [selectedAdapter, walletAdapter, availableAdapters, defaultSupaAdapter]);
-  const walletName = effectiveAdapter.name || "Supa Wallet";
+  const walletName = effectiveAdapter.name || "Supanova";
   const activePartyId = connectedPartyId?.trim() || internalPartyId;
   const isWalletConnected = Boolean(activePartyId);
   const canDisconnectWallet = Boolean(
@@ -1421,9 +1513,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     normalizedCustomReceiver && normalizedCustomReceiver !== (activePartyId?.trim() ?? ""),
   );
 
-  // Fetch wallet balances on connect, asset switch, and after settlement; clear on disconnect
+  // Fetch wallet balances on connect, asset switch, host trigger, and after settlement; clear on disconnect
   useEffect(() => {
     void balanceRefreshNonce;
+    void balanceRefreshTrigger;
     void fromAsset;
     if (!isWalletConnected || !activePartyId) {
       setWalletBalances(null);
@@ -1442,13 +1535,20 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       })
       .catch(() => {
         if (cancelled) return;
-        setWalletBalances({});
+        setWalletBalances(null);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [isWalletConnected, activePartyId, effectiveAdapter, balanceRefreshNonce, fromAsset]);
+  }, [
+    isWalletConnected,
+    activePartyId,
+    effectiveAdapter,
+    balanceRefreshNonce,
+    balanceRefreshTrigger,
+    fromAsset,
+  ]);
 
   // Sync custom recipient when host updates the receiverPartyId prop
   useEffect(() => {
@@ -2168,9 +2268,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   };
 
   const handleCustomSlippageChange = (raw: string) => {
+    const normalized = normalizeDecimalInput(raw);
     setCustomMode(true);
-    setCustomSlippageInput(raw);
-    const parsed = parseCustomSlippagePercent(raw);
+    setCustomSlippageInput(normalized);
+    const parsed = parseCustomSlippagePercent(normalized);
     if (parsed !== null) {
       setMaxSlippageBps(parsed);
       onSlippageChange?.(parsed);
@@ -2206,7 +2307,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         setWalletError({
           message: e.message,
           installUrl: err.installUrl,
-          installLabel: "Install Supa Wallet",
+          installLabel: "Install Supanova",
         });
       } else if (err instanceof LoopWalletNotFoundError) {
         setWalletError({
@@ -2371,7 +2472,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           setWalletError({
             message: e.message,
             installUrl: err.installUrl,
-            installLabel: "Install Supa Wallet",
+            installLabel: "Install Supanova",
           });
           onError?.(e);
         } else if (err instanceof LoopWalletNotFoundError) {
@@ -3079,7 +3180,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     inputMode="decimal"
                     value={fromAmount}
                     onChange={(e) => {
-                      setFromAmount(e.target.value);
+                      setFromAmount(normalizeDecimalInput(e.target.value));
                       setWalletError(null);
                     }}
                     placeholder="0"

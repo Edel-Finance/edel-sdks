@@ -91,7 +91,7 @@ export interface SwapWidgetSubmitTransactionOptions {
 }
 
 export interface SwapWidgetWalletAdapter {
-  /** Display name shown in the wallet picker and sign CTA (e.g. "Supa Wallet"). */
+  /** Display name shown in the wallet picker and sign CTA (e.g. "Supanova"). */
   readonly name: string;
   /** Optional subtitle shown in the Connect Wallet sheet (e.g. "Canton Wallet"). */
   readonly subtitle?: string;
@@ -118,7 +118,7 @@ export class SupaWalletNotFoundError extends Error {
   readonly installUrl = SUPA_WALLET_INSTALL_URL;
 
   constructor() {
-    super("Supa Wallet not detected. Install Supa Wallet at https://supanova.app to sign swaps.");
+    super("Supanova not detected. Install Supanova at https://supanova.app to sign swaps.");
     this.name = "SupaWalletNotFoundError";
   }
 }
@@ -244,7 +244,7 @@ function isUnsupportedRpcMethodError(err: unknown): boolean {
  */
 export async function connectCip103Provider(
   provider: InjectedCantonProvider,
-  walletLabel = "Supa Wallet",
+  walletLabel = "Supanova",
 ): Promise<SwapWidgetWalletAccount> {
   if (typeof provider.connect === "function") {
     const res = await provider.connect();
@@ -570,7 +570,7 @@ export interface SupaWalletAdapterOptions {
   readonly projectId?: string;
   /** Optional custom Supanova Connect gateway URL. */
   readonly gatewayUrl?: string;
-  /** Optional display name override. Defaults to "Supa Wallet". */
+  /** Optional display name override. Defaults to "Supanova". */
   readonly name?: string;
   /** Optional pre-created `SupaWallet` instance (useful for tests or shared instances). */
   readonly wallet?: SupaWallet;
@@ -666,12 +666,12 @@ export function resolveSupaTransferInstrument(
   }
 
   throw new Error(
-    `Supa Wallet requires an explicit instrumentId for unsupported asset "${instructions.fromAsset}".`,
+    `Supanova requires an explicit instrumentId for unsupported asset "${instructions.fromAsset}".`,
   );
 }
 
 /**
- * Built-in Supa Wallet connector backed natively by `@edel-finance/supanova-connect`.
+ * Built-in Supanova connector backed natively by `@edel-finance/supanova-connect`.
  *
  * Popup methods (`connect`, `signAllocation`, `submitTransaction`, `signMessage`,
  * `respondToTransfer`, `setupPreapproval`) invoke the underlying SDK synchronously
@@ -680,7 +680,7 @@ export function resolveSupaTransferInstrument(
 export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}): SupaWalletAdapter {
   const supanovaOptions = resolveSupaWalletOptions(options);
   const wallet = options.wallet ?? (options.createWallet ?? createSupaWallet)(supanovaOptions);
-  const name = readTrimmedString(options.name) ?? "Supa Wallet";
+  const name = readTrimmedString(options.name) ?? "Supanova";
 
   let cachedAccount: Wallet | null = null;
 
@@ -694,7 +694,7 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
     async connect(): Promise<SwapWidgetWalletAccount> {
       const connection = await wallet.connect();
       if (!connection.isConnected) {
-        throw new Error(connection.reason ?? "Supa Wallet session was not established.");
+        throw new Error(connection.reason ?? "Supanova session was not established.");
       }
       const account = await wallet.getPrimaryAccount();
       cachedAccount = account;

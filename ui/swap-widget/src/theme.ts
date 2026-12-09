@@ -115,6 +115,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   return `
 .edel-sw-root {
   all: initial;
+  --edel-sw-card-bg: ${t.cardBg};
   position: relative;
   display: grid;
   gap: 12px;
@@ -641,10 +642,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-on-chain-badge {
   position: absolute;
-  right: -3px;
-  bottom: -3px;
-  display: grid;
-  place-items: center;
+  right: -2px;
+  bottom: -2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 50%;
   background: ${t.cardBg};
 }

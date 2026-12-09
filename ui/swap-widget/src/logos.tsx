@@ -272,15 +272,19 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
         focusable="false"
         data-token-logo={symbol}
       >
-        <circle cx="16" cy="16" r="16" fill="#76B900" />
-        <path
-          d="M7.5 16.2C9.6 12.2 13.1 10 17.2 10C20.9 10 23.6 12.1 24.9 15.2C23.1 18.7 19.8 21 15.9 21C13 21 10.6 19.6 9.2 17.4C10.9 15.1 13.4 13.8 16.4 13.8C18.8 13.8 20.6 15 21.5 16.8C20.1 18.1 18.3 18.8 16.2 18.8C14.3 18.8 12.8 18 11.9 16.8"
-          stroke="#FFFFFF"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="16.4" cy="16.2" r="2" fill="#FFFFFF" />
+        <circle cx="16" cy="16" r="15.25" fill="#0F2E22" stroke="#2A5241" strokeWidth="1.5" />
+        <text
+          x="16"
+          y="19.8"
+          textAnchor="middle"
+          fill="#8BFBD5"
+          fontSize="8.5"
+          fontWeight="800"
+          fontFamily="-apple-system, BlinkMacSystemFont, Inter, sans-serif"
+          letterSpacing="-0.3"
+        >
+          NVDA
+        </text>
       </svg>
     );
   }
@@ -298,17 +302,19 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
         focusable="false"
         data-token-logo={symbol}
       >
-        <circle cx="16" cy="16" r="16" fill="#1E3A8A" />
-        <rect x="8.5" y="18" width="3.4" height="6" rx="1" fill="#93C5FD" />
-        <rect x="14.3" y="14" width="3.4" height="10" rx="1" fill="#FFFFFF" />
-        <rect x="20.1" y="9.5" width="3.4" height="14.5" rx="1" fill="#52E0A8" />
-        <path
-          d="M8.5 14.5L14.5 11.2L22 7.8"
-          stroke="#FFFFFF"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <circle cx="16" cy="16" r="15.25" fill="#0F2E22" stroke="#2A5241" strokeWidth="1.5" />
+        <text
+          x="16"
+          y="19.8"
+          textAnchor="middle"
+          fill="#8BFBD5"
+          fontSize="9.5"
+          fontWeight="800"
+          fontFamily="-apple-system, BlinkMacSystemFont, Inter, sans-serif"
+          letterSpacing="-0.2"
+        >
+          SPY
+        </text>
       </svg>
     );
   }
@@ -326,9 +332,19 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
         focusable="false"
         data-token-logo={symbol}
       >
-        <circle cx="16" cy="16" r="16" fill="#0090DA" />
-        <circle cx="15.5" cy="15.5" r="6.8" stroke="#FFFFFF" strokeWidth="2.6" />
-        <path d="M18.8 18.8L23.2 23.2" stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" />
+        <circle cx="16" cy="16" r="15.25" fill="#0F2E22" stroke="#2A5241" strokeWidth="1.5" />
+        <text
+          x="16"
+          y="19.8"
+          textAnchor="middle"
+          fill="#8BFBD5"
+          fontSize="9.5"
+          fontWeight="800"
+          fontFamily="-apple-system, BlinkMacSystemFont, Inter, sans-serif"
+          letterSpacing="-0.2"
+        >
+          QQQ
+        </text>
       </svg>
     );
   }
@@ -346,15 +362,19 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
         focusable="false"
         data-token-logo={symbol}
       >
-        <circle cx="16" cy="16" r="16" fill="#0F172A" />
-        <path d="M9.5 10.5L17.6 19.5" stroke="#E2E8F0" strokeWidth="2.3" strokeLinecap="round" />
-        <path
-          d="M8.5 22.2C12.2 16.4 17.6 12.2 24.4 9.6"
-          stroke="#FFFFFF"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
-        <circle cx="24.2" cy="9.7" r="1.4" fill="#52E0A8" />
+        <circle cx="16" cy="16" r="15.25" fill="#0F2E22" stroke="#2A5241" strokeWidth="1.5" />
+        <text
+          x="16"
+          y="19.8"
+          textAnchor="middle"
+          fill="#8BFBD5"
+          fontSize="8.5"
+          fontWeight="800"
+          fontFamily="-apple-system, BlinkMacSystemFont, Inter, sans-serif"
+          letterSpacing="-0.3"
+        >
+          SPCX
+        </text>
       </svg>
     );
   }
@@ -372,14 +392,19 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
         focusable="false"
         data-token-logo={symbol}
       >
-        <circle cx="16" cy="16" r="16" fill="#D97757" />
-        <path
-          d="M8.5 22.5L13.3 9.5H15.8L20.5 22.5M10.7 18H18.3M19.8 9.5L24.2 22.5"
-          stroke="#FFFFFF"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <circle cx="16" cy="16" r="15.25" fill="#0F2E22" stroke="#2A5241" strokeWidth="1.5" />
+        <text
+          x="16"
+          y="19.8"
+          textAnchor="middle"
+          fill="#8BFBD5"
+          fontSize="9.5"
+          fontWeight="800"
+          fontFamily="-apple-system, BlinkMacSystemFont, Inter, sans-serif"
+          letterSpacing="-0.2"
+        >
+          ANT
+        </text>
       </svg>
     );
   }
@@ -397,18 +422,18 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
         focusable="false"
         data-token-logo={symbol}
       >
-        <circle cx="16" cy="16" r="16" fill="#D92D20" />
+        <circle cx="16" cy="16" r="15.25" fill="#0F2E22" stroke="#2A5241" strokeWidth="1.5" />
         <text
           x="16"
-          y="20.5"
+          y="19.8"
           textAnchor="middle"
-          fill="#FFFFFF"
-          fontSize="12.5"
+          fill="#8BFBD5"
+          fontSize="8.5"
           fontWeight="800"
           fontFamily="-apple-system, BlinkMacSystemFont, Inter, sans-serif"
-          letterSpacing="-0.5"
+          letterSpacing="-0.3"
         >
-          T2
+          TTWO
         </text>
       </svg>
     );
@@ -558,9 +583,37 @@ export function TokenOnChainLogo({
   }
 
   return (
-    <span className="edel-sw-on-chain" style={{ width: size, height: size }} aria-hidden="true">
+    <span
+      className="edel-sw-on-chain"
+      style={{
+        position: "relative",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flex: "none",
+        width: size,
+        height: size,
+      }}
+      aria-hidden="true"
+    >
       <TokenLogo symbol={symbol} size={size} className={className} logoUrl={logoUrl} />
-      <span className="edel-sw-on-chain-badge" style={{ width: badge + 4, height: badge + 4 }}>
+      <span
+        className="edel-sw-on-chain-badge"
+        style={{
+          position: "absolute",
+          right: -2,
+          bottom: -2,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: badge + 4,
+          height: badge + 4,
+          borderRadius: "9999px",
+          background:
+            "var(--edel-sw-card-bg, var(--edel-surface-elevated, var(--edel-surface, #0e1312)))",
+          lineHeight: 0,
+        }}
+      >
         <CantonChainBadge size={badge} />
       </span>
     </span>
