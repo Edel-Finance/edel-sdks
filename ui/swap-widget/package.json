@@ -31,7 +31,8 @@
     "typecheck": "tsgo --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@edel-finance/sdk": "workspace:*"
+    "@edel-finance/sdk": "workspace:*",
+    "@edel-finance/supanova-connect": "^0.1.0"
   },
   "peerDependencies": {
     "@fivenorth/loop-sdk": "^0.18.0",

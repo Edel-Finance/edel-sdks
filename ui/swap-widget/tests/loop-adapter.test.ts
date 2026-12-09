@@ -11,7 +11,6 @@ import {
 } from "../src/adapters/loop.js";
 import { createSupaSdkWalletAdapter } from "../src/adapters/supa.js";
 import {
-  createSupaWalletAdapter,
   LOOP_WALLET_INSTALL_URL,
   LOOP_WALLET_LOGO_DATA_URI,
   LoopWalletNotFoundError,
@@ -925,7 +924,7 @@ describe("Supa Wallet CIP-103 & host-bridge adapter", () => {
     expect(res).toEqual({ updateId: "upd_bridge_1" });
   });
 
-  test("built-in createSupaWalletAdapter connects and executes prepareExecute via window.canton CIP-103", async () => {
+  test("createSupaSdkWalletAdapter connects and executes prepareExecute via window.canton CIP-103", async () => {
     const prevWindow = (globalThis as { window?: unknown }).window;
     const calls: string[] = [];
     (globalThis as { window?: unknown }).window = {
@@ -946,7 +945,7 @@ describe("Supa Wallet CIP-103 & host-bridge adapter", () => {
     };
 
     try {
-      const adapter = createSupaWalletAdapter();
+      const adapter = createSupaSdkWalletAdapter();
       const account = await adapter.connect();
       expect(account.partyId).toBe("supa::1220windowcanton");
       const res = await adapter.submitTransaction?.({

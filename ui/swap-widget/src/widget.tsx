@@ -173,6 +173,17 @@ function isRecipientPreapprovalRequiredError(err: unknown): boolean {
   return /TransferPreapproval/i.test(message);
 }
 
+function isQuoteExpiredError(err: unknown): boolean {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = String((err as { code?: unknown }).code ?? "").toLowerCase();
+    if (code === "quote_expired" || code === "swap_quote_expired") {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return /quote\s+(?:has\s+)?expired/i.test(message);
+}
+
 const INSUFFICIENT_LIQUIDITY_ERROR_PATTERN = /insufficient live spot order\s*book liquidity/i;
 
 export function normalizeWidgetErrorMessage(err: unknown, fallbackMessage?: string): string {
@@ -225,6 +236,10 @@ export interface EdelSwapWidgetProps {
   walletAdapter?: SwapWidgetWalletAdapter;
   /** Optional list of wallet adapters shown in the inline Connect Wallet sheet. */
   walletAdapters?: readonly SwapWidgetWalletAdapter[];
+  /** Optional Supanova Connect project ID for the built-in Supa Wallet adapter. Defaults to "project_id_edel_swaps". */
+  supanovaProjectId?: string;
+  /** Optional custom Supanova Connect gateway URL for the built-in Supa Wallet adapter. */
+  supanovaGatewayUrl?: string;
   /** Optional already-connected Canton party ID supplied by the host application. */
   connectedPartyId?: string;
   /** Callback fired when the built-in wallet connects. */
@@ -1106,7 +1121,7 @@ function getWalletAdapterSubtitle(adapter: SwapWidgetWalletAdapter): string {
   if (custom) return custom;
   const lower = adapter.name.toLowerCase();
   if (lower.includes("supa")) {
-    return "Canton & Multi-Chain";
+    return "Canton Wallet";
   }
   if (lower.includes("loop")) {
     return "Five North Canton Wallet";
@@ -1196,6 +1211,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     connectLabel,
     walletAdapter,
     walletAdapters,
+    supanovaProjectId,
+    supanovaGatewayUrl,
     connectedPartyId,
     onWalletConnect,
     onWalletDisconnect,
@@ -1280,7 +1297,15 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, []);
 
-  const defaultSupaAdapter = useMemo(() => createSupaWalletAdapter(), []);
+  const defaultSupaAdapter = useMemo(
+    () =>
+      createSupaWalletAdapter({
+        network,
+        projectId: supanovaProjectId,
+        gatewayUrl: supanovaGatewayUrl,
+      }),
+    [network, supanovaProjectId, supanovaGatewayUrl],
+  );
   const defaultLoopAdapter = useMemo(() => createLoopWalletAdapter(), []);
   const availableAdapters = useMemo<readonly SwapWidgetWalletAdapter[]>(() => {
     const defaults: SwapWidgetWalletAdapter[] = walletAdapter
@@ -1791,11 +1816,18 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, [client, order, fromAsset, toAsset, spotMarketId, spotMarketInverted]);
 
-  // Countdown firm-quote TTL (20s window) ONLY during Review / Sign step
+  // Animate quote / firm-order TTL loading bar locally (no REST polling)
   useEffect(() => {
-    if (!isFirmReviewOrder) return;
-    const expiryMs = order?.expiresAtEpochMs ?? quote?.expiresAtEpochMs;
-    if (!expiryMs) return;
+    const isTerminalOrder =
+      order !== null &&
+      (order.status === "settled" ||
+        order.status === "failed" ||
+        order.status === "expired" ||
+        order.status === "refunded");
+    const expiryMs = isFirmReviewOrder
+      ? (order?.expiresAtEpochMs ?? quote?.expiresAtEpochMs)
+      : quote?.expiresAtEpochMs;
+    if (!expiryMs || isTerminalOrder) return;
     const tick = () => {
       const secs = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
       setRemainingSec(secs);
@@ -1803,7 +1835,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [isFirmReviewOrder, order?.expiresAtEpochMs, quote?.expiresAtEpochMs]);
+  }, [isFirmReviewOrder, order, quote?.expiresAtEpochMs]);
 
   // Subscribe to WebSocket live swap status transitions
   useEffect(() => {
@@ -2124,11 +2156,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     let createdOrder: SwapOrder | null = null;
     try {
-      let firmQuote = quote;
-      const needsFreshQuote =
-        quote.expiresAtEpochMs <= Date.now() || (order !== null && remainingSec === 0);
-      if (needsFreshQuote) {
-        firmQuote = await client.getSwapQuote({
+      const fetchFreshQuote = async (): Promise<SwapQuote> => {
+        const refreshed = await client.getSwapQuote({
           fromAsset,
           toAsset,
           fromAmount,
@@ -2137,16 +2166,28 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           integratorFeeBps,
           recipientAddress: recipient || undefined,
         });
-        baseQuoteRef.current = firmQuote;
-        const hold = resolveQuoteHoldWindow(firmQuote);
+        baseQuoteRef.current = refreshed;
+        const hold = resolveQuoteHoldWindow(refreshed);
         quoteExpiresAtRef.current = hold.expiresAtEpochMs;
         quoteWindowMsRef.current = hold.windowMs;
-        setQuote(firmQuote);
-        onQuote?.(firmQuote);
+        setQuote(refreshed);
+        onQuote?.(refreshed);
+        return refreshed;
+      };
+
+      let firmQuote = quote;
+      const serverQuoteExpiresAt = baseQuoteRef.current?.expiresAtEpochMs ?? quote.expiresAtEpochMs;
+      const nowMs = Date.now();
+      const needsFreshQuote =
+        serverQuoteExpiresAt <= nowMs + 2_000 ||
+        quote.expiresAtEpochMs <= nowMs + 2_000 ||
+        (order !== null && remainingSec === 0);
+      if (needsFreshQuote) {
+        firmQuote = await fetchFreshQuote();
       }
       const resolvedSenderPartyId = (activePartyId || recipient || "").trim();
-      const orderRequest: CreateSwapOrderRequest = {
-        quoteId: firmQuote.quoteId,
+      const buildOrderRequest = (targetQuote: SwapQuote): CreateSwapOrderRequest => ({
+        quoteId: targetQuote.quoteId,
         senderPartyId: resolvedSenderPartyId || "self",
         maxSlippageBps,
         ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}),
@@ -2155,8 +2196,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         normalizedCustomReceiver !== resolvedSenderPartyId
           ? { receiverPartyId: normalizedCustomReceiver }
           : {}),
-      };
-      const created = await client.createSwapOrder(orderRequest);
+      });
+      let created: SwapOrder;
+      try {
+        created = await client.createSwapOrder(buildOrderRequest(firmQuote));
+      } catch (createErr: unknown) {
+        if (!isQuoteExpiredError(createErr)) {
+          throw createErr;
+        }
+        firmQuote = await fetchFreshQuote();
+        created = await client.createSwapOrder(buildOrderRequest(firmQuote));
+      }
       createdOrder = created;
       const expiryMs = created.expiresAtEpochMs || firmQuote.expiresAtEpochMs;
       const fallbackTtl = firmQuote.ttlSeconds || DEFAULT_WIDGET_QUOTE_TTL_SECONDS;
@@ -3146,7 +3196,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     />
                   </svg>
                 </span>
-                {showFirmCountdown && (
+                {!orderTerminal && (
                   <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
                     <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
                   </span>

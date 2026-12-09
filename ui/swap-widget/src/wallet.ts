@@ -3,8 +3,24 @@
  * for @edel-finance/swap-widget.
  */
 
+import type { EdelNetwork } from "@edel-finance/sdk";
+import {
+  type CreateSupaWalletOptions,
+  createSupaWallet,
+  type Holdings,
+  type Preapproval,
+  type SetupPreapprovalResult,
+  type SupaTransferParams,
+  type SupaWallet,
+  type TransferOffer,
+  type TransferOfferAction,
+  type TransferResult,
+  type Wallet,
+} from "@edel-finance/supanova-connect";
+
 export const SUPA_WALLET_INSTALL_URL = "https://supanova.app";
 export const LOOP_WALLET_INSTALL_URL = "https://cantonloop.com";
+export const DEFAULT_SUPANOVA_PROJECT_ID = "prj_5f2e83c0254e60d89a3456f4b342b005";
 
 /**
  * Bundled Supa Wallet logo SVG as an offline data URI (from app.supanova.app/favicon-dark.svg).
@@ -77,7 +93,7 @@ export interface SwapWidgetSubmitTransactionOptions {
 export interface SwapWidgetWalletAdapter {
   /** Display name shown in the wallet picker and sign CTA (e.g. "Supa Wallet"). */
   readonly name: string;
-  /** Optional subtitle shown in the Connect Wallet sheet (e.g. "Canton & Multi-Chain"). */
+  /** Optional subtitle shown in the Connect Wallet sheet (e.g. "Canton Wallet"). */
   readonly subtitle?: string;
   /** Optional wallet icon (data URI, HTTPS URL, or inline SVG markup) shown in the Connect Wallet sheet. */
   readonly icon?: string;
@@ -517,58 +533,263 @@ export async function signCip103Allocation(
   };
 }
 
+const DEFAULT_SUPA_ALLOCATION_TTL_MS = 60_000;
+
+const SUPANOVA_SYMBOL_ALIASES: Readonly<Record<string, string>> = {
+  amulet: "CC",
+  "canton coin": "CC",
+  cc: "CC",
+  usdcx: "USDCx",
+  edelx: "EDELx",
+};
+
+function readTrimmedString(value: string | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeSupanovaSymbol(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return SUPANOVA_SYMBOL_ALIASES[trimmed.toLowerCase()] ?? trimmed;
+}
+
+function trimSupanovaDecimalString(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.includes(".")) return trimmed;
+  const stripped = trimmed.replace(/\.?0+$/, "");
+  return stripped.length > 0 ? stripped : "0";
+}
+
+export interface SupaWalletAdapterOptions {
+  /** Active Edel network ("mainnet" or "testnet"). Defaults to "mainnet". */
+  readonly network?: EdelNetwork;
+  /** Supanova Connect project ID. Defaults to `DEFAULT_SUPANOVA_PROJECT_ID` ("prj_5f2e83c0254e60d89a3456f4b342b005"). */
+  readonly projectId?: string;
+  /** Optional custom Supanova Connect gateway URL. */
+  readonly gatewayUrl?: string;
+  /** Optional display name override. Defaults to "Supa Wallet". */
+  readonly name?: string;
+  /** Optional pre-created `SupaWallet` instance (useful for tests or shared instances). */
+  readonly wallet?: SupaWallet;
+  /** Optional factory override for creating `SupaWallet` (useful for tests). */
+  readonly createWallet?: (options: CreateSupaWalletOptions) => SupaWallet;
+}
+
+export interface SupaSignedMessageProof {
+  readonly signature: string;
+  readonly publicKey?: string;
+}
+
+export interface SupaWalletAdapter extends SwapWidgetWalletAdapter {
+  /** Underlying `@edel-finance/supanova-connect` CIP-0103 provider instance. */
+  readonly wallet: SupaWallet;
+  /** Resolved options used to instantiate the underlying `SupaWallet`. */
+  readonly supanovaOptions: CreateSupaWalletOptions;
+  /** Sign an arbitrary UTF-8 message via the Supanova Connect popup. */
+  signMessage(message: string): Promise<SupaSignedMessageProof>;
+  /** List pending 2-step incoming and outgoing transfer offers. */
+  getIncomingTransfers(): Promise<TransferOffer[]>;
+  /** Accept, reject, or withdraw a pending 2-step transfer offer. */
+  respondToTransfer(offer: string, action: TransferOfferAction): Promise<TransferResult>;
+  /** List active CC and USDCx preapprovals for the connected party. */
+  getPreapprovals(): Promise<Preapproval[]>;
+  /** Set up a CC or USDCx preapproval so incoming transfers settle in 1 step. */
+  setupPreapproval(instrument: SupaTransferParams["instrument"]): Promise<SetupPreapprovalResult>;
+}
+
 /**
- * Built-in Supa Wallet connector that detects `window.supa` or `window.canton`
- * (supporting both direct host methods and standard CIP-103 dApp RPC).
- * Throws `SupaWalletNotFoundError` (with `installUrl: "https://supanova.app"`)
- * when no injected provider is present.
+ * Resolve `@edel-finance/supanova-connect` options from `SupaWalletAdapterOptions`.
+ * Maps `"mainnet"` (default) to `"canton:mainnet"`, `"testnet"` to `"canton:devnet"`,
+ * defaults `projectId` to `DEFAULT_SUPANOVA_PROJECT_ID` ("prj_5f2e83c0254e60d89a3456f4b342b005"),
+ * and disables ambient provider discovery (`discovery: false`).
  */
-export function createSupaWalletAdapter(): SwapWidgetWalletAdapter {
+export function resolveSupaWalletOptions(
+  options: SupaWalletAdapterOptions = {},
+): CreateSupaWalletOptions {
+  const network = options.network === "testnet" ? "canton:devnet" : "canton:mainnet";
+  const projectId = readTrimmedString(options.projectId) ?? DEFAULT_SUPANOVA_PROJECT_ID;
+  const gatewayUrl = readTrimmedString(options.gatewayUrl);
   return {
-    name: "Supa Wallet",
-    subtitle: "Canton & Multi-Chain",
+    network,
+    projectId,
+    ...(gatewayUrl ? { gatewayUrl } : {}),
+    discovery: false,
+  };
+}
+
+/**
+ * Normalize `@edel-finance/supanova-connect` `getHoldings()` output into
+ * `{ [symbol]: unlockedDecimalString }` for `EdelSwapWidget`.
+ */
+export function normalizeSupanovaHoldings(holdings: Holdings): Record<string, string> {
+  const balances: Record<string, string> = {};
+  if (!holdings || !Array.isArray(holdings.holdings)) {
+    return balances;
+  }
+
+  for (const entry of holdings.holdings) {
+    const symbol =
+      normalizeSupanovaSymbol(entry.instrument.symbol) ??
+      normalizeSupanovaSymbol(entry.instrument.instrumentId.id) ??
+      normalizeSupanovaSymbol(entry.instrument.name);
+    if (!symbol) continue;
+    if (typeof entry.unlocked !== "string" || entry.unlocked.trim().length === 0) continue;
+    balances[symbol] = trimSupanovaDecimalString(entry.unlocked);
+  }
+
+  return balances;
+}
+
+/**
+ * Resolve a `supa_transfer` instrument parameter from swap allocation instructions.
+ */
+export function resolveSupaTransferInstrument(
+  instructions: SwapWidgetAllocationInstructions,
+): SupaTransferParams["instrument"] {
+  const admin = readTrimmedString(instructions.instrumentId?.admin);
+  const id = readTrimmedString(instructions.instrumentId?.id);
+  if (admin && id) {
+    return { admin, id };
+  }
+
+  const normalized = normalizeSupanovaSymbol(instructions.fromAsset);
+  if (normalized === "CC" || normalized === "USDCx") {
+    return normalized;
+  }
+
+  throw new Error(
+    `Supa Wallet requires an explicit instrumentId for unsupported asset "${instructions.fromAsset}".`,
+  );
+}
+
+/**
+ * Built-in Supa Wallet connector backed natively by `@edel-finance/supanova-connect`.
+ *
+ * Popup methods (`connect`, `signAllocation`, `submitTransaction`, `signMessage`,
+ * `respondToTransfer`, `setupPreapproval`) invoke the underlying SDK synchronously
+ * before any `await` so browsers never block the Supanova Connect popup.
+ */
+export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}): SupaWalletAdapter {
+  const supanovaOptions = resolveSupaWalletOptions(options);
+  const wallet = options.wallet ?? (options.createWallet ?? createSupaWallet)(supanovaOptions);
+  const name = readTrimmedString(options.name) ?? "Supa Wallet";
+
+  let cachedAccount: Wallet | null = null;
+
+  return {
+    name,
+    subtitle: "Canton Wallet",
     icon: SUPA_WALLET_LOGO_DATA_URI,
+    wallet,
+    supanovaOptions,
+
     async connect(): Promise<SwapWidgetWalletAccount> {
-      const provider = getInjectedSupaProvider();
-      if (!provider) {
-        throw new SupaWalletNotFoundError();
+      const connection = await wallet.connect();
+      if (!connection.isConnected) {
+        throw new Error(connection.reason ?? "Supa Wallet session was not established.");
       }
-      if (typeof provider.connect !== "function" && typeof provider.request !== "function") {
-        throw new SupaWalletNotFoundError();
-      }
-      return connectCip103Provider(provider, "Supa Wallet");
+      const account = await wallet.getPrimaryAccount();
+      cachedAccount = account;
+      return {
+        partyId: account.partyId,
+        address: account.publicKey,
+      };
     },
+
     async disconnect(): Promise<void> {
-      const provider = getInjectedSupaProvider();
-      if (!provider) return;
-      if (typeof provider.disconnect === "function") {
-        await provider.disconnect();
-      } else if (typeof provider.request === "function") {
-        try {
-          await provider.request({ method: "disconnect" });
-        } catch {
-          // Ignore unsupported disconnect RPC
-        }
-      }
+      cachedAccount = null;
+      await wallet.disconnect();
     },
+
+    async getBalances(): Promise<Record<string, string>> {
+      const holdings = await wallet.getHoldings();
+      return normalizeSupanovaHoldings(holdings);
+    },
+
     async signAllocation(
       instructions: SwapWidgetAllocationInstructions,
     ): Promise<SwapWidgetSignedAllocation> {
-      const provider = getInjectedSupaProvider();
-      if (!provider) {
-        throw new SupaWalletNotFoundError();
+      const to = readTrimmedString(instructions.receiverPartyId);
+      if (!to) {
+        throw new Error("Missing receiver party ID for swap transfer.");
       }
-      return signCip103Allocation(provider, instructions);
+
+      const amount =
+        readTrimmedString(instructions.amountDecimal) ?? readTrimmedString(instructions.fromAmount);
+      if (!amount) {
+        throw new Error("Missing transfer amount for swap allocation.");
+      }
+
+      const memo = readTrimmedString(instructions.memo) ?? `edel-swap:${instructions.swapId}`;
+      const instrument = resolveSupaTransferInstrument(instructions);
+
+      const { commandId, tx } = await wallet.transfer({
+        to,
+        amount,
+        instrument,
+        memo,
+      });
+
+      const updateId = readTrimmedString(tx.payload.updateId);
+      return {
+        contractIds: [updateId ?? commandId],
+        expiresAtEpochMs:
+          instructions.expiresAtEpochMs ?? Date.now() + DEFAULT_SUPA_ALLOCATION_TTL_MS,
+      };
     },
-    async submitTransaction(
-      payload: SwapWidgetTransactionPayload,
-      options?: SwapWidgetSubmitTransactionOptions,
-    ): Promise<unknown> {
-      const provider = getInjectedSupaProvider();
-      if (!provider) {
-        throw new SupaWalletNotFoundError();
-      }
-      return submitCip103Transaction(provider, payload, options);
+
+    async submitTransaction(payload: SwapWidgetTransactionPayload): Promise<unknown> {
+      type PrepareParams = Parameters<SupaWallet["prepareExecuteAndWait"]>[0];
+      const params: PrepareParams = {
+        commands: [...payload.commands] as PrepareParams["commands"],
+        ...(payload.disclosedContracts.length > 0
+          ? {
+              disclosedContracts: [...payload.disclosedContracts] as NonNullable<
+                PrepareParams["disclosedContracts"]
+              >,
+            }
+          : {}),
+        ...(payload.actAs ? { actAs: [...payload.actAs] } : {}),
+        ...(payload.readAs ? { readAs: [...payload.readAs] } : {}),
+        ...(payload.synchronizerId ? { synchronizerId: payload.synchronizerId } : {}),
+        ...(payload.commandId ? { commandId: payload.commandId } : {}),
+        ...(payload.packageIdSelectionPreference
+          ? { packageIdSelectionPreference: [...payload.packageIdSelectionPreference] }
+          : {}),
+      };
+
+      const { tx } = await wallet.prepareExecuteAndWait(params);
+      return tx.payload;
+    },
+
+    async signMessage(message: string): Promise<SupaSignedMessageProof> {
+      const { signature } = await wallet.signMessage(message);
+      const publicKey = readTrimmedString(cachedAccount?.publicKey);
+      return {
+        signature,
+        ...(publicKey ? { publicKey } : {}),
+      };
+    },
+
+    getIncomingTransfers(): Promise<TransferOffer[]> {
+      return wallet.getIncomingTransfers();
+    },
+
+    respondToTransfer(offer: string, action: TransferOfferAction): Promise<TransferResult> {
+      return wallet.respondToTransfer({ offer, action });
+    },
+
+    getPreapprovals(): Promise<Preapproval[]> {
+      return wallet.getPreapprovals();
+    },
+
+    setupPreapproval(
+      instrument: SupaTransferParams["instrument"],
+    ): Promise<SetupPreapprovalResult> {
+      return wallet.setupPreapproval({ instrument });
     },
   };
 }
