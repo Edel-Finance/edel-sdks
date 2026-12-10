@@ -1,6 +1,6 @@
 {
   "name": "@edel-finance/swap-widget",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Embeddable React Swap Widget and iframe embed for Edel Markets.",
   "type": "module",
   "main": "./dist/index.js",

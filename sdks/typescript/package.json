@@ -1,6 +1,6 @@
 {
   "name": "@edel-finance/sdk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Official TypeScript SDK for Edel Markets (REST + Realtime WebSockets).",
   "type": "module",
   "main": "./dist/index.js",
