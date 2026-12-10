@@ -3644,7 +3644,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(enableBtn?.classList.contains("edel-sw-error-action-full")).toBe(true);
       expect(enableBtn?.textContent).toBe("Enable USDCx Pre-approval");
 
-      // Click 1-click button -> prepareSwapPreapproval -> adapter.submitTransaction -> immediate swap retry -> settled!
+      // Click 1-click button -> prepareSwapPreapproval -> adapter.submitTransaction -> creates order and pauses for fresh click to sign
       await act(async () => {
         enableBtn?.click();
       });
@@ -3662,6 +3662,15 @@ describe("@edel-finance/swap-widget", () => {
         },
       });
       expect(createAttempts).toBe(2);
+      expect(capturedSignInstructions).toBeNull();
+      expect(getCta()?.textContent).toBe("Pre-approval ready · Sign Swap");
+      expect(getCta()?.disabled).toBe(false);
+
+      // Click "Pre-approval ready · Sign Swap" -> signs allocation with fresh click -> settles!
+      await act(async () => {
+        getCta()?.click();
+      });
+
       expect(capturedSignInstructions?.instrumentId).toEqual({
         admin: "DSO::1220amulet",
         id: "Amulet",

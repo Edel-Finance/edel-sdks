@@ -124,6 +124,7 @@ export interface LoopSdkInitOptions {
 export interface LoopSdkClientLike {
   init(config: LoopSdkInitOptions): void;
   connect(): Promise<void> | void;
+  autoConnect?(): Promise<void> | void;
   logout?(): Promise<void> | void;
 }
 
@@ -622,6 +623,48 @@ export function createLoopSdkWalletAdapter(
           finishReject(err);
         }
       });
+    },
+
+    async restoreSession(): Promise<SwapWidgetWalletAccount | null> {
+      if (typeof client.autoConnect !== "function") {
+        return null;
+      }
+      let restoredAccount: SwapWidgetWalletAccount | null = null;
+      try {
+        client.init({
+          appName: options.appName,
+          network: options.network,
+          walletUrl: options.walletUrl,
+          secondaryWalletUrl: options.secondaryWalletUrl,
+          apiUrl: options.apiUrl,
+          options: options.sdkOptions,
+          onAccept(provider) {
+            const partyId = typeof provider?.party_id === "string" ? provider.party_id.trim() : "";
+            if (!partyId) {
+              activeProvider = null;
+              return;
+            }
+            activeProvider = provider;
+            const publicKey =
+              typeof provider.public_key === "string" && provider.public_key.trim().length > 0
+                ? provider.public_key.trim()
+                : undefined;
+            restoredAccount = {
+              partyId,
+              address: publicKey,
+            };
+          },
+          onReject() {
+            activeProvider = null;
+            restoredAccount = null;
+          },
+        });
+        await client.autoConnect();
+        return restoredAccount;
+      } catch {
+        activeProvider = null;
+        return null;
+      }
     },
 
     async disconnect(): Promise<void> {
