@@ -270,9 +270,31 @@ describe("automatic first-time TransferPreapproval and external recipient verifi
       expect(cta?.disabled).toBe(true);
       expect(cta?.textContent).toBe("Enabling QQQe pre-approval...");
 
-      // Resolve preapproval -> widget proceeds seamlessly into order creation, signing, and settlement
+      // Resolve preapproval -> creates order and pauses on "Pre-approval ready · Sign Swap"
+      // so the second popup runs from a fresh user click (never blocked by browsers)
       await act(async () => {
         resolvePreapproval();
+        await Promise.resolve();
+      });
+
+      expect(callOrder).toEqual(["setupPreapproval", "createSwapOrder:q_auto_pre_1"]);
+      expect(cta?.disabled).toBe(false);
+      expect(cta?.textContent).toBe("Pre-approval ready · Sign Swap");
+      expect(container.querySelector('[data-testid="swap-status-caption"]')?.textContent).toContain(
+        "Pre-approval enabled",
+      );
+
+      // Fresh click invokes signAllocation synchronously inside the click handler -> settles
+      act(() => {
+        cta?.click();
+      });
+      expect(callOrder).toEqual([
+        "setupPreapproval",
+        "createSwapOrder:q_auto_pre_1",
+        "signAllocation",
+      ]);
+
+      await act(async () => {
         await Promise.resolve();
       });
 
@@ -433,6 +455,15 @@ describe("automatic first-time TransferPreapproval and external recipient verifi
         asset: "QQQe",
         businessId: "edel-internal",
       });
+      // Pauses after pre-approval so signing runs from an explicit user click
+      expect(callOrder).toEqual(["prepareSwapPreapproval", "submitTransaction", "createSwapOrder"]);
+      expect(cta?.disabled).toBe(false);
+      expect(cta?.textContent).toBe("Pre-approval ready · Sign Swap");
+
+      await act(async () => {
+        cta?.click();
+      });
+
       expect(callOrder).toEqual([
         "prepareSwapPreapproval",
         "submitTransaction",

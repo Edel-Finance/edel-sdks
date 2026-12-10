@@ -1205,6 +1205,92 @@ function TokenDropdown({
   );
 }
 
+export const WALLET_PERSISTENCE_KEY_PREFIX = "edel-swap:last-wallet:";
+
+export interface PersistedWalletConnection {
+  readonly adapterId: string;
+  readonly adapterName: string;
+  readonly partyId: string;
+  readonly network: EdelNetwork;
+}
+
+export function getWalletPersistenceKey(network: EdelNetwork): string {
+  return `${WALLET_PERSISTENCE_KEY_PREFIX}${network}`;
+}
+
+function getSafeLocalStorage(): Storage | null {
+  try {
+    if (typeof globalThis === "undefined") return null;
+    const storage = (globalThis as { localStorage?: Storage }).localStorage;
+    if (!storage || typeof storage.getItem !== "function") return null;
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+function readPersistedWalletConnection(network: EdelNetwork): PersistedWalletConnection | null {
+  const storage = getSafeLocalStorage();
+  if (!storage) return null;
+  const key = getWalletPersistenceKey(network);
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedWalletConnection> | null;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      typeof parsed.adapterId !== "string" ||
+      !parsed.adapterId.trim() ||
+      typeof parsed.partyId !== "string" ||
+      !parsed.partyId.trim() ||
+      parsed.network !== network
+    ) {
+      storage.removeItem(key);
+      return null;
+    }
+    return {
+      adapterId: parsed.adapterId.trim(),
+      adapterName:
+        typeof parsed.adapterName === "string" && parsed.adapterName.trim()
+          ? parsed.adapterName.trim()
+          : parsed.adapterId.trim(),
+      partyId: parsed.partyId.trim(),
+      network,
+    };
+  } catch {
+    try {
+      storage.removeItem(key);
+    } catch {
+      // Ignore storage removal errors in restricted environments
+    }
+    return null;
+  }
+}
+
+function writePersistedWalletConnection(
+  network: EdelNetwork,
+  record: PersistedWalletConnection,
+): void {
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(getWalletPersistenceKey(network), JSON.stringify(record));
+  } catch {
+    // Ignore storage write errors (private browsing, quota exceeded, SSR)
+  }
+}
+
+function clearPersistedWalletConnection(network: EdelNetwork): void {
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(getWalletPersistenceKey(network));
+  } catch {
+    // Ignore storage removal errors in restricted environments
+  }
+}
+
 /**
  * Canonical deduplication family key for Canton wallet adapters so aliases such as
  * "Supa Wallet" and "Supanova" (or `SupaWalletAdapter` instances) never appear twice.
@@ -1440,6 +1526,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [preapprovalRequiredAsset, setPreapprovalRequiredAsset] = useState<string | null>(null);
   const [enablingPreapproval, setEnablingPreapproval] = useState<boolean>(false);
+  const [preapprovalReady, setPreapprovalReady] = useState<boolean>(false);
+  const [completedPreapprovals, setCompletedPreapprovals] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [walletError, setWalletError] = useState<{
     message: string;
     installUrl: string | null;
@@ -1462,6 +1552,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [cachedUsdPrices, setCachedUsdPrices] = useState<Record<string, number>>({});
   const [copiedTx, setCopiedTx] = useState<boolean>(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const walletSessionEpochRef = useRef<number>(0);
+  const attemptedRestoreKeyRef = useRef<string | null>(null);
+  const onWalletConnectRef = useRef(onWalletConnect);
+  onWalletConnectRef.current = onWalletConnect;
 
   useEffect(() => {
     return () => {
@@ -1515,6 +1609,72 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   );
   const quoteSenderPartyId = activePartyId?.trim() || undefined;
   const quoteRecipientPartyId = effectiveRecipientPartyId.trim() || undefined;
+
+  // Silently restore the last connected wallet session on mount without opening any popup
+  useEffect(() => {
+    if (connectedPartyId?.trim() || internalPartyId) {
+      return;
+    }
+    const persisted = readPersistedWalletConnection(network);
+    if (!persisted) {
+      return;
+    }
+    const adapter =
+      availableAdapters.find((a) => getWalletAdapterFamilyKey(a) === persisted.adapterId) ??
+      availableAdapters.find((a) => a.name === persisted.adapterName);
+    if (!adapter) {
+      return;
+    }
+    const attemptKey = `${network}:${persisted.adapterId}:${adapter.name}`;
+    if (attemptedRestoreKeyRef.current === attemptKey) {
+      return;
+    }
+    attemptedRestoreKeyRef.current = attemptKey;
+
+    if (typeof adapter.restoreSession !== "function") {
+      clearPersistedWalletConnection(network);
+      return;
+    }
+
+    let cancelled = false;
+    const epoch = walletSessionEpochRef.current;
+
+    Promise.resolve(adapter.restoreSession())
+      .then((account) => {
+        if (cancelled || walletSessionEpochRef.current !== epoch) {
+          return;
+        }
+        const restoredPartyId =
+          account && typeof account.partyId === "string" ? account.partyId.trim() : "";
+        if (restoredPartyId) {
+          const normalizedAccount: SwapWidgetWalletAccount = {
+            ...account,
+            partyId: restoredPartyId,
+          };
+          setSelectedAdapter(adapter);
+          setInternalPartyId(restoredPartyId);
+          writePersistedWalletConnection(network, {
+            adapterId: getWalletAdapterFamilyKey(adapter),
+            adapterName: adapter.name,
+            partyId: restoredPartyId,
+            network,
+          });
+          onWalletConnectRef.current?.(normalizedAccount);
+        } else {
+          clearPersistedWalletConnection(network);
+        }
+      })
+      .catch(() => {
+        if (cancelled || walletSessionEpochRef.current !== epoch) {
+          return;
+        }
+        clearPersistedWalletConnection(network);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [network, connectedPartyId, internalPartyId, availableAdapters]);
 
   // Fetch wallet balances on connect, asset switch, host trigger, and after settlement; clear on disconnect
   useEffect(() => {
@@ -1839,8 +1999,15 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       !loadingQuote &&
       (quote?.preapprovalRequired === true || quotePreapprovalStatus === "missing"),
   );
+  const preapprovalCompletionKey = activePartyId ? `${activePartyId.trim()}:${toUpper}` : "";
+  const isPreapprovalAlreadyCompleted = Boolean(
+    preapprovalCompletionKey && completedPreapprovals.has(preapprovalCompletionKey),
+  );
   const isSelfPreapprovalRequired = Boolean(
-    isWalletConnected && !isCustomRecipient && quotePreapprovalRequired,
+    isWalletConnected &&
+      !isCustomRecipient &&
+      quotePreapprovalRequired &&
+      !isPreapprovalAlreadyCompleted,
   );
   const isExternalRecipientPreapprovalMissing = Boolean(
     isCustomRecipient && quotePreapprovalRequired,
@@ -2251,12 +2418,14 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setOpenPicker(null);
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
+    setPreapprovalReady(false);
     setWalletError(null);
   };
 
   const handleSelectFromAsset = (nextFrom: string) => {
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
+    setPreapprovalReady(false);
     setWalletError(null);
     if (nextFrom === toAsset) {
       setToAsset(fromAsset);
@@ -2272,6 +2441,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const handleSelectToAsset = (nextTo: string) => {
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
+    setPreapprovalReady(false);
     setWalletError(null);
     if (nextTo === fromAsset) {
       setFromAsset(toAsset);
@@ -2321,10 +2491,19 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     try {
       const account = await adapter.connect();
+      const partyId = account.partyId.trim();
+      const normalizedAccount: SwapWidgetWalletAccount = { ...account, partyId };
+      walletSessionEpochRef.current += 1;
+      writePersistedWalletConnection(network, {
+        adapterId: getWalletAdapterFamilyKey(adapter),
+        adapterName: adapter.name,
+        partyId,
+        network,
+      });
       setSelectedAdapter(adapter);
-      setInternalPartyId(account.partyId);
+      setInternalPartyId(partyId);
       setWalletSheetOpen(false);
-      onWalletConnect?.(account);
+      onWalletConnect?.(normalizedAccount);
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
       if (err instanceof SupaWalletNotFoundError) {
@@ -2354,8 +2533,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   };
 
   const handleDisconnectWallet = async () => {
+    walletSessionEpochRef.current += 1;
+    attemptedRestoreKeyRef.current = null;
+    clearPersistedWalletConnection(network);
     setWalletError(null);
     setPreapprovalRequiredAsset(null);
+    setPreapprovalReady(false);
+    setCompletedPreapprovals(new Set());
     try {
       await effectiveAdapter.disconnect?.();
     } catch {
@@ -2379,6 +2563,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     }
     submittingSignedRef.current = true;
     setSubmittingSigned(true);
+    setPreapprovalReady(false);
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
     setWalletError(null);
@@ -2517,7 +2702,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     }
   };
 
-  const handleSwap = async () => {
+  const handleSwap = async (swapOptions?: { skipAutoSign?: boolean }) => {
     if (
       !quote ||
       loadingQuote ||
@@ -2532,14 +2717,20 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
     const targetAsset = toAsset;
     const needsAutoPreapproval = Boolean(
-      isWalletConnected && activePartyId && !isCustomRecipient && quotePreapprovalRequired,
+      isWalletConnected &&
+        activePartyId &&
+        !isCustomRecipient &&
+        quotePreapprovalRequired &&
+        !isPreapprovalAlreadyCompleted,
     );
 
     setSubmitting(true);
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
+    setPreapprovalReady(false);
     setWalletError(null);
     let createdOrder: SwapOrder | null = null;
+    let didAutoPreapproval = false;
     try {
       if (needsAutoPreapproval && activePartyId) {
         // Invoke native wallet setupPreapproval synchronously inside the user gesture handler
@@ -2558,6 +2749,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         try {
           if (nativePreapprovalPromise) {
             await nativePreapprovalPromise;
+            didAutoPreapproval = true;
           } else if (typeof effectiveAdapter.submitTransaction === "function") {
             const prepared = await client.prepareSwapPreapproval({
               partyId: activePartyId,
@@ -2569,12 +2761,22 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 requestLabel: `Enable ${targetAsset} Pre-approval`,
                 message: `Approve receiving ${targetAsset} directly from Edel Swaps`,
               });
+              didAutoPreapproval = true;
             } else if (!prepared.alreadyPreapproved && !prepared.alreadyActive) {
               throw new Error(
                 prepared.instructions?.trim() ||
                   `Pre-approval for ${targetAsset} must be enabled manually in your Canton wallet.`,
               );
             }
+          }
+          if (didAutoPreapproval) {
+            const completedKey = `${activePartyId.trim()}:${targetAsset.trim().toUpperCase()}`;
+            setCompletedPreapprovals((prev) => {
+              if (prev.has(completedKey)) return prev;
+              const next = new Set(prev);
+              next.add(completedKey);
+              return next;
+            });
           }
         } finally {
           setEnablingPreapproval(false);
@@ -2668,7 +2870,11 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         typeof createdOrder.expiresAtEpochMs === "number" &&
         createdOrder.expiresAtEpochMs > 0 &&
         createdOrder.expiresAtEpochMs <= Date.now();
-      if (!isAlreadyExpired) {
+      if (didAutoPreapproval || swapOptions?.skipAutoSign) {
+        // Pause after pre-approval so the user clicks once to sign the swap transfer
+        // with a fresh browser user gesture, preventing popup blockers on popup #2.
+        setPreapprovalReady(true);
+      } else if (!isAlreadyExpired) {
         await submitOrderForSigning(createdOrder);
       }
     }
@@ -2740,7 +2946,14 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       setEnablingPreapproval(false);
     }
     if (shouldRetrySwap) {
-      await handleSwap();
+      const completedKey = `${activePartyId.trim()}:${targetAsset.trim().toUpperCase()}`;
+      setCompletedPreapprovals((prev) => {
+        if (prev.has(completedKey)) return prev;
+        const next = new Set(prev);
+        next.add(completedKey);
+        return next;
+      });
+      await handleSwap({ skipAutoSign: true });
     }
   };
 
@@ -2753,6 +2966,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setOrder(null);
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
+    setPreapprovalReady(false);
     setWalletError(null);
     setCopiedTx(false);
     setBalanceRefreshNonce((n) => n + 1);
@@ -2922,15 +3136,23 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     ctaDisabled = false;
     ctaAction = handleResetSwap;
   } else if (firmQuoteExpired) {
-    ctaText = submitting ? "Refreshing quote..." : primaryCtaLabel;
+    ctaText = submitting
+      ? "Refreshing quote..."
+      : preapprovalReady
+        ? "Pre-approval ready · Sign Swap"
+        : primaryCtaLabel;
     ctaDisabled = submitting;
-    ctaAction = handleSwap;
+    ctaAction = () => {
+      void handleSwap();
+    };
   } else if (orderNeedsSignature) {
     ctaText = submittingSigned
       ? "Signing..."
       : hasSignFailure
         ? "Retry Sign"
-        : `Sign in ${walletName}`;
+        : preapprovalReady
+          ? "Pre-approval ready · Sign Swap"
+          : `Sign in ${walletName}`;
     ctaDisabled = submittingSigned;
     ctaAction = handleSubmitOrder;
   } else if (orderSettling) {
@@ -2957,7 +3179,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       submitting ||
       enablingPreapproval ||
       isExternalRecipientPreapprovalMissing;
-    ctaAction = handleSwap;
+    ctaAction = () => {
+      void handleSwap();
+    };
   }
 
   let statusCaption: {
@@ -2989,11 +3213,17 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         tone: "danger",
       };
     } else if (!hasSignFailure) {
-      statusCaption = {
-        text: `Order ${id} ready to sign in ${walletName}`,
-        badge: "Sign",
-        tone: "default",
-      };
+      statusCaption = preapprovalReady
+        ? {
+            text: `Pre-approval enabled. Click to sign swap in ${walletName}`,
+            badge: "Ready",
+            tone: "success",
+          }
+        : {
+            text: `Order ${id} ready to sign in ${walletName}`,
+            badge: "Sign",
+            tone: "default",
+          };
     }
   }
 
@@ -3009,7 +3239,14 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     orderNeedsSignature && !firmQuoteExpired
       ? { label: "Retry Sign", onClick: handleSubmitOrder }
       : order !== null && (firmQuoteExpired || orderTerminal)
-        ? { label: "Try Again", onClick: firmQuoteExpired ? handleSwap : handleResetSwap }
+        ? {
+            label: "Try Again",
+            onClick: firmQuoteExpired
+              ? () => {
+                  void handleSwap();
+                }
+              : handleResetSwap,
+          }
         : null;
 
   const isExecutingDone = activeStatusStr === "filled" || activeStatusStr === "settling";

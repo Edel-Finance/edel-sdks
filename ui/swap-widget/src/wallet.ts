@@ -125,6 +125,11 @@ export interface SwapWidgetWalletAdapter {
   readonly icon?: string;
   /** Connect to the wallet and return the active Canton party ID. */
   connect(): Promise<SwapWidgetWalletAccount>;
+  /**
+   * Optional silent session restore invoked on widget mount when a previous
+   * connection was persisted. Must never open a popup window or prompt the user.
+   */
+  restoreSession?(): Promise<SwapWidgetWalletAccount | null>;
   /** Optional disconnect hook. */
   disconnect?(): Promise<void>;
   /** Optional unlocked wallet balances keyed by normalized asset symbol (e.g. `{ CC: "57.46", USDCx: "120.5" }`). */
@@ -311,6 +316,40 @@ export async function connectCip103Provider(
   }
 
   throw new Error(`${walletLabel} provider does not expose a connect or CIP-103 request method.`);
+}
+
+/**
+ * Silently restore an existing CIP-103 provider session without calling `connect()`
+ * or opening any popup window. Returns `null` when no active session exists.
+ */
+export async function restoreCip103Provider(
+  provider: InjectedCantonProvider,
+): Promise<SwapWidgetWalletAccount | null> {
+  if (typeof provider.request !== "function") {
+    return null;
+  }
+  try {
+    const status = await provider.request({ method: "status" });
+    if (status && typeof status === "object") {
+      const record = status as Record<string, unknown>;
+      const connection =
+        record.connection && typeof record.connection === "object"
+          ? (record.connection as Record<string, unknown>)
+          : null;
+      if (record.isConnected === false || connection?.isConnected === false) {
+        return null;
+      }
+      const fromStatus = tryParseConnectedAccount(status);
+      if (fromStatus) return fromStatus;
+      if (record.isConnected === true || connection?.isConnected === true) {
+        const accounts = await provider.request({ method: "listAccounts" });
+        return tryParseConnectedAccount(accounts);
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function buildCip103ExecuteParams(
@@ -732,6 +771,30 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
       };
     },
 
+    async restoreSession(): Promise<SwapWidgetWalletAccount | null> {
+      try {
+        if (typeof wallet.ready === "function") {
+          await wallet.ready();
+        }
+        if (!wallet.hasSession) {
+          return null;
+        }
+        const account = await wallet.getPrimaryAccount();
+        const partyId = readTrimmedString(account?.partyId);
+        if (!partyId) {
+          return null;
+        }
+        cachedAccount = account;
+        return {
+          partyId,
+          address: readTrimmedString(account.publicKey),
+        };
+      } catch {
+        cachedAccount = null;
+        return null;
+      }
+    },
+
     async disconnect(): Promise<void> {
       cachedAccount = null;
       await wallet.disconnect();
@@ -847,6 +910,11 @@ export function createLoopWalletAdapter(): SwapWidgetWalletAdapter {
         throw new LoopWalletNotFoundError();
       }
       return connectCip103Provider(provider, "Loop");
+    },
+    async restoreSession(): Promise<SwapWidgetWalletAccount | null> {
+      const provider = getInjectedLoopProvider();
+      if (!provider) return null;
+      return restoreCip103Provider(provider);
     },
     async disconnect(): Promise<void> {
       const provider = getInjectedLoopProvider();

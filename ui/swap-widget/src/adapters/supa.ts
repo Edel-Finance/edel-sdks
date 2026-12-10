@@ -4,6 +4,7 @@ import {
   getInjectedSupaProvider,
   type InjectedCantonProvider,
   parseAllocationResultFromProvider,
+  restoreCip103Provider,
   SUPA_WALLET_LOGO_DATA_URI,
   SupaWalletNotFoundError,
   type SwapWidgetAllocationInstructions,
@@ -362,6 +363,40 @@ export function createSupaSdkWalletAdapter(
         throw new SupaWalletNotFoundError();
       }
       return connectCip103Provider(provider, name);
+    },
+
+    async restoreSession(): Promise<SwapWidgetWalletAccount | null> {
+      try {
+        const auth = readAuth(bridge.auth);
+        if (auth) {
+          if (auth.ready === false || !auth.authenticated) {
+            return null;
+          }
+          const cantonUser = readCantonUser(bridge.canton);
+          let partyId = typeof cantonUser?.partyId === "string" ? cantonUser.partyId.trim() : "";
+          if (!partyId && typeof bridge.resolvePartyId === "function") {
+            const resolved = await bridge.resolvePartyId();
+            partyId = typeof resolved === "string" ? resolved.trim() : "";
+          }
+          if (!partyId) {
+            return null;
+          }
+          const publicKey =
+            typeof cantonUser?.publicKey === "string" && cantonUser.publicKey.trim().length > 0
+              ? cantonUser.publicKey.trim()
+              : undefined;
+          return {
+            partyId,
+            address: publicKey,
+          };
+        }
+
+        const provider = resolveProvider();
+        if (!provider) return null;
+        return restoreCip103Provider(provider);
+      } catch {
+        return null;
+      }
     },
 
     async disconnect(): Promise<void> {
