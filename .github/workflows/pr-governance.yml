@@ -15,9 +15,16 @@ jobs:
       - name: Verify linked issue reference
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD_REF: ${{ github.head_ref }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           node -e '
+            const headRef = process.env.PR_HEAD_REF || "";
+            if (headRef === "changeset-release/main") {
+              console.log("Bypassing linked issue check for Changesets release PR.");
+              process.exit(0);
+            }
+
             const labels = JSON.parse(process.env.PR_LABELS || "[]");
             if (labels.includes("maintainer-hotfix")) {
               console.log("Bypassing linked issue check due to maintainer-hotfix label.");

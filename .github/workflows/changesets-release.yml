@@ -1,0 +1,86 @@
+name: Changesets Release
+
+# Changesets on main open (or update) the "Version Packages" PR. Merging that PR publishes
+# the bumped npm packages when the NPM_TOKEN secret is configured.
+#
+# Secrets:
+# - NPM_TOKEN: npm token with publish permissions for @edel-finance/sdk and @edel-finance/swap-widget.
+#   Without it, the Version Packages PR still opens and publishing is skipped cleanly.
+# - RELEASE_TOKEN (optional): token with contents and pull-requests write, used so CI runs on the
+#   Version Packages PR. Without it, GITHUB_TOKEN is used (requires "Allow GitHub Actions to create
+#   and approve pull requests" in repo settings).
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: changesets-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  release:
+    name: Version or publish npm packages
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          cache: "pnpm"
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Decide release mode
+        id: plan
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if find .changeset -maxdepth 1 -name '*.md' ! -name 'README.md' | grep -q .; then
+            echo "versioning=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "versioning=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -n "${NPM_TOKEN:-}" ]]; then
+            echo "publish=pnpm release" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=" >> "$GITHUB_OUTPUT"
+            echo "::notice title=npm publishing skipped::The NPM_TOKEN secret is not set, so nothing is published. The Version Packages PR still opens; add NPM_TOKEN to publish when it merges."
+          fi
+
+      - name: Create Version Packages PR or publish to npm
+        id: changesets
+        uses: changesets/action@v1
+        continue-on-error: ${{ steps.plan.outputs.versioning == 'true' }}
+        with:
+          version: pnpm version-packages
+          publish: ${{ steps.plan.outputs.publish }}
+          title: "Version Packages"
+          commit: "chore: version packages"
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Warn if Version Packages PR could not be opened
+        if: steps.changesets.outcome == 'failure'
+        run: |
+          echo "::warning title=Version Packages PR not opened::Changesets could not open the Version Packages PR. Enable 'Allow GitHub Actions to create and approve pull requests' in repository settings or configure RELEASE_TOKEN, then re-run this workflow."
