@@ -1,0 +1,71 @@
+name: Changeset Check
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  changeset-check:
+    name: Changeset check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check bypass conditions
+        id: bypass
+        env:
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const headRef = process.env.PR_HEAD_REF || "";
+            const labels = JSON.parse(process.env.PR_LABELS || "[]");
+            if (headRef === "changeset-release/main") {
+              console.log("Bypassing changeset check for Changesets release PR.");
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");
+              process.exit(0);
+            }
+            if (labels.includes("no-changeset") || labels.includes("skip-changeset")) {
+              console.log("Bypassing changeset check due to opt-out label.");
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");
+              process.exit(0);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=false\n");
+          '
+
+      - name: Checkout repository
+        if: steps.bypass.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify changeset file exists
+        if: steps.bypass.outputs.skip != 'true'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$BASE_REF" --depth=1 || true
+          CHANGED_FILES=$(git diff --name-only --diff-filter=AM "${BASE_SHA}...HEAD" || git diff --name-only --diff-filter=AM "origin/${BASE_REF}...HEAD")
+
+          CHANGESET_FILES=$(printf '%s\n' "$CHANGED_FILES" | grep -E '^\.changeset/.+\.md$' | grep -v '^\.changeset/README\.md$' || true)
+
+          if [[ -z "$CHANGESET_FILES" ]]; then
+            echo "::error::Missing changeset file. Run 'pnpm changeset' and commit the generated .changeset/*.md file (or add the 'no-changeset' label for CI or docs-only PRs)."
+            exit 1
+          fi
+
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            if [[ ! -s "$file" ]] || ! head -n 1 "$file" | grep -qx -- '---'; then
+              echo "::error::Invalid changeset file '$file': must start with YAML frontmatter ('---')."
+              exit 1
+            fi
+            echo "Found valid changeset: $file"
+          done <<< "$CHANGESET_FILES"

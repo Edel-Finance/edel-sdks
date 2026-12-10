@@ -9,7 +9,8 @@
       "!!**/target",
       "!!**/.venv",
       "!!contracts",
-      "!!sdks/typescript/src/generated"
+      "!!sdks/typescript/src/generated",
+      "!!.changeset/*.md"
     ]
   },
   "formatter": {
