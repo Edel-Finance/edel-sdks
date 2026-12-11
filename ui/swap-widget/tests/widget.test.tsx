@@ -4559,7 +4559,7 @@ describe("@edel-finance/swap-widget", () => {
     }
   });
 
-  test("supports cross-asset 2-hop swaps (CC -> ANTe) via USDCx, renders Route row, subscribes to both leg books, and preserves 1-hop CC -> USDCx", async () => {
+  test("supports cross-asset 2-hop swaps (CC -> ANTe) without exposing internal route hops in UI, subscribes to both leg books, and preserves 1-hop CC -> USDCx", async () => {
     const activePairs: SwapPair[] = [
       {
         pairId: "CC-USDCx",
@@ -4725,13 +4725,13 @@ describe("@edel-finance/swap-widget", () => {
         fromAmount: "100",
       });
 
-      // Route row displays CC → USDCx → ANTe inside quote-details-panel
-      const routeRow = container.querySelector('[data-testid="quote-route-row"]');
-      expect(routeRow).not.toBeNull();
-      expect(routeRow?.textContent).toContain("Route");
-      expect(container.querySelector('[data-testid="quote-route-value"]')?.textContent).toBe(
-        "CC → USDCx → ANTe",
-      );
+      // Internal hops stay hidden from the widget UI (backend-only routing detail)
+      expect(container.querySelector('[data-testid="quote-route-row"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-route-value"]')).toBeNull();
+      const detailsText =
+        container.querySelector('[data-testid="quote-details-panel"]')?.textContent ?? "";
+      expect(detailsText).not.toContain("Route");
+      expect(detailsText).not.toContain("→");
 
       // WebSocket subscribes to both leg spot markets (CC-USDCx and ANTe-USDCx), never CC-ANTe
       expect(subscribedMarkets).toContain("market.book:CC-USDCx");
@@ -4764,9 +4764,8 @@ describe("@edel-finance/swap-widget", () => {
           .querySelector('[data-testid="to-asset-selector"] button')
           ?.getAttribute("data-selected-asset"),
       ).toBe("CC");
-      expect(container.querySelector('[data-testid="quote-route-value"]')?.textContent).toBe(
-        "ANTe → USDCx → CC",
-      );
+      expect(container.querySelector('[data-testid="quote-route-row"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-route-value"]')).toBeNull();
     } finally {
       await act(async () => {
         root.unmount();
@@ -5434,6 +5433,9 @@ describe("@edel-finance/swap-widget", () => {
         expect(panelText).toContain(scenario.expectedNetwork);
         expect(panelText).toContain(scenario.expectedIntegrator);
         expect(panelText).not.toContain(scenario.forbiddenIntegrator);
+        expect(container.querySelector('[data-testid="quote-route-row"]')).toBeNull();
+        expect(panelText).not.toContain("Route");
+        expect(panelText).not.toContain("→");
       } finally {
         await act(async () => {
           root.unmount();

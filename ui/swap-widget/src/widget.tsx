@@ -3973,37 +3973,6 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     </strong>
                   </div>
                   {(() => {
-                    const qFromUpper = quote.fromAsset.trim().toUpperCase();
-                    const qToUpper = quote.toAsset.trim().toUpperCase();
-                    let routeToShow: string[] | null = null;
-                    if (Array.isArray(quote.route) && quote.route.length > 2) {
-                      routeToShow = quote.route;
-                    } else if (
-                      qFromUpper &&
-                      qToUpper &&
-                      qFromUpper !== "USDCX" &&
-                      qToUpper !== "USDCX"
-                    ) {
-                      if (pairs.length > 0) {
-                        const resolved = resolveSwapRoute(pairs, quote.fromAsset, quote.toAsset);
-                        if (resolved && resolved.length > 2) {
-                          routeToShow = resolved;
-                        } else if (!hasActivePair(pairs, quote.fromAsset, quote.toAsset)) {
-                          routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
-                        }
-                      } else {
-                        routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
-                      }
-                    }
-                    if (!routeToShow) return null;
-                    return (
-                      <div className="edel-sw-fee-line" data-testid="quote-route-row">
-                        <span>Route</span>
-                        <strong data-testid="quote-route-value">{routeToShow.join(" → ")}</strong>
-                      </div>
-                    );
-                  })()}
-                  {(() => {
                     const feeAsset = resolveQuoteFeeAsset(quote);
                     return (
                       <>
