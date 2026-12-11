@@ -1642,4 +1642,217 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(prepared.alreadyActive).toBe(true);
     expect(prepared.alreadyPreapproved).toBe(true);
   });
+
+  test("normalizes quote and order feeBreakdown using feeAsset symbol and decimals instead of toAsset", async () => {
+    const responses: Record<string, unknown> = {
+      "USDCx->NVDAe": {
+        quote: {
+          quoteId: "q_buy_nvda_diff_dec",
+          fromAsset: "USDCx",
+          toAsset: "NVDAe",
+          fromDecimals: 10,
+          toDecimals: 6,
+          fromAmountAtoms: "10000000000000",
+          toAmountAtoms: "7867000",
+          minAmountOutAtoms: "7788330",
+          maxSlippageBps: 100,
+          priceImpactBps: 171,
+          estimatedSeconds: 18,
+          feeBreakdown: {
+            feeAsset: "USDCx",
+            spotTakerFeeBps: 2.5,
+            rfqFeeBps: 22.5,
+            integratorFeeBps: 10,
+            spotTakerFeeAtoms: "2500000000",
+            rfqFeeAtoms: "22500000000",
+            networkFeeAtoms: "150000000",
+            integratorFeeAtoms: "10000000000",
+            totalFeeAtoms: "35150000000",
+          },
+          expiresAtEpochMs: 1_800_000_020_000,
+          ttlMs: 20_000,
+        },
+      },
+      "CC->EDELx": {
+        quote: {
+          quoteId: "q_2hop_diff_dec",
+          fromAsset: "CC",
+          toAsset: "EDELx",
+          fromDecimals: 8,
+          toDecimals: 6,
+          fromAmountAtoms: "1000000000",
+          toAmountAtoms: "88520000",
+          minAmountOutAtoms: "87634800",
+          maxSlippageBps: 100,
+          priceImpactBps: 0,
+          estimatedSeconds: 18,
+          route: ["CC", "USDCx", "EDELx"],
+          feeBreakdown: {
+            feeAsset: "USDCx",
+            spotTakerFeeBps: 5,
+            rfqFeeBps: 22.5,
+            integratorFeeBps: 0,
+            spotTakerFeeAtoms: "3384231",
+            rfqFeeAtoms: "15229038",
+            networkFeeAtoms: "150000000",
+            integratorFeeAtoms: "0",
+            totalFeeAtoms: "168613269",
+          },
+          expiresAtEpochMs: 1_800_000_020_000,
+          ttlMs: 20_000,
+        },
+      },
+      "USDCx->CUSTOM": {
+        quote: {
+          quoteId: "q_explicit_fee_dec",
+          fromAsset: "USDCx",
+          toAsset: "CUSTOM",
+          fromDecimals: 10,
+          toDecimals: 10,
+          fromAmountAtoms: "1000000000000",
+          toAmountAtoms: "50000000000",
+          minAmountOutAtoms: "49500000000",
+          maxSlippageBps: 100,
+          priceImpactBps: 0,
+          feeBreakdown: {
+            feeAsset: "FEE6",
+            feeDecimals: 6,
+            spotTakerFeeBps: 2.5,
+            rfqFeeBps: 22.5,
+            integratorFeeBps: 10,
+            spotTakerFeeAtoms: "250000",
+            rfqFeeAtoms: "2250000",
+            networkFeeAtoms: "15000",
+            integratorFeeAtoms: "1000000",
+          },
+          expiresAtEpochMs: 1_800_000_020_000,
+          ttlMs: 20_000,
+        },
+      },
+      "CC->NOFEEASSET": {
+        quote: {
+          quoteId: "q_missing_fee_asset",
+          fromAsset: "CC",
+          toAsset: "NOFEEASSET",
+          fromDecimals: 10,
+          toDecimals: 8,
+          fromAmountAtoms: "100000000000",
+          toAmountAtoms: "500000000",
+          minAmountOutAtoms: "495000000",
+          maxSlippageBps: 100,
+          priceImpactBps: 0,
+          feeBreakdown: {
+            spotTakerFeeBps: 25,
+            rfqFeeBps: 0,
+            integratorFeeBps: 10,
+            spotTakerFeeAtoms: "1250000",
+            rfqFeeAtoms: "0",
+            networkFeeAtoms: "500000",
+            integratorFeeAtoms: "500000",
+          },
+          expiresAtEpochMs: 1_800_000_020_000,
+          ttlMs: 20_000,
+        },
+      },
+    };
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/v2/swaps/quotes")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          fromAsset: string;
+          toAsset: string;
+        };
+        return mockJsonResponse(responses[`${body.fromAsset}->${body.toAsset}`] ?? {});
+      }
+      if (url.includes("/v2/swaps/orders/swap_fee_unit_1")) {
+        return mockJsonResponse({
+          order: {
+            swapId: "swap_fee_unit_1",
+            quoteId: "q_buy_nvda_diff_dec",
+            status: "settled",
+            fromAsset: "USDCx",
+            toAsset: "NVDAe",
+            fromDecimals: 10,
+            toDecimals: 6,
+            fromAmountAtoms: "10000000000000",
+            toAmountAtoms: "7867000",
+            minAmountOutAtoms: "7788330",
+            maxSlippageBps: 100,
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 2.5,
+              rfqFeeBps: 22.5,
+              integratorFeeBps: 10,
+              spotTakerFeeAtoms: "2500000000",
+              rfqFeeAtoms: "22500000000",
+              networkFeeAtoms: "150000000",
+              integratorFeeAtoms: "10000000000",
+            },
+            createdAtEpochMs: 1_800_000_000_000,
+            updatedAtEpochMs: 1_800_000_005_000,
+            expiresAtEpochMs: 1_800_000_020_000,
+          },
+        });
+      }
+      return mockJsonResponse({});
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    // Buy USDCx (10 dec) -> NVDAe (6 dec): fees use USDCx 10 decimals, not toAsset 6 decimals
+    const buyQuote = await client.getSwapQuote({
+      fromAsset: "USDCx",
+      toAsset: "NVDAe",
+      fromAmount: "1000",
+    });
+    expect(buyQuote.fees.feeAsset).toBe("USDCx");
+    expect(buyQuote.fees.networkFeeAsset).toBe("USDCx");
+    expect(buyQuote.fees.edelRfqFeeAmount).toBe("2.5");
+    expect(buyQuote.fees.networkFeeAmount).toBe("0.015");
+    expect(buyQuote.fees.integratorFeeAmount).toBe("1");
+
+    // 2-hop CC (8 dec) -> EDELx (6 dec) via USDCx: fees use USDCx 10 decimals, not toAsset 6 decimals
+    const twoHopQuote = await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "EDELx",
+      fromAmount: "10",
+    });
+    expect(twoHopQuote.fees.feeAsset).toBe("USDCx");
+    expect(twoHopQuote.fees.networkFeeAsset).toBe("USDCx");
+    expect(twoHopQuote.fees.edelRfqFeeAmount).toBe("0.0018613269");
+    expect(twoHopQuote.fees.networkFeeAmount).toBe("0.015");
+    expect(twoHopQuote.fees.integratorFeeAmount).toBe("0");
+
+    // Explicit feeDecimals overrides inferred asset decimals
+    const explicitDecQuote = await client.getSwapQuote({
+      fromAsset: "USDCx",
+      toAsset: "CUSTOM",
+      fromAmount: "100",
+    });
+    expect(explicitDecQuote.fees.feeAsset).toBe("FEE6");
+    expect(explicitDecQuote.fees.edelRfqFeeAmount).toBe("2.5");
+    expect(explicitDecQuote.fees.networkFeeAmount).toBe("0.015");
+    expect(explicitDecQuote.fees.integratorFeeAmount).toBe("1");
+
+    // Missing feeAsset falls back cleanly to toAsset and toDecimals
+    const fallbackQuote = await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "NOFEEASSET",
+      fromAmount: "10",
+    });
+    expect(fallbackQuote.fees.feeAsset).toBe("NOFEEASSET");
+    expect(fallbackQuote.fees.networkFeeAsset).toBe("NOFEEASSET");
+    expect(fallbackQuote.fees.edelRfqFeeAmount).toBe("0.0125");
+    expect(fallbackQuote.fees.networkFeeAmount).toBe("0.005");
+    expect(fallbackQuote.fees.integratorFeeAmount).toBe("0.005");
+
+    // Order unwrapping applies the same feeAsset and feeDecimals rules
+    const order = await client.getSwapOrder("swap_fee_unit_1");
+    expect(order.fees.feeAsset).toBe("USDCx");
+    expect(order.fees.networkFeeAsset).toBe("USDCx");
+    expect(order.fees.edelRfqFeeAmount).toBe("2.5");
+    expect(order.fees.networkFeeAmount).toBe("0.015");
+    expect(order.fees.integratorFeeAmount).toBe("1");
+  });
 });
