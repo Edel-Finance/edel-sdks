@@ -945,8 +945,23 @@ export function extractLiveMidPriceFromFrame(
 }
 
 /**
+ * Resolve the asset symbol in which a quote's fee amounts (Edel RFQ fee,
+ * integrator markup, and network fee) are denominated. Prefers
+ * `quote.fees.feeAsset`, then `quote.fees.networkFeeAsset`, falling back to
+ * `quote.toAsset` only when both are absent.
+ */
+export function resolveQuoteFeeAsset(quote: SwapQuote): string {
+  const feeAsset = quote.fees.feeAsset?.trim();
+  if (feeAsset) return feeAsset;
+  const networkFeeAsset = quote.fees.networkFeeAsset?.trim();
+  if (networkFeeAsset) return networkFeeAsset;
+  return quote.toAsset;
+}
+
+/**
  * Recalculate a browsing `SwapQuote` in place when a live WebSocket price tick arrives,
- * deducting RFQ fee, integrator fee, and network fee accurately.
+ * deducting RFQ fee, integrator fee, and network fee accurately while keeping displayed
+ * fee amounts denominated in `feeAsset`.
  */
 export function recalculateQuoteWithLiveRate(
   quote: SwapQuote,
@@ -960,25 +975,29 @@ export function recalculateQuoteWithLiveRate(
   }
 
   const grossOut = fromNum * liveRate;
-  const edelRfqFeeNum =
+  const edelRfqFeeInToAsset =
     quote.fees.edelRfqFeeBps > 0 ? grossOut * (quote.fees.edelRfqFeeBps / 10_000) : 0;
-  const integratorFeeNum =
+  const integratorFeeInToAsset =
     quote.fees.integratorFeeBps > 0 ? grossOut * (quote.fees.integratorFeeBps / 10_000) : 0;
 
   const rawNetworkFee = Number(quote.fees.networkFeeAmount);
-  const networkFeeAsset = quote.fees.networkFeeAsset?.trim().toUpperCase() ?? "";
+  const feeAssetUpper = resolveQuoteFeeAsset(quote).trim().toUpperCase();
+  const networkFeeAssetUpper = (quote.fees.networkFeeAsset?.trim() || feeAssetUpper).toUpperCase();
   const toAssetUpper = quote.toAsset.trim().toUpperCase();
   const fromAssetUpper = quote.fromAsset.trim().toUpperCase();
   let networkFeeInToAsset = 0;
   if (Number.isFinite(rawNetworkFee) && rawNetworkFee > 0) {
-    if (networkFeeAsset === toAssetUpper) {
+    if (networkFeeAssetUpper === toAssetUpper) {
       networkFeeInToAsset = rawNetworkFee;
-    } else if (networkFeeAsset === fromAssetUpper) {
+    } else if (networkFeeAssetUpper === fromAssetUpper) {
       networkFeeInToAsset = rawNetworkFee * liveRate;
     }
   }
 
-  const netOut = Math.max(0, grossOut - edelRfqFeeNum - integratorFeeNum - networkFeeInToAsset);
+  const netOut = Math.max(
+    0,
+    grossOut - edelRfqFeeInToAsset - integratorFeeInToAsset - networkFeeInToAsset,
+  );
   const minReceivedNum = netOut * (1 - maxSlippageBps / 10_000);
 
   const prevMinReceived = Number(quote.minReceived);
@@ -995,12 +1014,27 @@ export function recalculateQuoteWithLiveRate(
     }
   }
 
-  const edelRfqFeeAmount =
-    quote.fees.edelRfqFeeBps > 0 ? formatLiveDecimal(edelRfqFeeNum) : quote.fees.edelRfqFeeAmount;
-  const integratorFeeAmount =
-    quote.fees.integratorFeeBps > 0
-      ? formatLiveDecimal(integratorFeeNum)
-      : quote.fees.integratorFeeAmount;
+  // Keep Edel RFQ fee and integrator markup denominated in feeAsset:
+  // scale against grossOut when feeAsset is toAsset, against fromNum when
+  // feeAsset is fromAsset, and preserve server-quoted amounts for multi-hop
+  // swaps whose feeAsset (e.g. USDCx) is neither leg endpoint.
+  let edelRfqFeeAmount = quote.fees.edelRfqFeeAmount;
+  let integratorFeeAmount = quote.fees.integratorFeeAmount;
+  if (feeAssetUpper === toAssetUpper) {
+    if (quote.fees.edelRfqFeeBps > 0) {
+      edelRfqFeeAmount = formatLiveDecimal(edelRfqFeeInToAsset);
+    }
+    if (quote.fees.integratorFeeBps > 0) {
+      integratorFeeAmount = formatLiveDecimal(integratorFeeInToAsset);
+    }
+  } else if (feeAssetUpper === fromAssetUpper) {
+    if (quote.fees.edelRfqFeeBps > 0) {
+      edelRfqFeeAmount = formatLiveDecimal(fromNum * (quote.fees.edelRfqFeeBps / 10_000));
+    }
+    if (quote.fees.integratorFeeBps > 0) {
+      integratorFeeAmount = formatLiveDecimal(fromNum * (quote.fees.integratorFeeBps / 10_000));
+    }
+  }
 
   return {
     ...quote,
@@ -3877,7 +3911,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                       />
                     </svg>
                     <span>
-                      {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
+                      {quote.fees.networkFeeAmount}{" "}
+                      {quote.fees.networkFeeAsset || resolveQuoteFeeAsset(quote)}
                     </span>
                   </span>
                   {showFirmCountdown ? (
@@ -3938,59 +3973,38 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     </strong>
                   </div>
                   {(() => {
-                    const qFromUpper = quote.fromAsset.trim().toUpperCase();
-                    const qToUpper = quote.toAsset.trim().toUpperCase();
-                    let routeToShow: string[] | null = null;
-                    if (Array.isArray(quote.route) && quote.route.length > 2) {
-                      routeToShow = quote.route;
-                    } else if (
-                      qFromUpper &&
-                      qToUpper &&
-                      qFromUpper !== "USDCX" &&
-                      qToUpper !== "USDCX"
-                    ) {
-                      if (pairs.length > 0) {
-                        const resolved = resolveSwapRoute(pairs, quote.fromAsset, quote.toAsset);
-                        if (resolved && resolved.length > 2) {
-                          routeToShow = resolved;
-                        } else if (!hasActivePair(pairs, quote.fromAsset, quote.toAsset)) {
-                          routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
-                        }
-                      } else {
-                        routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
-                      }
-                    }
-                    if (!routeToShow) return null;
+                    const feeAsset = resolveQuoteFeeAsset(quote);
                     return (
-                      <div className="edel-sw-fee-line" data-testid="quote-route-row">
-                        <span>Route</span>
-                        <strong data-testid="quote-route-value">{routeToShow.join(" → ")}</strong>
-                      </div>
+                      <>
+                        <div className="edel-sw-fee-line" data-testid="quote-rfq-fee-row">
+                          <span>Edel RFQ fee ({formatBps(quote.fees.edelRfqFeeBps)})</span>
+                          <strong data-testid="quote-rfq-fee-value">
+                            {quote.fees.edelRfqFeeAmount} {feeAsset}
+                          </strong>
+                        </div>
+                        <div className="edel-sw-fee-line" data-testid="quote-network-fee-row">
+                          <span>Network fee</span>
+                          <strong data-testid="quote-network-fee-value">
+                            {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset || feeAsset}
+                          </strong>
+                        </div>
+                        {isSelfPreapprovalRequired && (
+                          <div
+                            className="edel-sw-fee-note"
+                            data-testid="quote-preapproval-fee-note"
+                          >
+                            Includes one-time {toAsset} pre-approval
+                          </div>
+                        )}
+                        <div className="edel-sw-fee-line" data-testid="quote-integrator-fee-row">
+                          <span>Integrator markup ({formatBps(quote.fees.integratorFeeBps)})</span>
+                          <strong data-testid="quote-integrator-fee-value">
+                            {quote.fees.integratorFeeAmount} {feeAsset}
+                          </strong>
+                        </div>
+                      </>
                     );
                   })()}
-                  <div className="edel-sw-fee-line">
-                    <span>Edel RFQ fee ({formatBps(quote.fees.edelRfqFeeBps)})</span>
-                    <strong>
-                      {quote.fees.edelRfqFeeAmount} {quote.toAsset}
-                    </strong>
-                  </div>
-                  <div className="edel-sw-fee-line">
-                    <span>Network fee</span>
-                    <strong>
-                      {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
-                    </strong>
-                  </div>
-                  {isSelfPreapprovalRequired && (
-                    <div className="edel-sw-fee-note" data-testid="quote-preapproval-fee-note">
-                      Includes one-time {toAsset} pre-approval
-                    </div>
-                  )}
-                  <div className="edel-sw-fee-line">
-                    <span>Integrator markup ({formatBps(quote.fees.integratorFeeBps)})</span>
-                    <strong>
-                      {quote.fees.integratorFeeAmount} {quote.toAsset}
-                    </strong>
-                  </div>
                   <div className="edel-sw-fee-line">
                     <span>Price impact</span>
                     <strong>{formatBps(quote.priceImpactBps)}</strong>

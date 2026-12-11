@@ -113,6 +113,8 @@ export interface SwapQuoteRequest {
 }
 
 export interface SwapFeeBreakdown {
+  /** Asset symbol in which feeBreakdown amounts (Edel RFQ fee, integrator markup, network fee) are denominated (e.g. "USDCx"). */
+  feeAsset?: string;
   edelRfqFeeAmount: string;
   edelRfqFeeBps: number;
   networkFeeAmount: string;

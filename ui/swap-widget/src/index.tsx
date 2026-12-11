@@ -123,6 +123,7 @@ export {
   recalculateQuoteWithLiveRate,
   resolveAvailableWalletAdapters,
   resolveInitialSlippageBps,
+  resolveQuoteFeeAsset,
   resolveSpotMarketForPair,
   resolveSwapRoute,
   SLIPPAGE_PRESETS_BPS,
