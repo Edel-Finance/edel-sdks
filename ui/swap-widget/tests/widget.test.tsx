@@ -5830,4 +5830,175 @@ describe("@edel-finance/swap-widget", () => {
       Object.assign(globalThis, prevGlobals);
     }
   });
+
+  test("rejects unsafe spotPricesUrl on fallback fetch, clears stale spot prices on network change, and updates TestNet USD.e live WS estimates", async () => {
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      CustomEvent: globalThis.CustomEvent,
+      KeyboardEvent: globalThis.KeyboardEvent,
+      PointerEvent: globalThis.PointerEvent,
+      MouseEvent: globalThis.MouseEvent,
+      fetch: globalThis.fetch,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+    const fetchCalls: string[] = [];
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      CustomEvent: win.CustomEvent,
+      KeyboardEvent: win.KeyboardEvent,
+      PointerEvent: win.PointerEvent,
+      MouseEvent: win.MouseEvent,
+      fetch: (async (input: string | URL | Request) => {
+        fetchCalls.push(String(input));
+        return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+      }) as typeof fetch,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const noSpotMethodClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => SAMPLE_QUOTE,
+      realtime: () => ({
+        connect: () => {},
+        subscribe: () => () => {},
+        unsubscribe: () => {},
+        onMessage: () => () => {},
+        close: () => {},
+      }),
+    } as unknown as EdelClient;
+
+    let wsListener: ((frame: unknown) => void) | null = null;
+    const makeNetworkClient = (price: number) =>
+      ({
+        getSwapPairs: async () => [
+          {
+            pairId: "CC/USD.e",
+            fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 10, chain: "canton" },
+            toAsset: { symbol: "USD.e", name: "TestNet USD", decimals: 10, chain: "canton" },
+            minFromAmount: "1",
+            maxFromAmount: "100000",
+            active: true,
+          },
+        ],
+        getMarkets: async () => [],
+        getSpotTickers: async () =>
+          price > 0 ? [{ symbol: "CC/USDCx", last: String(price) }] : {},
+        getSwapQuote: async () => ({
+          ...SAMPLE_QUOTE,
+          fromAsset: "CC",
+          toAsset: "USD.e",
+          fromAmount: "100",
+          toAmount: "20",
+          rate: "0.2",
+        }),
+        realtime: () => ({
+          connect: () => {},
+          subscribe: () => () => {},
+          unsubscribe: () => {},
+          onMessage: (fn: (frame: unknown) => void) => {
+            wsListener = fn;
+            return () => {
+              wsListener = null;
+            };
+          },
+          close: () => {},
+        }),
+      }) as unknown as EdelClient;
+
+    try {
+      // 1. Unsafe spotPricesUrl values are blocked before globalThis.fetch on the fallback path
+      for (const unsafeUrl of [
+        "http://evil.example/tickers",
+        "//evil.example/tickers",
+        "/\\evil.example/tickers",
+        "https://user:pass@evil.example/tickers",
+        "javascript:alert(1)",
+      ]) {
+        await act(async () => {
+          root.render(
+            <EdelSwapWidget
+              key="unsafe-fallback"
+              client={noSpotMethodClient}
+              spotPricesUrl={unsafeUrl}
+              defaultFrom="CC"
+              defaultTo="USDCx"
+            />,
+          );
+        });
+      }
+      expect(fetchCalls).toEqual([]);
+
+      // 2. Switching network / client clears stale spotTickerUsdPrices and cachedUsdPrices
+      const mainnetClient = makeNetworkClient(0.5);
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            key="network-switch"
+            client={mainnetClient}
+            network="mainnet"
+            defaultFrom="CC"
+            defaultTo="USD.e"
+          />,
+        );
+      });
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $50.00",
+      );
+
+      const emptyTestnetClient = makeNetworkClient(0);
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            key="network-switch"
+            client={emptyTestnetClient}
+            network="testnet"
+            defaultFrom="CC"
+            defaultTo="USD.e"
+          />,
+        );
+      });
+      // MainNet $50.00 price must be cleared; falls back to quote.rate 0.2 * $1 USD.e = $20.00
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $20.00",
+      );
+
+      // 3. Live WS tick on TestNet CC/USD.e updates USD estimate via isUsdQuoteSymbol(..., true)
+      expect(wsListener).not.toBeNull();
+      await act(async () => {
+        wsListener?.({
+          channel: "market.book",
+          market_id: "CC-USD.e",
+          payload: {
+            bids: [["0.35", "500"]],
+            asks: [["0.35", "500"]],
+          },
+        });
+      });
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $35.00",
+      );
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
 });

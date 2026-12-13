@@ -1971,11 +1971,15 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
       { symbol: "NVDAe/USDCx", last: "140.50" },
       { symbol: "EDELx/USD.e", last: "2.00" },
       { symbol: "BTC/USDCx:USDCx", last: "95000" },
+      { symbol: "__proto__/USDCx", last: "1.00" },
+      { symbol: "constructor/USDCx", last: "1.00" },
     ]);
     expect(mainnetPrices.CC).toBeCloseTo(0.0703, 6);
     expect(mainnetPrices.NVDAE).toBe(140.5);
     expect(mainnetPrices.EDELX).toBeUndefined();
     expect(mainnetPrices.BTC).toBeUndefined();
+    expect(Object.hasOwn(mainnetPrices, "__PROTO__")).toBe(false);
+    expect(Object.hasOwn(mainnetPrices, "CONSTRUCTOR")).toBe(false);
 
     const testnetPrices = extractSpotUsdPrices(
       {
@@ -2091,8 +2095,21 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(await client.getSpotTickers()).toEqual({});
 
     await expect(client.getSpotTickers("javascript:alert(1)")).rejects.toBeInstanceOf(RangeError);
+    await expect(client.getSpotTickers("//evil.example/tickers")).rejects.toBeInstanceOf(
+      RangeError,
+    );
+    await expect(client.getSpotTickers("/\\evil.example/tickers")).rejects.toBeInstanceOf(
+      RangeError,
+    );
+    await expect(client.getSpotTickers("http://evil.example/tickers")).rejects.toBeInstanceOf(
+      RangeError,
+    );
     await expect(
       client.getSpotTickers("https://user:pass@evil.example/tickers"),
     ).rejects.toBeInstanceOf(RangeError);
+
+    mode = "array";
+    const ipv6Local = await client.getSpotTickers("http://[::1]:4000/v2/spot/tickers");
+    expect(Array.isArray(ipv6Local)).toBe(true);
   });
 });

@@ -579,7 +579,9 @@ function parsePositiveFiniteNumber(value: unknown): number | null {
   return null;
 }
 
-function isUsdQuoteSymbol(symbol: string, testnet: boolean): boolean {
+const FORBIDDEN_PRICE_KEYS = new Set(["__PROTO__", "CONSTRUCTOR", "PROTOTYPE"]);
+
+export function isUsdQuoteSymbol(symbol: string, testnet = false): boolean {
   const upper = symbol.trim().toUpperCase();
   return isUsdStablecoin(upper) || (testnet && upper === "USD.E");
 }
@@ -622,7 +624,14 @@ export function extractSpotUsdPrices(
     if (parts.length !== 2) continue;
     const base = parts[0]?.trim() ?? "";
     const counter = parts[1]?.trim() ?? "";
-    if (!base || !counter || !isUsdQuoteSymbol(counter, testnet)) continue;
+    if (
+      !base ||
+      FORBIDDEN_PRICE_KEYS.has(base) ||
+      !counter ||
+      !isUsdQuoteSymbol(counter, testnet)
+    ) {
+      continue;
+    }
 
     const bid = parsePositiveFiniteNumber(ticker.bid);
     const ask = parsePositiveFiniteNumber(ticker.ask);

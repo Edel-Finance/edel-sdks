@@ -918,13 +918,31 @@ function buildQueryString(query?: Record<string, string | number | boolean | und
   return encoded ? `?${encoded}` : "";
 }
 
-function resolveSpotTickersUrl(baseUrl: string, urlOverride?: string): string {
+const RELATIVE_URL_SENTINEL_ORIGIN = "https://edel.invalid";
+
+export function resolveSpotTickersUrl(baseUrl: string, urlOverride?: string): string {
   const trimmed = typeof urlOverride === "string" ? urlOverride.trim() : "";
   if (!trimmed) {
     return `${baseUrl}/v2/spot/tickers`;
   }
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return trimmed;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) {
+      throw new RangeError(`Invalid relative spot tickers URL override: ${urlOverride}`);
+    }
+    let relativeParsed: URL;
+    try {
+      relativeParsed = new URL(trimmed, RELATIVE_URL_SENTINEL_ORIGIN);
+    } catch {
+      throw new RangeError(`Invalid spot tickers URL override: ${urlOverride}`);
+    }
+    if (
+      relativeParsed.origin !== RELATIVE_URL_SENTINEL_ORIGIN ||
+      relativeParsed.username ||
+      relativeParsed.password
+    ) {
+      throw new RangeError(`Invalid relative spot tickers URL override: ${urlOverride}`);
+    }
+    return `${relativeParsed.pathname}${relativeParsed.search}`;
   }
   let parsed: URL;
   try {
@@ -937,7 +955,9 @@ function resolveSpotTickersUrl(baseUrl: string, urlOverride?: string): string {
   }
   const isLocalHttp =
     parsed.protocol === "http:" &&
-    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+    (parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "[::1]");
   if (parsed.protocol !== "https:" && !isLocalHttp) {
     throw new RangeError(
       `Unsupported spot tickers URL protocol "${parsed.protocol}"; expected https or local http.`,
@@ -1129,27 +1149,27 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
   };
 }
 
+interface FeeAssetDecimalContext {
+  fromAsset: string;
+  fromDecimals: number;
+  toAsset: string;
+  toDecimals: number;
+}
+
 function inferFeeAssetDecimals(
   feeAsset: string | undefined,
-  fromAsset: string,
-  fromDecimals: number,
-  toAsset: string,
-  toDecimals: number,
+  context: FeeAssetDecimalContext,
 ): number {
-  if (!feeAsset) return toDecimals;
+  if (!feeAsset) return context.toDecimals;
   const feeUpper = feeAsset.toUpperCase();
-  if (feeUpper === fromAsset.trim().toUpperCase()) return fromDecimals;
-  if (feeUpper === toAsset.trim().toUpperCase()) return toDecimals;
+  if (feeUpper === context.fromAsset.trim().toUpperCase()) return context.fromDecimals;
+  if (feeUpper === context.toAsset.trim().toUpperCase()) return context.toDecimals;
   return DEFAULT_SWAP_ATOM_DECIMALS;
 }
 
 function normalizeSwapFeeBreakdown(
   raw: unknown,
-  options: {
-    fromAsset: string;
-    fromDecimals: number;
-    toAsset: string;
-    toDecimals: number;
+  options: FeeAssetDecimalContext & {
     quoteFeeDecimals?: unknown;
   },
 ): SwapFeeBreakdown {
@@ -1166,10 +1186,7 @@ function normalizeSwapFeeBreakdown(
   const networkFeeAsset = explicitNetworkFeeAsset ?? explicitFeeAsset ?? options.toAsset;
   const inferredFeeDecimals = inferFeeAssetDecimals(
     explicitFeeAsset ?? explicitNetworkFeeAsset,
-    options.fromAsset,
-    options.fromDecimals,
-    options.toAsset,
-    options.toDecimals,
+    options,
   );
   const feeDecimals = resolveSwapDecimals(
     fb.feeDecimals ?? options.quoteFeeDecimals,

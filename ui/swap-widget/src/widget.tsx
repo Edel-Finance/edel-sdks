@@ -15,10 +15,12 @@ import {
   formatMinimumNetworkFeeError,
   formatSwapQuoteError,
   formatTotalSwapFees,
+  isUsdQuoteSymbol,
   isUsdStablecoin,
   MAX_SLIPPAGE_BPS,
   type MarketSummary,
   MIN_SLIPPAGE_BPS,
+  resolveSpotTickersUrl,
   type SpotTickerLike,
   type SwapFeeCurrencyTotal,
   type SwapFeeSummary,
@@ -1646,17 +1648,71 @@ function SlippagePopover({
   );
 }
 
+function isEventInsideElement(event: Event, element: HTMLElement | null): boolean {
+  if (!element) return false;
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  if (path.length > 0) return path.includes(element);
+  return Boolean(event.target && element.contains(event.target as Node));
+}
+
+function ChevronDownIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M4 6L8 10L12 6"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ViewReceiptButton({
+  swapId,
+  onViewReceipt,
+}: {
+  swapId?: string;
+  onViewReceipt?: (swapId: string) => void;
+}) {
+  if (!onViewReceipt || !swapId) return null;
+  return (
+    <button
+      type="button"
+      className="edel-sw-ghost-btn"
+      data-testid="swap-view-receipt-btn"
+      onClick={() => onViewReceipt(swapId)}
+    >
+      View receipt
+    </button>
+  );
+}
+
+interface QuoteCountdownState {
+  showFirmCountdown: boolean;
+  firmQuoteExpired: boolean;
+  remainingSec: number;
+  orderTerminal: boolean;
+  ttlPercent: number;
+}
+
 interface QuoteSummarySectionProps {
   quote: SwapQuote | null;
   loadingQuote: boolean;
   quoteError: string | null;
   detailsOpen: boolean;
   onToggleDetails: () => void;
-  showFirmCountdown: boolean;
-  firmQuoteExpired: boolean;
-  remainingSec: number;
-  orderTerminal: boolean;
-  ttlPercent: number;
+  countdown: QuoteCountdownState;
   isSelfPreapprovalRequired: boolean;
   toAsset: string;
 }
@@ -1667,14 +1723,12 @@ function QuoteSummarySection({
   quoteError,
   detailsOpen,
   onToggleDetails,
-  showFirmCountdown,
-  firmQuoteExpired,
-  remainingSec,
-  orderTerminal,
-  ttlPercent,
+  countdown,
   isSelfPreapprovalRequired,
   toAsset,
 }: QuoteSummarySectionProps) {
+  const { showFirmCountdown, firmQuoteExpired, remainingSec, orderTerminal, ttlPercent } =
+    countdown;
   if (!quote) {
     if (quoteError) return null;
     return (
@@ -1685,24 +1739,7 @@ function QuoteSummarySection({
           </span>
           <span className="edel-sw-quote-meta">
             <span className="edel-sw-quote-details-label">Quote details</span>
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 16 16"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              className="edel-sw-quote-chevron"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path
-                d="M4 6L8 10L12 6"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <ChevronDownIcon className="edel-sw-quote-chevron" />
           </span>
         </div>
         <div className="edel-sw-quote-totals">
@@ -1779,24 +1816,7 @@ function QuoteSummarySection({
             </span>
           )}
           <span className="edel-sw-quote-details-label">Quote details</span>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            className="edel-sw-quote-chevron"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path
-              d="M4 6L8 10L12 6"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <ChevronDownIcon className="edel-sw-quote-chevron" />
         </span>
         {!orderTerminal && (
           <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
@@ -2196,10 +2216,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   useEffect(() => {
     if (!openPicker) return;
     const handlePointerDown = (event: PointerEvent) => {
-      const container = pairRef.current;
-      if (!container) return;
-      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-      if (path.length > 0 ? !path.includes(container) : !container.contains(event.target as Node)) {
+      if (!isEventInsideElement(event, pairRef.current)) {
         setOpenPicker(null);
       }
     };
@@ -2220,21 +2237,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   useEffect(() => {
     if (!slippageOpen) return;
     const handlePointerDown = (event: PointerEvent) => {
-      const popover = slippagePopoverRef.current;
-      const trigger = slippageTriggerRef.current;
-      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-      const target = event.target as Node | null;
-      const insidePopover = popover
-        ? path.length > 0
-          ? path.includes(popover)
-          : Boolean(target && popover.contains(target))
-        : false;
-      const insideTrigger = trigger
-        ? path.length > 0
-          ? path.includes(trigger)
-          : Boolean(target && trigger.contains(target))
-        : false;
-      if (!insidePopover && !insideTrigger) {
+      if (
+        !isEventInsideElement(event, slippagePopoverRef.current) &&
+        !isEventInsideElement(event, slippageTriggerRef.current)
+      ) {
         setSlippageOpen(false);
       }
     };
@@ -2307,8 +2313,16 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, [client]);
 
+  // Clear cached USD prices when switching client or network so stale prices never bleed across networks
+  useEffect(() => {
+    void client;
+    void network;
+    setCachedUsdPrices({});
+  }, [client, network]);
+
   // One-shot spot ticker bootstrap for USDCx-based USD estimates (live ticks come via WebSocket)
   useEffect(() => {
+    setSpotTickerUsdPrices({});
     const trimmedUrl = spotPricesUrl?.trim();
     const hasClientMethod = typeof client.getSpotTickers === "function";
     if (!hasClientMethod && !trimmedUrl) {
@@ -2323,13 +2337,20 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
         if (hasClientMethod) {
           raw = await client.getSpotTickers(trimmedUrl, { signal: controller?.signal });
         } else if (trimmedUrl && typeof globalThis.fetch === "function") {
-          const response = await globalThis.fetch(trimmedUrl, {
+          const validatedUrl = resolveSpotTickersUrl(
+            client.baseUrl || "https://mainnet.edel-api.xyz",
+            trimmedUrl,
+          );
+          const response = await globalThis.fetch(validatedUrl, {
             method: "GET",
             headers: { Accept: "application/json" },
             credentials: "omit",
             signal: controller?.signal,
           });
-          if (!response.ok) return;
+          if (!response.ok) {
+            if (active) setSpotTickerUsdPrices({});
+            return;
+          }
           raw = await response.json();
         }
         if (!active) return;
@@ -2337,11 +2358,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           raw as Readonly<Record<string, SpotTickerLike>> | readonly SpotTickerLike[],
           { testnet: network === "testnet" },
         );
-        if (Object.keys(extracted).length > 0) {
-          setSpotTickerUsdPrices(extracted);
-        }
+        setSpotTickerUsdPrices(extracted);
       } catch {
-        // Gracefully fall back to marketUsdPrices, cachedUsdPrices, and quote.rate
+        // Gracefully clear stale spot prices and fall back to marketUsdPrices, cachedUsdPrices, and quote.rate
+        if (active) setSpotTickerUsdPrices({});
       }
     };
     void loadSpotTickers();
@@ -2547,6 +2567,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     isCustomRecipient && quotePreapprovalStatus === "active",
   );
 
+  const isTestnet = network === "testnet";
   const combinedUsdPrices = useMemo<Record<string, number>>(() => {
     const merged: Record<string, number> = {
       ...cachedUsdPrices,
@@ -2554,9 +2575,9 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       ...spotTickerUsdPrices,
     };
     if (livePairMidRate !== null && livePairMidRate > 0) {
-      if (isUsdStablecoin(toAsset)) {
+      if (isUsdQuoteSymbol(toAsset, isTestnet)) {
         merged[fromUpper] = livePairMidRate;
-      } else if (isUsdStablecoin(fromAsset)) {
+      } else if (isUsdQuoteSymbol(fromAsset, isTestnet)) {
         merged[toUpper] = 1 / livePairMidRate;
       } else {
         const toUsd = merged[toUpper];
@@ -2575,29 +2596,21 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     toAsset,
     fromUpper,
     toUpper,
+    isTestnet,
   ]);
 
   const toAssetUsdPrice = useMemo<number | null>(() => {
-    if (isUsdStablecoin(toAsset) || (network === "testnet" && toUpper === "USD.E")) return 1;
-    if (isUsdStablecoin(fromAsset) || (network === "testnet" && fromUpper === "USD.E")) {
+    if (isUsdQuoteSymbol(toAsset, isTestnet)) return 1;
+    if (isUsdQuoteSymbol(fromAsset, isTestnet)) {
       if (livePairMidRate !== null && livePairMidRate > 0) return 1 / livePairMidRate;
       if (activeQuoteRate !== null && activeQuoteRate > 0) return 1 / activeQuoteRate;
     }
     return combinedUsdPrices[toUpper] ?? null;
-  }, [
-    toAsset,
-    fromAsset,
-    toUpper,
-    fromUpper,
-    network,
-    livePairMidRate,
-    activeQuoteRate,
-    combinedUsdPrices,
-  ]);
+  }, [toAsset, fromAsset, toUpper, isTestnet, livePairMidRate, activeQuoteRate, combinedUsdPrices]);
 
   const fromAssetUsdPrice = useMemo<number | null>(() => {
-    if (isUsdStablecoin(fromAsset) || (network === "testnet" && fromUpper === "USD.E")) return 1;
-    if (isUsdStablecoin(toAsset) || (network === "testnet" && toUpper === "USD.E")) {
+    if (isUsdQuoteSymbol(fromAsset, isTestnet)) return 1;
+    if (isUsdQuoteSymbol(toAsset, isTestnet)) {
       return livePairMidRate ?? combinedUsdPrices[fromUpper] ?? activeQuoteRate ?? null;
     }
     if (livePairMidRate !== null && toAssetUsdPrice !== null) {
@@ -2608,8 +2621,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     fromAsset,
     toAsset,
     fromUpper,
-    toUpper,
-    network,
+    isTestnet,
     livePairMidRate,
     activeQuoteRate,
     combinedUsdPrices,
@@ -4029,16 +4041,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             </ol>
           )}
 
-          {onViewReceipt && activeOrderId && (
-            <button
-              type="button"
-              className="edel-sw-ghost-btn"
-              data-testid="swap-view-receipt-btn"
-              onClick={() => onViewReceipt(activeOrderId)}
-            >
-              View receipt
-            </button>
-          )}
+          <ViewReceiptButton swapId={activeOrderId} onViewReceipt={onViewReceipt} />
         </div>
       ) : showSettledView && order ? (
         <div className="edel-sw-settled-view" data-testid="swap-settled-view">
@@ -4137,16 +4140,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             Swap again
           </button>
 
-          {onViewReceipt && activeOrderId && (
-            <button
-              type="button"
-              className="edel-sw-ghost-btn"
-              data-testid="swap-view-receipt-btn"
-              onClick={() => onViewReceipt(activeOrderId)}
-            >
-              View receipt
-            </button>
-          )}
+          <ViewReceiptButton swapId={activeOrderId} onViewReceipt={onViewReceipt} />
         </div>
       ) : (
         <>
@@ -4456,11 +4450,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             quoteError={quoteError}
             detailsOpen={detailsOpen}
             onToggleDetails={() => setDetailsOpen((open) => !open)}
-            showFirmCountdown={showFirmCountdown}
-            firmQuoteExpired={firmQuoteExpired}
-            remainingSec={remainingSec}
-            orderTerminal={orderTerminal}
-            ttlPercent={ttlPercent}
+            countdown={{
+              showFirmCountdown,
+              firmQuoteExpired,
+              remainingSec,
+              orderTerminal,
+              ttlPercent,
+            }}
             isSelfPreapprovalRequired={isSelfPreapprovalRequired}
             toAsset={toAsset}
           />
