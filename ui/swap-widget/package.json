@@ -21,6 +21,7 @@
   },
   "files": [
     "dist",
+    "sounds",
     "README.md"
   ],
   "scripts": {

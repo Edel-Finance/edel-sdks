@@ -8,6 +8,30 @@ Embeddable React Swap Widget and hosted iframe embed for **Edel Markets** (MainN
 pnpm add @edel-finance/swap-widget @edel-finance/sdk react react-dom
 ```
 
+## Guided swap experience
+
+The hosted swap page and `/embed` use the guided layout. Set `experience="guided"` to use the same form, review, signing and settlement screens in React or through `mountEdelSwapWidget`. Existing direct consumers keep the classic layout by default.
+
+```tsx
+import { EdelSwapWidget } from "@edel-finance/swap-widget";
+
+<EdelSwapWidget
+  experience="guided"
+  network="mainnet"
+  businessId="your-business-id"
+  theme="dark"
+  onOrderRecorded={(order) => saveToHistory(order)}
+  onSwapComplete={(order) => refreshBalances(order)}
+  onViewReceipt={(id) => navigateToReceipt(id)}
+/>;
+```
+
+- Use a container up to 480px wide. The default backdrop protects contrast on transparent hosts. Set `frameless` when the surrounding page supplies the matching surface. The widget uses Alcyone if the host loads it and falls back to system fonts.
+- The SDK loads spot tickers once and subscribes to live prices. For deployments requiring a same-origin proxy, pass a fixed `spotPricesUrl` such as `/api/spot-prices/mainnet`. Forward that route to the matching network's public `/v2/spot/tickers` without credentials. An expired RFQ requires a fresh quote before review.
+- The built-in wallet picker silently verifies the last tab session when the adapter supports `restoreSession`. For a shared navigation bar, use `useSwapWallet` and `SwapWalletSheet`, then pass `walletAdapter`, `connectedPartyId`, and `onRequestConnect` together. Key the wallet owner by network. Import the optional Loop SDK adapter from the Loop subpath for Loop session restore. The Edel Test Wallet adapter is for testnet only.
+- Persist `onOrderRecorded` updates by order ID. Pass a previously submitted `initialOrder` to resume tracking. After an uncertain signature or submit response the widget checks the original order and never sends a second transfer automatically. Only a newly observed settlement fires the completion callback and chime.
+- Pass `active={false}` while the widget is hidden. Order tracking stays live. Sounds are enabled by default. Use `sounds={false}` to disable playback, or share a `useSwapSounds(active)` controller with the host. The four audio files ship with the package. For Vite development, exclude the widget from dependency prebundling so asset URLs resolve from the package.
+
 ## React (with Supa Wallet and Loop Wallet)
 
 ```tsx

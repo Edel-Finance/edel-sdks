@@ -11,6 +11,13 @@ export {
   type SupaSdkSignRawHashResult,
 } from "./adapters/supa.js";
 export {
+  createEdelTestWalletAdapter,
+  EDEL_TEST_WALLET_LOGO_DATA_URI,
+  TESTNET_INTEGRATOR_ID,
+  TESTNET_WALLET_PARTY_ID_STORAGE_KEY,
+} from "./adapters/testnet.js";
+export { EdelSwapWidget } from "./EdelSwapWidget.js";
+export {
   buildSwapWidgetEmbedSnippet,
   buildSwapWidgetUrl,
   EDEL_SWAP_IFRAME_MESSAGE_SOURCE,
@@ -33,6 +40,21 @@ export {
   type SwapWidgetEmbedOptions,
   type WidgetRootLike,
 } from "./embed.js";
+export {
+  Icon as SwapIcon,
+  lookupCurrencyLogoUrl,
+  Sheet as SwapSheet,
+  useModalDialog,
+} from "./guided/Controls.js";
+export { Outcome as SwapOutcome, Progress as SwapProgress } from "./guided/Tracking.js";
+export { useOrderStatus as useSwapOrderStatus } from "./guided/useOrderStatus.js";
+export { type Sounds as SwapSounds, useSounds as useSwapSounds } from "./guided/useSounds.js";
+export {
+  resolveAdapterIcon,
+  type SessionProvider,
+  SwapWalletSheet,
+  useSwapWallet,
+} from "./guided/walletSession.js";
 export {
   CantonChainBadge,
   EdelBrandMark,
@@ -90,7 +112,6 @@ export {
   DEFAULT_SWAP_ASSETS,
   DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   DEFAULT_WIDGET_SLIPPAGE_BPS,
-  EdelSwapWidget,
   type EdelSwapWidgetProps,
   type EstimateSwapUsdOptions,
   type EstimateSwapUsdRequest,

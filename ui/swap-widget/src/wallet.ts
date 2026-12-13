@@ -117,6 +117,8 @@ export interface SwapWidgetSubmitTransactionOptions {
 }
 
 export interface SwapWidgetWalletAdapter {
+  /** Optional account and connection notifications used by the guided experience. */
+  sessionProvider?: () => import("./guided/walletSession.js").SessionProvider;
   /** Display name shown in the wallet picker and sign CTA (e.g. "Supanova"). */
   readonly name: string;
   /** Optional subtitle shown in the Connect Wallet sheet (e.g. "Canton Wallet"). */
@@ -766,6 +768,7 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
       return getWallet();
     },
     supanovaOptions,
+    sessionProvider: getWallet,
 
     async connect(): Promise<SwapWidgetWalletAccount> {
       const wallet = getWallet();

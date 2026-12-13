@@ -242,6 +242,16 @@ export function normalizeWidgetErrorMessage(err: unknown, fallbackMessage?: stri
 }
 
 export interface EdelSwapWidgetProps {
+  /** Use the full guided form, review, wallet signing and live settlement screens. */
+  experience?: "classic" | "guided";
+  /** Omit the guided backdrop when the page already provides a matching surface. */
+  frameless?: boolean;
+  /** Optional disconnect control for host-managed accounts without their own navigation. */
+  onRequestDisconnect?: () => void;
+  /** Pause browsing while the guided widget is hidden, retaining any submitted order. */
+  active?: boolean;
+  /** Guided cues are on by default. Pass false to mute or share a useSwapSounds controller. */
+  sounds?: false | import("./guided/useSounds.js").Sounds;
   /** Business / partner identifier for fee attribution (SuperNova, Loop, etc.). */
   businessId?: string;
   /** @deprecated Backwards-compatible alias for `businessId`. */
@@ -1909,7 +1919,7 @@ function QuoteSummarySection({
   );
 }
 
-export function EdelSwapWidget(props: EdelSwapWidgetProps) {
+export function ClassicWidget(props: EdelSwapWidgetProps) {
   const {
     businessId,
     integratorId,

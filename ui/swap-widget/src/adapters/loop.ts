@@ -132,6 +132,8 @@ export interface LoopSdkClientLike {
  * Options for `createLoopSdkWalletAdapter`.
  */
 export interface CreateLoopSdkWalletAdapterOptions {
+  /** Surface holding lookup failures so the user can retry without reconnecting. */
+  readonly reportBalanceErrors?: boolean;
   /** Application name displayed inside the Loop wallet approval prompt. */
   readonly appName: string;
   /** Target Canton network ("mainnet", "testnet", "devnet", or "local"). */
@@ -565,6 +567,7 @@ export function createLoopSdkWalletAdapter(
     name,
     subtitle,
     icon: options.icon ?? LOOP_WALLET_LOGO_DATA_URI,
+    sessionProvider: options.loopClient ? undefined : () => defaultLoopClient.getCip103Provider(),
 
     connect(): Promise<SwapWidgetWalletAccount> {
       return new Promise<SwapWidgetWalletAccount>((resolve, reject) => {
@@ -684,7 +687,8 @@ export function createLoopSdkWalletAdapter(
           return {};
         }
         return aggregateLoopHoldings(holdings);
-      } catch {
+      } catch (error) {
+        if (options.reportBalanceErrors) throw error;
         return {};
       }
     },

@@ -53,6 +53,7 @@ export * from "./generated/operations.js";
 export * as proto from "./generated/proto/realtime-streams_pb.js";
 export * as rest from "./generated/rest/index.js";
 export * from "./swap.js";
+export * from "./swapReview.js";
 
 export type EdelNetwork = "mainnet" | "testnet";
 
@@ -1192,6 +1193,12 @@ function normalizeSwapFeeBreakdown(
     fb.feeDecimals ?? options.quoteFeeDecimals,
     inferredFeeDecimals,
   );
+  const networkDecimals = resolveSwapDecimals(
+    fb.networkFeeDecimals,
+    networkFeeAsset.toUpperCase() === feeAsset.toUpperCase()
+      ? feeDecimals
+      : inferFeeAssetDecimals(networkFeeAsset, options),
+  );
   const spotTakerAtoms =
     typeof fb.spotTakerFeeAtoms === "string" && /^\d+$/.test(fb.spotTakerFeeAtoms)
       ? BigInt(fb.spotTakerFeeAtoms)
@@ -1200,19 +1207,30 @@ function normalizeSwapFeeBreakdown(
     typeof fb.rfqFeeAtoms === "string" && /^\d+$/.test(fb.rfqFeeAtoms)
       ? BigInt(fb.rfqFeeAtoms)
       : 0n;
-  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString(), feeDecimals);
+  const legacyRfqAtoms = fb.protocolFeeAtoms ?? fb.edelRfqFeeAtoms;
+  const edelRfqFeeAmount = atomsToDecimal(
+    fb.spotTakerFeeAtoms === undefined &&
+      fb.rfqFeeAtoms === undefined &&
+      typeof legacyRfqAtoms === "string" &&
+      /^\d+$/.test(legacyRfqAtoms)
+      ? legacyRfqAtoms
+      : (spotTakerAtoms + rfqAtoms).toString(),
+    feeDecimals,
+  );
   const edelRfqFeeBps =
     (typeof fb.spotTakerFeeBps === "number" ? fb.spotTakerFeeBps : 0) +
     (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
   const networkFeeAmount =
-    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms, feeDecimals) : "0";
+    typeof fb.networkFeeAtoms === "string"
+      ? atomsToDecimal(fb.networkFeeAtoms, networkDecimals)
+      : "0";
   const preapprovalNetworkFeeAtoms =
     typeof fb.preapprovalNetworkFeeAtoms === "string" && /^\d+$/.test(fb.preapprovalNetworkFeeAtoms)
       ? fb.preapprovalNetworkFeeAtoms
       : undefined;
   const preapprovalNetworkFeeAmount =
     preapprovalNetworkFeeAtoms !== undefined
-      ? atomsToDecimal(preapprovalNetworkFeeAtoms, feeDecimals)
+      ? atomsToDecimal(preapprovalNetworkFeeAtoms, networkDecimals)
       : undefined;
   const integratorFeeAmount =
     typeof fb.integratorFeeAtoms === "string"
@@ -1231,6 +1249,37 @@ function normalizeSwapFeeBreakdown(
       : {}),
     integratorFeeAmount,
     integratorFeeBps,
+  };
+}
+
+/** Read an API breakdown, a normalized SDK order, or a cached receipt without trusting a scalar mixed-currency total. */
+export function normalizeSwapOrderFees(
+  input: Record<string, unknown> | SwapOrder,
+): SwapFeeBreakdown {
+  const order = input as Record<string, unknown>;
+  const fromAsset = typeof order.fromAsset === "string" ? order.fromAsset : "";
+  const toAsset = typeof order.toAsset === "string" ? order.toAsset : "";
+  if (order.feeBreakdown && typeof order.feeBreakdown === "object")
+    return normalizeSwapFeeBreakdown(order.feeBreakdown, {
+      fromAsset,
+      toAsset,
+      fromDecimals: resolveSwapDecimals(order.fromDecimals),
+      toDecimals: resolveSwapDecimals(order.toDecimals),
+      quoteFeeDecimals: order.feeDecimals,
+    });
+  const fees =
+    order.fees && typeof order.fees === "object" ? (order.fees as Record<string, unknown>) : order;
+  const value = (key: string) => (typeof fees[key] === "string" ? fees[key].trim() : "");
+  const feeAsset = value("feeAsset") || value("networkFeeAsset") || toAsset;
+  return {
+    feeAsset,
+    networkFeeAsset: value("networkFeeAsset") || feeAsset,
+    networkFeeAmount: value("networkFeeAmount") || "0",
+    preapprovalNetworkFeeAmount: value("preapprovalNetworkFeeAmount") || undefined,
+    edelRfqFeeAmount: value("edelRfqFeeAmount") || value("protocolFeeAmount") || "0",
+    edelRfqFeeBps: typeof fees.edelRfqFeeBps === "number" ? fees.edelRfqFeeBps : 0,
+    integratorFeeAmount: value("integratorFeeAmount") || "0",
+    integratorFeeBps: typeof fees.integratorFeeBps === "number" ? fees.integratorFeeBps : 0,
   };
 }
 

@@ -1,4 +1,5 @@
 import {
+  decimalToAtoms,
   EdelClient,
   type MarketSummary,
   type SwapOrder,
@@ -206,7 +207,7 @@ function createInteractiveMockClient(): EdelClient {
         toAmount: netOut.toFixed(4),
         rate: rate.toFixed(4),
         minReceived: minReceived.toFixed(4),
-        minAmountOutAtoms: String(Math.floor(minReceived * 10_000_000_000)),
+        minAmountOutAtoms: decimalToAtoms(minReceived.toFixed(4)),
         maxSlippageBps,
         priceImpactBps: 12,
         estimatedSeconds: 8,
@@ -251,6 +252,7 @@ function createInteractiveMockClient(): EdelClient {
         senderPartyId: body.senderPartyId,
         receiverPartyId: body.receiverPartyId ?? body.senderPartyId,
         status: "awaiting_lock",
+        depositAddress: "escrow::mock",
         fromAsset: q?.fromAsset ?? "CC",
         toAsset: q?.toAsset ?? "USDCx",
         fromAmount: q?.fromAmount ?? "100",
@@ -306,6 +308,15 @@ function createInteractiveMockClient(): EdelClient {
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     return {
       connect() {},
+      onOpen() {
+        return () => {};
+      },
+      subscribe() {
+        return () => {};
+      },
+      onMessage() {
+        return () => {};
+      },
       close() {
         for (const t of timers) clearTimeout(t);
         timers.length = 0;
@@ -372,6 +383,9 @@ function createMockSupaWalletAdapter(): SwapWidgetWalletAdapter {
       };
     },
     async disconnect() {},
+    async getBalances() {
+      return { CC: "325", USDCx: "200", EDELx: "500" };
+    },
     async signAllocation(instructions) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       return {
@@ -562,6 +576,10 @@ export const ReactDark: Story = {
   render: (args) => <MockedStoryWrapper {...args} />,
 };
 
+export const Guided: Story = {
+  ...ReactDark,
+  args: { ...ReactDark.args, experience: "guided", ctaLabel: undefined },
+};
 export const ReactLight: Story = {
   globals: {
     backgrounds: { value: "alpineLight" },

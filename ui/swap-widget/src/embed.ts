@@ -1,8 +1,9 @@
 import type { EdelNetwork, SwapOrder, SwapQuote } from "@edel-finance/sdk";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { EdelSwapWidget } from "./EdelSwapWidget.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
-import { EdelSwapWidget, type EdelSwapWidgetProps } from "./widget.js";
+import type { EdelSwapWidgetProps } from "./widget.js";
 
 export interface SwapWidgetEmbedOptions {
   /** Target Edel network (MainNet or TestNet). Defaults to "mainnet". */
