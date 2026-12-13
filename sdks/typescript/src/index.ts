@@ -273,6 +273,44 @@ export class EdelClient {
     });
   }
 
+  async getSpotTickers(
+    urlOverride?: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<Record<string, TickerSummary> | TickerSummary[]> {
+    const targetUrl = resolveSpotTickersUrl(this.baseUrl, urlOverride);
+    try {
+      const fetchFn = this.fetchImpl;
+      const response = await fetchFn(targetUrl, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "omit",
+        signal: options?.signal,
+      });
+      if (!response.ok) {
+        return {};
+      }
+      const text = await response.text();
+      if (!text) return {};
+      const parsed = safeJsonParse(text);
+      if (Array.isArray(parsed)) {
+        return parsed as TickerSummary[];
+      }
+      if (parsed && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>;
+        if (Array.isArray(record.tickers)) {
+          return record.tickers as TickerSummary[];
+        }
+        if (record.tickers && typeof record.tickers === "object") {
+          return record.tickers as Record<string, TickerSummary>;
+        }
+        return record as Record<string, TickerSummary>;
+      }
+      return {};
+    } catch {
+      return {};
+    }
+  }
+
   getOrderBook(
     symbol: string,
     params?: { limit?: number; type?: "spot" | "perps" },
@@ -878,6 +916,34 @@ function buildQueryString(query?: Record<string, string | number | boolean | und
   }
   const encoded = params.toString();
   return encoded ? `?${encoded}` : "";
+}
+
+function resolveSpotTickersUrl(baseUrl: string, urlOverride?: string): string {
+  const trimmed = typeof urlOverride === "string" ? urlOverride.trim() : "";
+  if (!trimmed) {
+    return `${baseUrl}/v2/spot/tickers`;
+  }
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new RangeError(`Invalid spot tickers URL override: ${urlOverride}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new RangeError("Spot tickers URL override must not include credentials.");
+  }
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    throw new RangeError(
+      `Unsupported spot tickers URL protocol "${parsed.protocol}"; expected https or local http.`,
+    );
+  }
+  return parsed.toString();
 }
 
 function safeJsonParse(raw: string): unknown {

@@ -10,16 +10,20 @@ import {
   EdelApiError,
   EdelClient,
   EdelRealtimeClient,
+  estimateSwapUsdAmounts,
+  extractSpotUsdPrices,
   floorAmountToLotSize,
   floorMaxAmountForPair,
   formatApproximateUsd,
   formatSwapQuoteError,
+  formatTotalSwapFees,
   generateUuidV4,
   NETWORK_ENDPOINTS,
   proto,
   type SwapOrder,
   type SwapPair,
   type SwapQuote,
+  summarizeSwapFees,
   validateMaxSlippageBps,
   validateSwapAmountForPair,
 } from "../src/index.js";
@@ -1854,5 +1858,241 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(order.fees.edelRfqFeeAmount).toBe("2.5");
     expect(order.fees.networkFeeAmount).toBe("0.015");
     expect(order.fees.integratorFeeAmount).toBe("1");
+  });
+
+  test("summarizeSwapFees and formatTotalSwapFees sum same-currency atoms exactly and never sum mixed currencies", () => {
+    // Same currency exact atom summation (including 0.1 + 0.2 without IEEE-754 drift)
+    const sameCurrency = summarizeSwapFees({
+      feeAsset: "USDCx",
+      edelRfqFeeAmount: "0.01",
+      edelRfqFeeBps: 25,
+      networkFeeAmount: "0.015",
+      networkFeeAsset: "USDCx",
+      integratorFeeAmount: "0",
+      integratorFeeBps: 0,
+    });
+    expect(sameCurrency.feeAsset).toBe("USDCx");
+    expect(sameCurrency.networkFeeAsset).toBe("USDCx");
+    expect(sameCurrency.hasMultipleAssets).toBe(false);
+    expect(sameCurrency.totals).toEqual([
+      { asset: "USDCx", amount: "0.025", atoms: "250000000", decimals: 10 },
+    ]);
+    expect(sameCurrency.formatted).toBe("0.025 USDCx");
+    expect(
+      formatTotalSwapFees({
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.1",
+        edelRfqFeeBps: 10,
+        networkFeeAmount: "0.2",
+        networkFeeAsset: "usdcx",
+        integratorFeeAmount: "0.000000000005",
+        integratorFeeBps: 0,
+      }),
+    ).toBe("0.300000000005 USDCx");
+
+    // Mixed currencies are grouped separately, never summed together
+    const mixed = summarizeSwapFees({
+      feeAsset: "USDCx",
+      edelRfqFeeAmount: "0.015",
+      edelRfqFeeBps: 25,
+      networkFeeAmount: "0.05",
+      networkFeeAsset: "CC",
+      integratorFeeAmount: "0.005",
+      integratorFeeBps: 10,
+    });
+    expect(mixed.hasMultipleAssets).toBe(true);
+    expect(mixed.totals).toEqual([
+      { asset: "CC", amount: "0.05", atoms: "500000000", decimals: 10 },
+      { asset: "USDCx", amount: "0.02", atoms: "200000000", decimals: 10 },
+    ]);
+    expect(mixed.formatted).toBe("0.05 CC + 0.02 USDCx");
+
+    // Zero network fee in another currency is omitted when non-zero feeAsset exists
+    expect(
+      formatTotalSwapFees({
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.02",
+        edelRfqFeeBps: 25,
+        networkFeeAmount: "0",
+        networkFeeAsset: "CC",
+        integratorFeeAmount: "0",
+        integratorFeeBps: 0,
+      }),
+    ).toBe("0.02 USDCx");
+
+    // All-zero fees fall back cleanly to feeAsset or fallbackAsset
+    const allZero = summarizeSwapFees(
+      {
+        edelRfqFeeAmount: "0",
+        edelRfqFeeBps: 0,
+        networkFeeAmount: "0",
+        networkFeeAsset: "",
+        integratorFeeAmount: "0",
+        integratorFeeBps: 0,
+      },
+      "USDCx",
+    );
+    expect(allZero.hasMultipleAssets).toBe(false);
+    expect(allZero.formatted).toBe("0 USDCx");
+
+    // preapprovalNetworkFeeAmount is already included inside networkFeeAmount (never double-counted)
+    expect(
+      formatTotalSwapFees({
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.1",
+        edelRfqFeeBps: 10,
+        networkFeeAmount: "0.03",
+        networkFeeAsset: "USDCx",
+        preapprovalNetworkFeeAmount: "0.015",
+        integratorFeeAmount: "0",
+        integratorFeeBps: 0,
+      }),
+    ).toBe("0.13 USDCx");
+
+    // When only preapprovalNetworkFeeAmount is populated (networkFeeAmount = 0), preserve it under networkFeeAsset
+    expect(
+      formatTotalSwapFees({
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.02",
+        edelRfqFeeBps: 10,
+        networkFeeAmount: "0",
+        networkFeeAsset: "CC",
+        preapprovalNetworkFeeAmount: "0.015",
+        integratorFeeAmount: "0",
+        integratorFeeBps: 0,
+      }),
+    ).toBe("0.015 CC + 0.02 USDCx");
+  });
+
+  test("extractSpotUsdPrices and estimateSwapUsdAmounts compute USD estimates with quote.rate fallback", () => {
+    // Array and record ticker shapes, bid/ask mid preference, ignores perps (:USDCx), handles testnet USD.e
+    const mainnetPrices = extractSpotUsdPrices([
+      { symbol: "CC/USDCx", bid: "0.0700", ask: "0.0706", last: "0.0680" },
+      { symbol: "NVDAe/USDCx", last: "140.50" },
+      { symbol: "EDELx/USD.e", last: "2.00" },
+      { symbol: "BTC/USDCx:USDCx", last: "95000" },
+    ]);
+    expect(mainnetPrices.CC).toBeCloseTo(0.0703, 6);
+    expect(mainnetPrices.NVDAE).toBe(140.5);
+    expect(mainnetPrices.EDELX).toBeUndefined();
+    expect(mainnetPrices.BTC).toBeUndefined();
+
+    const testnetPrices = extractSpotUsdPrices(
+      {
+        "EDELx/USD.e": { symbol: "EDELx/USD.e", bid: "1.9", ask: "2.1" },
+        "CC/USDCx": { symbol: "CC/USDCx", last: "0.08" },
+      },
+      { testnet: true },
+    );
+    expect(testnetPrices.EDELX).toBeCloseTo(2.0, 6);
+    expect(testnetPrices.CC).toBe(0.08);
+    expect(extractSpotUsdPrices(null)).toEqual({});
+
+    // Direct prices for both sides
+    const direct = estimateSwapUsdAmounts(
+      mainnetPrices,
+      { fromAsset: "CC", toAsset: "USDCx", fromAmount: "100" },
+      { fromAsset: "CC", toAsset: "USDCx", toAmount: "6.98", rate: "0.0698" },
+    );
+    expect(direct).toEqual({ sendUsd: "≈ $7.03", receiveUsd: "≈ $6.98" });
+
+    // Cross-derivation via quote.rate when send asset lacks direct ticker
+    const derivedFrom = estimateSwapUsdAmounts(
+      {},
+      { fromAsset: "CC", toAsset: "USDCx", fromAmount: "100" },
+      { fromAsset: "CC", toAsset: "USDCx", toAmount: "6.98", rate: "0.0698" },
+    );
+    expect(derivedFrom).toEqual({ sendUsd: "≈ $6.98", receiveUsd: "≈ $6.98" });
+
+    // Cross-derivation via quote.rate when receive asset lacks direct ticker (2-hop CC -> UNLISTED)
+    const derivedTo = estimateSwapUsdAmounts(
+      { CC: 0.07 },
+      { fromAsset: "CC", toAsset: "UNLISTED", fromAmount: "100" },
+      { fromAsset: "CC", toAsset: "UNLISTED", toAmount: "0.05", rate: "0.0005" },
+    );
+    expect(derivedTo).toEqual({ sendUsd: "≈ $7.00", receiveUsd: "≈ $7.00" });
+
+    // Empty or zero input shows ≈ $0.00; positive input with no quote shows sendUsd and null receiveUsd
+    expect(
+      estimateSwapUsdAmounts(mainnetPrices, { fromAsset: "CC", toAsset: "USDCx", fromAmount: "" }),
+    ).toEqual({ sendUsd: "≈ $0.00", receiveUsd: "≈ $0.00" });
+    expect(
+      estimateSwapUsdAmounts(
+        { CC: 0.071 },
+        { fromAsset: "CC", toAsset: "USDCx", fromAmount: "10" },
+        null,
+      ),
+    ).toEqual({ sendUsd: "≈ $0.71", receiveUsd: null });
+
+    // Sub-cent values and TestNet USD.e peg
+    expect(
+      estimateSwapUsdAmounts({}, { fromAsset: "USD.e", toAsset: "CC", fromAmount: "0.002" }, null, {
+        testnet: true,
+      }),
+    ).toEqual({ sendUsd: "<$0.01", receiveUsd: null });
+  });
+
+  test("EdelClient.getSpotTickers fetches /v2/spot/tickers or urlOverride with credentials: omit and handles errors gracefully", async () => {
+    const calls: Array<{ url: string; credentials?: RequestCredentials }> = [];
+    let mode: "array" | "record" | "wrapped" | "error" | "throw" = "array";
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      calls.push({ url: String(input), credentials: init?.credentials });
+      if (mode === "throw") {
+        throw new Error("network down");
+      }
+      if (mode === "error") {
+        return mockJsonResponse({ error: "unavailable" }, 503);
+      }
+      if (mode === "record") {
+        return mockJsonResponse({
+          "CC/USDCx": { symbol: "CC/USDCx", last: "0.071" },
+        });
+      }
+      if (mode === "wrapped") {
+        return mockJsonResponse({
+          tickers: [{ symbol: "NVDAe/USDCx", last: "140" }],
+        });
+      }
+      return mockJsonResponse([{ symbol: "CC/USDCx", bid: "0.07", ask: "0.071" }]);
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    const arr = await client.getSpotTickers();
+    expect(Array.isArray(arr)).toBe(true);
+    expect(calls[0]).toEqual({
+      url: "https://mainnet.edel-api.xyz/v2/spot/tickers",
+      credentials: "omit",
+    });
+
+    mode = "record";
+    const rec = await client.getSpotTickers("/api/spot-prices/mainnet");
+    expect(rec).toEqual({ "CC/USDCx": { symbol: "CC/USDCx", last: "0.071" } });
+    expect(calls[1]).toEqual({
+      url: "/api/spot-prices/mainnet",
+      credentials: "omit",
+    });
+
+    mode = "wrapped";
+    const wrapped = await client.getSpotTickers(
+      "https://swaps.edel.finance/api/spot-prices/mainnet",
+    );
+    expect(wrapped).toEqual([{ symbol: "NVDAe/USDCx", last: "140" }]);
+    expect(calls[2]).toEqual({
+      url: "https://swaps.edel.finance/api/spot-prices/mainnet",
+      credentials: "omit",
+    });
+
+    mode = "error";
+    expect(await client.getSpotTickers()).toEqual({});
+
+    mode = "throw";
+    expect(await client.getSpotTickers()).toEqual({});
+
+    await expect(client.getSpotTickers("javascript:alert(1)")).rejects.toBeInstanceOf(RangeError);
+    await expect(
+      client.getSpotTickers("https://user:pass@evil.example/tickers"),
+    ).rejects.toBeInstanceOf(RangeError);
   });
 });
