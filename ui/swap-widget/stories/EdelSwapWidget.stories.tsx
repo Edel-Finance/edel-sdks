@@ -141,6 +141,24 @@ function createInteractiveMockClient(): EdelClient {
       });
     }
 
+    if (method === "GET" && url.pathname.endsWith("/v2/spot/tickers")) {
+      const tickers = Object.entries(MOCK_RATES)
+        .filter(([pair]) => pair.endsWith(":USDCx"))
+        .map(([pair, price]) => {
+          const [base] = pair.split(":");
+          return {
+            symbol: `${base}/USDCx`,
+            bid: (price * 0.999).toFixed(4),
+            ask: (price * 1.001).toFixed(4),
+            last: price.toFixed(4),
+          };
+        });
+      return new Response(JSON.stringify(tickers), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (method === "GET" && url.pathname.endsWith("/v2/swaps/pairs")) {
       return new Response(JSON.stringify(MOCK_PAIRS), {
         status: 200,
@@ -171,10 +189,12 @@ function createInteractiveMockClient(): EdelClient {
       const maxSlippageBps = body.maxSlippageBps ?? 100;
       const integratorFeeBps = body.integratorFeeBps ?? 10;
       const edelRfqFeeBps = 25;
-      const grossOut = fromNum * rate;
-      const edelFee = grossOut * (edelRfqFeeBps / 10_000);
-      const integratorFee = grossOut * (integratorFeeBps / 10_000);
-      const netOut = Math.max(0, grossOut - edelFee - integratorFee);
+      const grossUsdc = fromNum * fromToUsdc;
+      const edelFeeUsdc = grossUsdc * (edelRfqFeeBps / 10_000);
+      const integratorFeeUsdc = grossUsdc * (integratorFeeBps / 10_000);
+      const networkFeeUsdc = 0.015;
+      const netUsdc = Math.max(0, grossUsdc - edelFeeUsdc - integratorFeeUsdc - networkFeeUsdc);
+      const netOut = toToUsdc > 0 ? netUsdc / toToUsdc : 0;
       const minReceived = netOut * (1 - maxSlippageBps / 10_000);
       const quoteId = `q_sb_${quoteCounter++}`;
       const now = Date.now();
@@ -191,11 +211,12 @@ function createInteractiveMockClient(): EdelClient {
         priceImpactBps: 12,
         estimatedSeconds: 8,
         fees: {
-          edelRfqFeeAmount: edelFee.toFixed(4),
+          feeAsset: "USDCx",
+          edelRfqFeeAmount: edelFeeUsdc.toFixed(4),
           edelRfqFeeBps,
-          networkFeeAmount: "0.02",
-          networkFeeAsset: body.fromAsset,
-          integratorFeeAmount: integratorFee.toFixed(4),
+          networkFeeAmount: networkFeeUsdc.toFixed(3),
+          networkFeeAsset: "USDCx",
+          integratorFeeAmount: integratorFeeUsdc.toFixed(4),
           integratorFeeBps,
         },
         quotedAtEpochMs: now,

@@ -45,8 +45,8 @@ importers:
         specifier: workspace:*
         version: link:../../sdks/typescript
       '@edel-finance/supanova-connect':
-        specifier: ^0.1.0
-        version: 0.1.0(react@19.3.1)
+        specifier: ^0.10.0
+        version: 0.10.0(react@19.3.1)
     devDependencies:
       '@fivenorth/loop-sdk':
         specifier: ^0.18.0
@@ -297,16 +297,19 @@ packages:
     resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==}
     engines: {node: '>= 20.12.0'}
 
-  '@edel-finance/supanova-connect@0.1.0':
-    resolution: {integrity: sha512-Kq+IsO5T/Fh7y+rkxmPAWrqxoM0TPrnQ2Iy/0qpKbH+xyTfLjXRFjeOmuCUFwdTbDOQB5ESTX9DsPgZrCxjxmQ==}
+  '@edel-finance/supanova-connect@0.10.0':
+    resolution: {integrity: sha512-MLdVtyKBqMsbzze5fA9UBc7AJLLr+a4LSIQLBH+NhWYTkzc4BZGSTP4/0fO/L769/kAG+tkVliNC3FstLUH1qg==}
     peerDependencies:
       react: ^19.0.0
     peerDependenciesMeta:
       react:
         optional: true
 
-  '@edel-finance/supanova-core@0.1.0':
-    resolution: {integrity: sha512-fh6Fnouun24osZCrJEuUemaflNWTiVazcCFqm7nTy51rXOeuZzkJ7wBxv9fBJLifyZ69dM8LPwS0QngdV26GlA==}
+  '@edel-finance/supanova-core@0.10.0':
+    resolution: {integrity: sha512-GCpxHfhpyxufDraTDWVEOdikpbmk45MUC4RHwdFNfJC7aXveGEQ1x1wTypviz1/8OiG3t46ImHtIgnV+2FdcDw==}
+
+  '@edel-finance/supanova-sub-accounts@0.10.0':
+    resolution: {integrity: sha512-YT1zjFZdb3CpgDOxl810AsIVLf0I7/GTrbJmAp9IjUjqxcTmISIYfRYCLia0/KFCyFcR113H0gNNCRDBXwFmXA==}
 
   '@emnapi/core@1.11.0':
     resolution: {integrity: sha512-l9Oo58x0HOP5znGzVhYW9U3e5wVuA4LAZU2AGezTmkhO1CgQRFDhDg4nneHsu/t3WniXg9QrG2nIXL/ZS8ln8Q==}
@@ -1930,15 +1933,16 @@ snapshots:
       fast-wrap-ansi: 0.2.4
       sisteransi: 2.0.1
 
-  '@edel-finance/supanova-connect@0.1.0(react@19.3.1)':
+  '@edel-finance/supanova-connect@0.10.0(react@19.3.1)':
     dependencies:
-      '@edel-finance/supanova-core': 0.1.0
+      '@edel-finance/supanova-core': 0.10.0
+      '@edel-finance/supanova-sub-accounts': 0.10.0
     optionalDependencies:
       react: 19.3.1
     transitivePeerDependencies:
       - supports-color
 
-  '@edel-finance/supanova-core@0.1.0':
+  '@edel-finance/supanova-core@0.10.0':
     dependencies:
       '@canton-network/core-ledger-proto': 1.19.0
       '@canton-network/core-rpc-errors': 1.19.0
@@ -1947,6 +1951,10 @@ snapshots:
       zod: 4.6.7
     transitivePeerDependencies:
       - supports-color
+
+  '@edel-finance/supanova-sub-accounts@0.10.0':
+    dependencies:
+      zod: 4.6.7
 
   '@emnapi/core@1.11.0':
     dependencies:

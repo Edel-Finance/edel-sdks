@@ -24,13 +24,16 @@ import {
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
   EdelSwapWidget,
+  estimateSwapUsdAmounts,
   extractLiveBookQuoteFromFrame,
   extractLivePriceFromFrame,
   extractMarketLogoUrls,
+  extractSpotUsdPrices,
   filterTokenOptions,
   findValidCounterpartAsset,
   formatBps,
   formatPartyId,
+  formatTotalSwapFees,
   formatWalletBalance,
   getIsolatedWidgetCss,
   getStepState,
@@ -60,6 +63,7 @@ import {
   SWAP_RAIL_STEPS,
   SWAP_STATUS_STEPS,
   type SwapWidgetWalletAdapter,
+  summarizeSwapFees,
   TokenLogo,
   TokenOnChainLogo,
   validateSwapAmountForPair,
@@ -125,19 +129,18 @@ describe("@edel-finance/swap-widget", () => {
     expect(htmlDark).toContain('data-edel-theme="dark"');
     expect(htmlDark).toContain('data-edel-network="mainnet"');
     expect(htmlDark).toContain('data-max-slippage-bps="100"');
-    expect(htmlDark).toContain('data-testid="slippage-selector"');
-    expect(htmlDark).toContain('data-slippage-bps="100" data-active="true"');
-    expect(htmlDark).toContain('data-slippage-bps="200" data-active="false"');
-    expect(htmlDark).toContain('data-slippage-bps="300" data-active="false"');
-    expect(htmlDark).toContain("1.0%");
-    expect(htmlDark).toContain("2.0%");
-    expect(htmlDark).toContain("3.0%");
-    expect(htmlDark).toContain('placeholder="Custom"');
+    expect(htmlDark).toContain('data-testid="slippage-trigger"');
+    expect(htmlDark).toContain("1% slippage");
+    expect(htmlDark).not.toContain('data-testid="slippage-selector"');
+    expect(htmlDark).not.toContain('data-testid="swap-step-rail"');
     expect(htmlDark).toContain("Edel Swap");
     expect(htmlDark).toContain('data-testid="quote-details-toggle"');
     expect(htmlDark).toContain('aria-expanded="false"');
     expect(htmlDark).toContain('data-testid="quote-gas-icon"');
     expect(htmlDark).toContain('data-testid="quote-live-badge"');
+    expect(htmlDark).toContain('data-testid="quote-summary-totals"');
+    expect(htmlDark).toContain('data-testid="quote-total-fees"');
+    expect(htmlDark).toContain('data-testid="quote-min-received"');
     expect(htmlDark).toContain("1 CC = 0.418 USDCx");
     expect(htmlDark).toContain("0.02 CC");
     expect(htmlDark).toContain('data-min-amount-out-atoms="41382000"');
@@ -157,6 +160,7 @@ describe("@edel-finance/swap-widget", () => {
         initialOrder={SAMPLE_ORDER}
       />,
     );
+    expect(htmlSettling).toContain('data-testid="swap-step-rail"');
     expect(htmlSettling).toContain('data-testid="swap-progress-view"');
     expect(htmlSettling).toContain('data-testid="swap-orbital-spinner"');
     expect(htmlSettling).toContain("Swapping 100 CC to USDCx");
@@ -198,13 +202,13 @@ describe("@edel-finance/swap-widget", () => {
     expect(parseCustomSlippagePercent("50.01")).toBeNull();
     expect(parseCustomSlippagePercent("abc")).toBeNull();
 
-    // Renders custom preset active when defaultMaxSlippageBps is non-preset
+    // Renders custom slippage in compact top-bar trigger when defaultMaxSlippageBps is non-preset
     const htmlCustom = renderToStaticMarkup(
       <EdelSwapWidget defaultMaxSlippageBps={175} initialQuote={SAMPLE_QUOTE} />,
     );
     expect(htmlCustom).toContain('data-max-slippage-bps="175"');
-    expect(htmlCustom).toContain("1.75%");
-    expect(htmlCustom).toContain('data-slippage-bps="100" data-active="false"');
+    expect(htmlCustom).toContain('data-testid="slippage-trigger"');
+    expect(htmlCustom).toContain("1.75% slippage");
   });
 
   test("renders single Sign in Supanova CTA for awaiting_lock orders and wires submitSwapOrder via EdelClient", async () => {
@@ -517,7 +521,19 @@ describe("@edel-finance/swap-widget", () => {
       />,
     );
 
-    expect(html).toContain('data-testid="swap-step-rail"');
+    // Idle input screen keeps the card clean by hiding the 4-step rail until an order is active
+    expect(html).not.toContain('data-testid="swap-step-rail"');
+    const activeHtml = renderToStaticMarkup(
+      <EdelSwapWidget
+        theme="dark"
+        defaultFrom="NVDAe"
+        defaultTo="USDCx"
+        initialLogoUrls={MAINNET_SPOT_LOGO_URLS}
+        initialQuote={SAMPLE_QUOTE}
+        initialOrder={SAMPLE_ORDER}
+      />,
+    );
+    expect(activeHtml).toContain('data-testid="swap-step-rail"');
     expect(html).toContain("You send");
     expect(html).toContain("You receive");
     expect(html).toContain('data-testid="flip-pair-btn"');
@@ -2545,13 +2561,13 @@ describe("@edel-finance/swap-widget", () => {
         root.render(<EdelSwapWidget client={mockClient} defaultFrom="CC" defaultTo="USDCx" />);
       });
 
-      // Default 100 CC -> valid quote: You send ~$7.10, You receive ~$5.60
+      // Default 100 CC -> valid quote: You send ≈ $7.10, You receive ≈ $5.60
       expect(quoteCalls).toBe(1);
-      expect(getFromUsd()?.textContent).toBe("~$7.10");
-      expect(getToUsd()?.textContent).toBe("~$5.60");
+      expect(getFromUsd()?.textContent).toBe("≈ $7.10");
+      expect(getToUsd()?.textContent).toBe("≈ $5.60");
       expect(getQuoteError()).toBeNull();
 
-      // Enter 10 CC (below ~1.50 USDCx network fee): ~$0.71 stays visible, human-friendly error shown, no extra quote call
+      // Enter 10 CC (below ~1.50 USDCx network fee): ≈ $0.71 stays visible, human-friendly error shown, no extra quote call
       await act(async () => {
         setAmountInput("10");
       });
@@ -2560,7 +2576,7 @@ describe("@edel-finance/swap-widget", () => {
       });
 
       expect(quoteCalls).toBe(1);
-      expect(getFromUsd()?.textContent).toBe("~$0.71");
+      expect(getFromUsd()?.textContent).toBe("≈ $0.71");
       expect(getToUsd()).toBeNull();
       expect(getQuoteError()?.textContent).toBe(
         "Minimum swap amount must exceed the ~1.50 USDCx network fee (at least ~22 CC).",
@@ -5066,10 +5082,17 @@ describe("@edel-finance/swap-widget", () => {
 
       expect(fromInput?.value).toBe("0.0045");
       expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
-        "~$2.25",
+        "≈ $2.25",
       );
 
-      // Type comma decimal "1,5" in custom slippage -> updates to 150 bps (1.50%)
+      // Open slippage popover and type comma decimal "1,5" in custom slippage -> updates to 150 bps (1.50%)
+      const slippageTrigger = container.querySelector(
+        '[data-testid="slippage-trigger"]',
+      ) as HTMLButtonElement | null;
+      expect(slippageTrigger).not.toBeNull();
+      await act(async () => {
+        slippageTrigger?.click();
+      });
       const slippageInput = container.querySelector(
         'input[aria-label="Custom slippage percent"]',
       ) as HTMLInputElement | null;
@@ -5554,5 +5577,257 @@ describe("@edel-finance/swap-widget", () => {
         fees: { ...buyNvdaQuote.fees, feeAsset: "  ", networkFeeAsset: "" },
       }),
     ).toBe("NVDAe");
+  });
+
+  test("re-exports fee summary and USD estimate helpers and renders Total fees, Minimum received, slippage popover, spotPricesUrl, and standalone parity callbacks", async () => {
+    expect(typeof summarizeSwapFees).toBe("function");
+    expect(typeof formatTotalSwapFees).toBe("function");
+    expect(typeof extractSpotUsdPrices).toBe("function");
+    expect(typeof estimateSwapUsdAmounts).toBe("function");
+
+    // Verify mixed-currency Total fees never sums CC + USDCx into one number
+    const mixedQuote: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fromAsset: "CC",
+      toAsset: "NVDAe",
+      fromAmount: "100",
+      toAmount: "0.05",
+      rate: "0.0005",
+      minReceived: "0.0495",
+      route: ["CC", "USDCx", "NVDAe"],
+      fees: {
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.015",
+        edelRfqFeeBps: 25,
+        networkFeeAmount: "0.05",
+        networkFeeAsset: "CC",
+        integratorFeeAmount: "0.005",
+        integratorFeeBps: 10,
+      },
+    };
+    expect(formatTotalSwapFees(mixedQuote.fees, mixedQuote.toAsset)).toBe("0.05 CC + 0.02 USDCx");
+
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      CustomEvent: globalThis.CustomEvent,
+      KeyboardEvent: globalThis.KeyboardEvent,
+      PointerEvent: globalThis.PointerEvent,
+      MouseEvent: globalThis.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      CustomEvent: win.CustomEvent,
+      KeyboardEvent: win.KeyboardEvent,
+      PointerEvent: win.PointerEvent,
+      MouseEvent: win.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const spotTickerCalls: Array<string | undefined> = [];
+    const reversedPairs: Array<[string, string]> = [];
+    const recordedOrders: SwapOrder[] = [];
+    const viewedReceipts: string[] = [];
+    let connectRequests = 0;
+    let signingPrompts = 0;
+    const slippageChanges: number[] = [];
+
+    const settledOrder: SwapOrder = {
+      ...SAMPLE_ORDER,
+      orderId: "swap_parity_1",
+      swapId: "swap_parity_1",
+      status: "settled",
+      fromAsset: "CC",
+      toAsset: "NVDAe",
+      fromAmount: "100",
+      toAmount: "0.05",
+      minReceived: "0.0495",
+      fees: mixedQuote.fees,
+      settlementTxId: "tx_parity_999",
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSpotTickers: async (urlOverride?: string) => {
+        spotTickerCalls.push(urlOverride);
+        return [
+          { symbol: "CC/USDCx", bid: "0.0700", ask: "0.0706" },
+          { symbol: "NVDAe/USDCx", last: "140.00" },
+        ];
+      },
+      getSwapQuote: async () => mixedQuote,
+      createSwapOrder: async () => ({
+        ...settledOrder,
+        status: "awaiting_lock" as const,
+      }),
+      submitSwapOrder: async () => settledOrder,
+      realtime: () => ({
+        connect: () => {},
+        subscribe: () => () => {},
+        unsubscribe: () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+        close: () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Supanova",
+      async connect() {
+        return { partyId: "canton::parity-party-123456" };
+      },
+      async signAllocation() {
+        return { contractIds: ["cid_parity_1"], expiresAtEpochMs: Date.now() + 60_000 };
+      },
+    };
+
+    try {
+      // 1. Disconnected with onRequestConnect + connectWalletLabel + spotPricesUrl
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            defaultFrom="CC"
+            defaultTo="NVDAe"
+            spotPricesUrl="/api/spot-prices/mainnet"
+            connectWalletLabel="Open Wallet Modal"
+            onRequestConnect={() => {
+              connectRequests += 1;
+            }}
+            onPairReversed={(nextFrom, nextTo) => {
+              reversedPairs.push([nextFrom, nextTo]);
+            }}
+            onSlippageChange={(bps) => {
+              slippageChanges.push(bps);
+            }}
+            initialQuote={mixedQuote}
+          />,
+        );
+      });
+
+      expect(spotTickerCalls).toEqual(["/api/spot-prices/mainnet"]);
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $7.03",
+      );
+      expect(container.querySelector('[data-testid="to-amount-usd"]')?.textContent).toBe("≈ $7.00");
+      expect(container.querySelector('[data-testid="quote-total-fees"]')?.textContent).toBe(
+        "0.05 CC + 0.02 USDCx",
+      );
+      expect(container.querySelector('[data-testid="quote-min-received"]')?.textContent).toBe(
+        "0.0495 NVDAe",
+      );
+      expect(container.querySelector('[data-testid="swap-step-rail"]')).toBeNull();
+
+      // Clicking Connect Wallet calls onRequestConnect and does NOT open internal sheet
+      const ctaBtn = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      expect(ctaBtn?.textContent).toBe("Open Wallet Modal");
+      await act(async () => {
+        ctaBtn?.click();
+      });
+      expect(connectRequests).toBe(1);
+      expect(container.querySelector('[data-testid="wallet-connect-sheet"]')).toBeNull();
+
+      // Slippage popover opens from top-bar pill trigger, selects 2.0% preset, and closes on Escape
+      const trigger = container.querySelector(
+        '[data-testid="slippage-trigger"]',
+      ) as HTMLButtonElement | null;
+      expect(trigger?.textContent).toContain("1% slippage");
+      await act(async () => {
+        trigger?.click();
+      });
+      expect(container.querySelector('[data-testid="slippage-selector"]')).not.toBeNull();
+      const preset200 = container.querySelector(
+        '[data-slippage-bps="200"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        preset200?.click();
+      });
+      expect(slippageChanges).toEqual([200]);
+      expect(trigger?.textContent).toContain("2% slippage");
+      await act(async () => {
+        win.document.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(container.querySelector('[data-testid="slippage-selector"]')).toBeNull();
+
+      // Flip pair triggers onPairReversed
+      const flipBtn = container.querySelector(
+        '[data-testid="flip-pair-btn"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        flipBtn?.click();
+      });
+      expect(reversedPairs).toEqual([["NVDAe", "CC"]]);
+
+      // 2. Connected flow exercises onSigningPrompt, onOrderRecorded, receipt Total fees, and onViewReceipt
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId="canton::parity-party-123456"
+            defaultFrom="CC"
+            defaultTo="NVDAe"
+            onSigningPrompt={() => {
+              signingPrompts += 1;
+            }}
+            onOrderRecorded={(order) => {
+              recordedOrders.push(order);
+            }}
+            onViewReceipt={(swapId) => {
+              viewedReceipts.push(swapId);
+            }}
+            initialQuote={mixedQuote}
+          />,
+        );
+      });
+
+      const confirmBtn = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        confirmBtn?.click();
+      });
+
+      expect(signingPrompts).toBe(1);
+      expect(recordedOrders.map((o) => o.status)).toEqual(["awaiting_lock", "settled"]);
+      expect(container.querySelector('[data-testid="swap-step-rail"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-receipt-fees"]')?.textContent).toBe(
+        "0.05 CC + 0.02 USDCx",
+      );
+
+      const receiptBtn = container.querySelector(
+        '[data-testid="swap-view-receipt-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(receiptBtn).not.toBeNull();
+      await act(async () => {
+        receiptBtn?.click();
+      });
+      expect(viewedReceipts).toEqual(["swap_parity_1"]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
   });
 });
