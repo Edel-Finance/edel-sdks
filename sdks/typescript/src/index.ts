@@ -28,8 +28,11 @@ import {
   type ListSwapOrdersOptions,
   type ListSwapOrdersQuery,
   type ListSwapOrdersResponse,
+  normalizeSwapIntegratorAllowedOrigins,
+  type OrganizationSwapsSettings,
   type PrepareSwapPreapprovalRequest,
   type PrepareSwapPreapprovalResponse,
+  resolveSwapSettlementPartyId,
   type SubmitSwapOrderRequest,
   type SwapEarningsQuery,
   type SwapEarningsResponse,
@@ -43,6 +46,7 @@ import {
   type SwapQuoteRequest,
   type SwapRecipientPreapprovalStatus,
   type SwapV2AllocationInstruction,
+  type UpdateOrganizationSwapsSettingsRequest,
   type VerifySwapHistoryChallengeRequest,
   type VerifySwapHistoryChallengeResponse,
   validateMaxSlippageBps,
@@ -617,6 +621,37 @@ export class EdelClient {
           }
         : undefined,
     });
+  }
+
+  getOrganizationSwapsSettings(organizationId: string): Promise<OrganizationSwapsSettings> {
+    return this.request<OrganizationSwapsSettings>(
+      `/v2/organizations/${encodeURIComponent(organizationId)}/swaps/settings`,
+    );
+  }
+
+  updateOrganizationSwapsSettings(
+    organizationId: string,
+    body: UpdateOrganizationSwapsSettingsRequest,
+    idempotencyKey?: string,
+  ): Promise<OrganizationSwapsSettings> {
+    const beneficiaryPartyId =
+      typeof body.beneficiaryPartyId === "string" ? body.beneficiaryPartyId.trim() || null : null;
+    const payload: Record<string, unknown> = {
+      integratorFeeBps: body.integratorFeeBps,
+      beneficiaryPartyId,
+      allowedOrigins: normalizeSwapIntegratorAllowedOrigins(body.allowedOrigins),
+    };
+    if (typeof body.integratorId === "string" && body.integratorId.trim().length > 0) {
+      payload.integratorId = body.integratorId.trim();
+    }
+    return this.request<OrganizationSwapsSettings>(
+      `/v2/organizations/${encodeURIComponent(organizationId)}/swaps/settings`,
+      {
+        method: "PUT",
+        body: payload,
+        idempotencyKey,
+      },
+    );
   }
 
   realtime(options: Omit<EdelRealtimeOptions, "url"> = {}): EdelRealtimeClient {
@@ -1223,6 +1258,27 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
   const allocationInstructions =
     normalizeAllocationInstructions(unwrapped.allocationInstructions) ??
     topLevelAllocationInstructions;
+  const rawSettlementPartyId =
+    typeof unwrapped.settlementPartyId === "string"
+      ? unwrapped.settlementPartyId
+      : typeof envelope.settlementPartyId === "string"
+        ? envelope.settlementPartyId
+        : undefined;
+  const rawDepositAddress =
+    typeof unwrapped.depositAddress === "string"
+      ? unwrapped.depositAddress
+      : typeof envelope.depositAddress === "string"
+        ? envelope.depositAddress
+        : undefined;
+  const settlementPartyId = resolveSwapSettlementPartyId({
+    settlementPartyId: rawSettlementPartyId,
+    allocationInstructions,
+    depositAddress: rawDepositAddress,
+  });
+  const depositAddress =
+    typeof rawDepositAddress === "string" && rawDepositAddress.trim().length > 0
+      ? rawDepositAddress.trim()
+      : settlementPartyId;
 
   // Already normalized SwapOrder shape (e.g. unit tests / mocks)
   if (
@@ -1236,6 +1292,8 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
       orderId,
       swapId,
       ...(allocationInstructions ? { allocationInstructions } : {}),
+      ...(settlementPartyId ? { settlementPartyId } : {}),
+      ...(depositAddress ? { depositAddress } : {}),
     };
   }
 
@@ -1313,8 +1371,8 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
         ? unwrapped.integratorId
         : undefined,
     allocationInstructions,
-    depositAddress:
-      typeof unwrapped.depositAddress === "string" ? unwrapped.depositAddress : undefined,
+    settlementPartyId,
+    depositAddress,
     txHash: typeof unwrapped.txHash === "string" ? unwrapped.txHash : undefined,
     settlementTxHash,
     settlementTxId,

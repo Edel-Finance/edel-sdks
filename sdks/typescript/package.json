@@ -1,7 +1,23 @@
 {
   "name": "@edel-finance/sdk",
   "version": "0.1.0",
-  "description": "Official TypeScript SDK for Edel Markets (REST + Realtime WebSockets).",
+  "description": "Official TypeScript SDK for Edel Markets Spot, Perps, and Canton Swaps (RFQ).",
+  "homepage": "https://docs.edel.finance/developers/swaps",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Edel-Finance/edel-sdks.git",
+    "directory": "sdks/typescript"
+  },
+  "keywords": [
+    "edel",
+    "canton",
+    "rfq",
+    "swaps",
+    "spot",
+    "perps",
+    "sdk",
+    "ccxt"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

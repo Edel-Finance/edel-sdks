@@ -9,12 +9,16 @@ import pytest
 from edel_finance import (
     DEFAULT_MAX_SLIPPAGE_BPS,
     DEFAULT_QUOTE_TTL_SECONDS,
+    DEFAULT_SWAP_INTEGRATOR_ALLOWED_ORIGINS,
     NETWORK_ENDPOINTS,
+    SWAP_INTEGRATOR_WILDCARD_ORIGIN,
     EdelApiError,
     EdelClient,
     EdelRealtimeClient,
     SyncEdelClient,
     build_subscribe_frame,
+    get_swap_settlement_party_id,
+    normalize_swap_integrator_allowed_origins,
     proto_models,
     rest_models,
     validate_max_slippage_bps,
@@ -537,3 +541,191 @@ def test_sync_swap_history_auth_and_list_orders() -> None:
         == "https://mainnet.edel-api.xyz/v2/swaps/orders?partyId=alice%3A%3Async"
     )
     assert calls[2]["headers"]["x-edel-swap-history-token"] == "tok_sync"
+
+
+def test_get_swap_settlement_party_id_and_normalize_allowed_origins() -> None:
+    assert SWAP_INTEGRATOR_WILDCARD_ORIGIN == "*"
+    assert DEFAULT_SWAP_INTEGRATOR_ALLOWED_ORIGINS == ["*"]
+
+    assert get_swap_settlement_party_id(None) is None
+    assert get_swap_settlement_party_id({}) is None
+    assert (
+        get_swap_settlement_party_id(
+            {
+                "order": {
+                    "settlementPartyId": "  edel-rfq::1220direct  ",
+                    "allocationInstructions": {
+                        "receiver": {
+                            "owner": "edel-rfq::1220owner",
+                            "id": "edel-rfq::id",
+                        }
+                    },
+                }
+            }
+        )
+        == "edel-rfq::1220direct"
+    )
+    assert (
+        get_swap_settlement_party_id(
+            {
+                "order": {
+                    "allocationInstructions": {
+                        "receiver": {"owner": "  edel-rfq::1220mainnet  ", "id": ""}
+                    }
+                }
+            }
+        )
+        == "edel-rfq::1220mainnet"
+    )
+    assert (
+        get_swap_settlement_party_id(
+            {
+                "order": {"swapId": "swap_1"},
+                "allocationInstructions": {
+                    "receiver": {"owner": None, "id": "  edel-rfq::1220id  "}
+                },
+            }
+        )
+        == "edel-rfq::1220id"
+    )
+    assert (
+        get_swap_settlement_party_id({"depositAddress": "  edel-rfq::1220dep  "})
+        == "edel-rfq::1220dep"
+    )
+
+    assert normalize_swap_integrator_allowed_origins() == ["*"]
+    assert normalize_swap_integrator_allowed_origins(None) == ["*"]
+    assert normalize_swap_integrator_allowed_origins([]) == ["*"]
+    assert normalize_swap_integrator_allowed_origins(["  ", ""]) == ["*"]
+    assert normalize_swap_integrator_allowed_origins(["*"]) == ["*"]
+    assert normalize_swap_integrator_allowed_origins(
+        ["https://partner.example", " * "]
+    ) == ["*"]
+    assert normalize_swap_integrator_allowed_origins(
+        (" https://a.example ", "https://b.example", "https://a.example", " ")
+    ) == ["https://a.example", "https://b.example"]
+
+
+@pytest.mark.asyncio
+async def test_organization_swaps_settings_async_and_sync() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else None
+        calls.append(
+            {
+                "method": request.method,
+                "url": str(request.url),
+                "headers": dict(request.headers),
+                "body": body,
+            }
+        )
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "organizationId": "org/lattice-1",
+                    "integratorFeeBps": 25,
+                    "beneficiaryPartyId": "lattice::1220treasury",
+                    "allowedOrigins": ["*"],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "organizationId": "org/lattice-1",
+                "integratorFeeBps": body["integratorFeeBps"],
+                "beneficiaryPartyId": body["beneficiaryPartyId"],
+                "allowedOrigins": body["allowedOrigins"],
+            },
+        )
+
+    async with EdelClient(
+        api_key="org_key", transport=httpx.MockTransport(handler)
+    ) as client:
+        current = await client.get_organization_swaps_settings("org/lattice-1")
+        assert current["allowedOrigins"] == ["*"]
+
+        updated_default = await client.update_organization_swaps_settings(
+            "org/lattice-1",
+            {
+                "integratorFeeBps": 25,
+                "beneficiaryPartyId": " lattice::1220treasury ",
+            },
+            idempotency_key="idem_py_settings_1",
+        )
+        assert updated_default["allowedOrigins"] == ["*"]
+
+        updated_empty = await client.update_organization_swaps_settings(
+            "org/lattice-1",
+            {
+                "integrator_fee_bps": 0,
+                "beneficiary_party_id": None,
+                "allowed_origins": [],
+            },
+        )
+        assert updated_empty["allowedOrigins"] == ["*"]
+
+        updated_explicit = await client.update_organization_swaps_settings(
+            "org/lattice-1",
+            {
+                "integrator_fee_bps": 15,
+                "beneficiary_party_id": "lattice::1220payout",
+                "allowed_origins": [
+                    " https://app.lattice.xyz ",
+                    "https://app.lattice.xyz",
+                    "http://localhost:3000",
+                ],
+                "integrator_id": " lattice-bot ",
+            },
+        )
+        assert updated_explicit["allowedOrigins"] == [
+            "https://app.lattice.xyz",
+            "http://localhost:3000",
+        ]
+
+    with SyncEdelClient(
+        api_key="org_key", transport=httpx.MockTransport(handler)
+    ) as sync_client:
+        sync_current = sync_client.get_organization_swaps_settings("org/lattice-1")
+        assert sync_current["integratorFeeBps"] == 25
+        sync_updated = sync_client.update_organization_swaps_settings(
+            "org/lattice-1",
+            {
+                "integratorFeeBps": 20,
+                "beneficiaryPartyId": "lattice::1220sync",
+            },
+        )
+        assert sync_updated["allowedOrigins"] == ["*"]
+
+    expected_url = (
+        "https://mainnet.edel-api.xyz/v2/organizations/org%2Flattice-1/swaps/settings"
+    )
+    assert calls[0]["method"] == "GET"
+    assert calls[0]["url"] == expected_url
+    assert calls[1]["method"] == "PUT"
+    assert calls[1]["url"] == expected_url
+    assert calls[1]["headers"]["idempotency-key"] == "idem_py_settings_1"
+    assert calls[1]["body"] == {
+        "integratorFeeBps": 25,
+        "beneficiaryPartyId": "lattice::1220treasury",
+        "allowedOrigins": ["*"],
+    }
+    assert calls[2]["body"] == {
+        "integratorFeeBps": 0,
+        "beneficiaryPartyId": None,
+        "allowedOrigins": ["*"],
+    }
+    assert calls[3]["body"] == {
+        "integratorFeeBps": 15,
+        "beneficiaryPartyId": "lattice::1220payout",
+        "allowedOrigins": ["https://app.lattice.xyz", "http://localhost:3000"],
+        "integratorId": "lattice-bot",
+    }
+    assert calls[4]["method"] == "GET"
+    assert calls[5]["method"] == "PUT"
+    assert calls[5]["body"] == {
+        "integratorFeeBps": 20,
+        "beneficiaryPartyId": "lattice::1220sync",
+        "allowedOrigins": ["*"],
+    }

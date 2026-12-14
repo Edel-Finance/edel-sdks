@@ -13,6 +13,7 @@ import {
   MAX_SLIPPAGE_BPS,
   type MarketSummary,
   MIN_SLIPPAGE_BPS,
+  resolveSwapSettlementPartyId,
   type SwapOrder,
   type SwapOrderStatus,
   type SwapPair,
@@ -27,6 +28,7 @@ export {
   formatApproximateUsd,
   formatMinimumNetworkFeeError,
   formatSwapQuoteError,
+  resolveSwapSettlementPartyId,
   type ValidateSwapAmountOptions,
   validateSwapAmountForPair,
 };
@@ -240,7 +242,10 @@ export interface EdelSwapWidgetProps {
   defaultMaxSlippageBps?: number;
   /** Optional recipient Canton party / address for settlement. */
   recipientAddress?: string;
-  /** Optional custom Canton Party ID to receive swap output. Defaults to the connected wallet party ID. */
+  /**
+   * Optional custom Canton Party ID of the user destination wallet to receive swap output.
+   * Defaults to the connected wallet party ID. Never pass Edel Markets' RFQ settlement party ID.
+   */
   receiverPartyId?: string;
   /** Optional integrator fee markup in basis points. */
   integratorFeeBps?: number;
@@ -2572,11 +2577,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       let signedAllocation: SwapWidgetSignedAllocation | null = null;
       if (typeof effectiveAdapter.signAllocation === "function") {
         const alloc = targetOrder.allocationInstructions;
-        const allocationReceiverPartyId =
-          alloc?.receiver?.owner?.trim() ||
-          alloc?.receiver?.id?.trim() ||
-          targetOrder.depositAddress?.trim() ||
-          undefined;
+        const settlementPartyId = resolveSwapSettlementPartyId(targetOrder);
         const allocationExpiresAtEpochMs =
           alloc?.lockExpiresAtEpochMs ?? targetOrder.expiresAtEpochMs;
         signedAllocation = await effectiveAdapter.signAllocation({
@@ -2587,7 +2588,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           toAsset: targetOrder.toAsset,
           minReceived: targetOrder.minReceived,
           recipientAddress: recipient || activePartyId || undefined,
-          ...(allocationReceiverPartyId ? { receiverPartyId: allocationReceiverPartyId } : {}),
+          ...(settlementPartyId
+            ? {
+                settlementPartyId,
+                receiverPartyId: settlementPartyId,
+              }
+            : {}),
           ...(typeof allocationExpiresAtEpochMs === "number"
             ? { expiresAtEpochMs: allocationExpiresAtEpochMs }
             : {}),

@@ -166,6 +166,68 @@ pub const DEFAULT_QUOTE_TTL_SECONDS: u64 = 20;
 pub const DEFAULT_SWAP_ATOM_DECIMALS: u32 = 10;
 pub const DEFAULT_SWAP_DECIMALS: u32 = DEFAULT_SWAP_ATOM_DECIMALS;
 pub const SWAP_ATOMS_PER_UNIT: u64 = 10_000_000_000;
+pub const SWAP_INTEGRATOR_WILDCARD_ORIGIN: &str = "*";
+
+fn non_empty_trimmed_str(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn extract_allocation_receiver_party(container: &Value) -> Option<String> {
+    let receiver = container.get("allocationInstructions")?.get("receiver")?;
+    non_empty_trimmed_str(receiver.get("owner"))
+        .or_else(|| non_empty_trimmed_str(receiver.get("id")))
+}
+
+/// Extract Edel Markets' authoritative RFQ settlement party ID from a swap order response.
+///
+/// Accepts either a bare swap order JSON object or an `{ "order": ... }` response envelope.
+/// Integrators and headless bots never configure or pass Edel Markets' settlement party ID on
+/// quote or order creation requests; always read it from the created swap order via this helper.
+pub fn swap_settlement_party_id(order: &Value) -> Option<String> {
+    let inner = order
+        .get("order")
+        .filter(|v| v.is_object())
+        .unwrap_or(order);
+    non_empty_trimmed_str(inner.get("settlementPartyId"))
+        .or_else(|| non_empty_trimmed_str(order.get("settlementPartyId")))
+        .or_else(|| extract_allocation_receiver_party(inner))
+        .or_else(|| extract_allocation_receiver_party(order))
+        .or_else(|| non_empty_trimmed_str(inner.get("depositAddress")))
+        .or_else(|| non_empty_trimmed_str(order.get("depositAddress")))
+}
+
+/// Normalize partner Swaps `allowedOrigins`.
+///
+/// Returns `vec!["*"]` when omitted, empty, or containing `"*"`; otherwise returns
+/// trimmed, deduplicated origin strings preserving order.
+pub fn normalize_swap_integrator_allowed_origins(origins: Option<&[String]>) -> Vec<String> {
+    let Some(items) = origins else {
+        return vec![SWAP_INTEGRATOR_WILDCARD_ORIGIN.to_string()];
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut normalized = Vec::new();
+    for raw in items {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == SWAP_INTEGRATOR_WILDCARD_ORIGIN {
+            return vec![SWAP_INTEGRATOR_WILDCARD_ORIGIN.to_string()];
+        }
+        if seen.insert(trimmed.to_string()) {
+            normalized.push(trimmed.to_string());
+        }
+    }
+    if normalized.is_empty() {
+        vec![SWAP_INTEGRATOR_WILDCARD_ORIGIN.to_string()]
+    } else {
+        normalized
+    }
+}
 
 /// Convert a decimal amount string (e.g. `"100"` or `"0.25"`) into integer atom
 /// units (`10^decimals`, default `10^10`) without floating-point loss.
@@ -324,6 +386,11 @@ pub struct CreateSwapOrderRequest {
     /// Backwards-compatible alias for `sender_party_id`; never serialized on the wire.
     #[serde(default, skip_serializing)]
     pub recipient_address: String,
+    /// Optional Canton Party ID of the user destination wallet to receive swap output.
+    /// Omit (or leave identical to `sender_party_id`) to settle swap output back to the sender.
+    /// Never pass Edel Markets' RFQ settlement party ID here; the backend determines Edel's
+    /// settlement party automatically for the active network and returns it on the created order
+    /// (read via [`swap_settlement_party_id`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receiver_party_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -410,6 +477,21 @@ pub struct ListSwapOrdersQuery {
     pub limit: Option<u32>,
     #[serde(skip_serializing)]
     pub history_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateOrganizationSwapsSettingsRequest {
+    /// Partner integrator fee markup in basis points.
+    pub integrator_fee_bps: u16,
+    /// Canton Party ID receiving partner fee payouts/withdrawals, or `None` to clear.
+    pub beneficiary_party_id: Option<String>,
+    /// Optional allowed browser origins. Omit or leave empty to default automatically to `["*"]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_origins: Option<Vec<String>>,
+    /// Optional partner or business integrator identifier override.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrator_id: Option<String>,
 }
 
 pub struct EdelClient {
@@ -865,6 +947,55 @@ impl EdelClient {
         }
         self.request::<(), Value>(Method::GET, &path, None, None)
             .await
+    }
+
+    pub async fn get_organization_swaps_settings(
+        &self,
+        organization_id: &str,
+    ) -> Result<Value, EdelError> {
+        let encoded = encode_path_segment("organization_id", organization_id)?;
+        self.request::<(), Value>(
+            Method::GET,
+            &format!("/v2/organizations/{encoded}/swaps/settings"),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn update_organization_swaps_settings(
+        &self,
+        organization_id: &str,
+        req: &UpdateOrganizationSwapsSettingsRequest,
+    ) -> Result<Value, EdelError> {
+        let encoded = encode_path_segment("organization_id", organization_id)?;
+        let beneficiary_party_id = req
+            .beneficiary_party_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let allowed_origins =
+            normalize_swap_integrator_allowed_origins(req.allowed_origins.as_deref());
+        let integrator_id = req
+            .integrator_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let normalized = UpdateOrganizationSwapsSettingsRequest {
+            integrator_fee_bps: req.integrator_fee_bps,
+            beneficiary_party_id,
+            allowed_origins: Some(allowed_origins),
+            integrator_id,
+        };
+        self.request(
+            Method::PUT,
+            &format!("/v2/organizations/{encoded}/swaps/settings"),
+            Some(&normalized),
+            None,
+        )
+        .await
     }
 
     pub fn operations(&self) -> EdelOperationsClient<'_> {
@@ -1629,5 +1760,218 @@ mod tests {
             .1
             .to_ascii_lowercase()
             .contains("x-edel-swap-history-token: hist_rs_1"));
+    }
+
+    #[test]
+    fn swap_settlement_party_id_and_normalize_allowed_origins() {
+        assert_eq!(swap_settlement_party_id(&serde_json::json!(null)), None);
+        assert_eq!(swap_settlement_party_id(&serde_json::json!({})), None);
+
+        let explicit = serde_json::json!({
+            "order": {
+                "settlementPartyId": "  edel-rfq::1220explicit  ",
+                "allocationInstructions": {
+                    "receiver": { "owner": "edel-rfq::1220owner", "id": "edel-rfq::1220id" }
+                }
+            }
+        });
+        assert_eq!(
+            swap_settlement_party_id(&explicit).as_deref(),
+            Some("edel-rfq::1220explicit")
+        );
+
+        let from_envelope_owner = serde_json::json!({
+            "order": {
+                "allocationInstructions": {
+                    "receiver": { "owner": "  edel-rfq::1220mainnet  ", "id": "" }
+                }
+            }
+        });
+        assert_eq!(
+            swap_settlement_party_id(&from_envelope_owner).as_deref(),
+            Some("edel-rfq::1220mainnet")
+        );
+
+        let from_top_level_id = serde_json::json!({
+            "order": { "swapId": "swap_rs_1" },
+            "allocationInstructions": {
+                "receiver": { "owner": null, "id": "  edel-rfq::1220id  " }
+            }
+        });
+        assert_eq!(
+            swap_settlement_party_id(&from_top_level_id).as_deref(),
+            Some("edel-rfq::1220id")
+        );
+
+        let from_deposit = serde_json::json!({
+            "depositAddress": "  edel-rfq::1220deposit  "
+        });
+        assert_eq!(
+            swap_settlement_party_id(&from_deposit).as_deref(),
+            Some("edel-rfq::1220deposit")
+        );
+
+        assert_eq!(
+            normalize_swap_integrator_allowed_origins(None),
+            vec!["*".to_string()]
+        );
+        assert_eq!(
+            normalize_swap_integrator_allowed_origins(Some(&[])),
+            vec!["*".to_string()]
+        );
+        assert_eq!(
+            normalize_swap_integrator_allowed_origins(Some(&["  ".to_string(), "".to_string()])),
+            vec!["*".to_string()]
+        );
+        assert_eq!(
+            normalize_swap_integrator_allowed_origins(Some(&[
+                "https://partner.example".to_string(),
+                " * ".to_string()
+            ])),
+            vec!["*".to_string()]
+        );
+        assert_eq!(
+            normalize_swap_integrator_allowed_origins(Some(&[
+                " https://app.example ".to_string(),
+                "https://swap.example".to_string(),
+                "https://app.example".to_string(),
+            ])),
+            vec![
+                "https://app.example".to_string(),
+                "https://swap.example".to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn organization_swaps_settings_default_wildcard_and_explicit_origins() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut captured: Vec<(String, String)> = Vec::new();
+            let responses = [
+                r#"{"organizationId":"org/lattice","integratorFeeBps":25,"beneficiaryPartyId":"lattice::1220treasury","allowedOrigins":["*"]}"#,
+                r#"{"organizationId":"org/lattice","integratorFeeBps":30,"beneficiaryPartyId":"lattice::1220treasury","allowedOrigins":["*"]}"#,
+                r#"{"organizationId":"org/lattice","integratorFeeBps":0,"beneficiaryPartyId":null,"allowedOrigins":["*"]}"#,
+                r#"{"organizationId":"org/lattice","integratorFeeBps":15,"beneficiaryPartyId":"lattice::1220payout","allowedOrigins":["https://app.lattice.xyz","http://localhost:3000"]}"#,
+            ];
+            for resp_body in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("").to_string();
+                let body = req.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                captured.push((first_line, body));
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+            captured
+        });
+
+        let client = EdelClient::new(EdelClientConfig {
+            base_url: Some(format!("http://{addr}")),
+            ..Default::default()
+        });
+
+        // Path traversal segment is rejected before any HTTP call
+        assert!(client.get_organization_swaps_settings("..").await.is_err());
+
+        let current = client
+            .get_organization_swaps_settings("org/lattice")
+            .await
+            .unwrap();
+        assert_eq!(current["allowedOrigins"], serde_json::json!(["*"]));
+
+        // Omitting allowed_origins sends ["*"]
+        client
+            .update_organization_swaps_settings(
+                "org/lattice",
+                &UpdateOrganizationSwapsSettingsRequest {
+                    integrator_fee_bps: 30,
+                    beneficiary_party_id: Some("  lattice::1220treasury  ".to_string()),
+                    allowed_origins: None,
+                    integrator_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Empty allowed_origins sends ["*"] and preserves null beneficiaryPartyId
+        client
+            .update_organization_swaps_settings(
+                "org/lattice",
+                &UpdateOrganizationSwapsSettingsRequest {
+                    integrator_fee_bps: 0,
+                    beneficiary_party_id: None,
+                    allowed_origins: Some(vec![]),
+                    integrator_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Explicit origins are trimmed, deduplicated, and preserved
+        client
+            .update_organization_swaps_settings(
+                "org/lattice",
+                &UpdateOrganizationSwapsSettingsRequest {
+                    integrator_fee_bps: 15,
+                    beneficiary_party_id: Some("lattice::1220payout".to_string()),
+                    allowed_origins: Some(vec![
+                        " https://app.lattice.xyz ".to_string(),
+                        "https://app.lattice.xyz".to_string(),
+                        "http://localhost:3000".to_string(),
+                    ]),
+                    integrator_id: Some(" lattice-bot ".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+
+        let captured = server.await.unwrap();
+        assert_eq!(
+            captured[0].0,
+            "GET /v2/organizations/org%2Flattice/swaps/settings HTTP/1.1"
+        );
+        assert_eq!(
+            captured[1].0,
+            "PUT /v2/organizations/org%2Flattice/swaps/settings HTTP/1.1"
+        );
+        let body1: Value = serde_json::from_str(&captured[1].1).unwrap();
+        assert_eq!(
+            body1,
+            serde_json::json!({
+                "integratorFeeBps": 30,
+                "beneficiaryPartyId": "lattice::1220treasury",
+                "allowedOrigins": ["*"]
+            })
+        );
+
+        let body2: Value = serde_json::from_str(&captured[2].1).unwrap();
+        assert_eq!(
+            body2,
+            serde_json::json!({
+                "integratorFeeBps": 0,
+                "beneficiaryPartyId": null,
+                "allowedOrigins": ["*"]
+            })
+        );
+
+        let body3: Value = serde_json::from_str(&captured[3].1).unwrap();
+        assert_eq!(
+            body3,
+            serde_json::json!({
+                "integratorFeeBps": 15,
+                "beneficiaryPartyId": "lattice::1220payout",
+                "allowedOrigins": ["https://app.lattice.xyz", "http://localhost:3000"],
+                "integratorId": "lattice-bot"
+            })
+        );
     }
 }

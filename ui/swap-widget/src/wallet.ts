@@ -80,7 +80,15 @@ export interface SwapWidgetAllocationInstructions {
   toAsset: string;
   minReceived: string;
   recipientAddress?: string;
-  /** Canton Party ID of the swap escrow or vault receiving the user's allocation transfer. */
+  /**
+   * Edel Markets' authoritative RFQ settlement party ID automatically resolved from
+   * the backend swap order (`order.settlementPartyId` / `order.allocationInstructions.receiver.owner`).
+   */
+  settlementPartyId?: string;
+  /**
+   * Backwards-compatible alias for `settlementPartyId` (Canton Party ID of Edel Markets'
+   * swap escrow or settlement party receiving the user's allocation transfer).
+   */
   receiverPartyId?: string;
   /** Epoch milliseconds when the allocation lock expires. */
   expiresAtEpochMs?: number;
@@ -576,27 +584,37 @@ export async function signCip103Allocation(
   provider: InjectedCantonProvider,
   instructions: SwapWidgetAllocationInstructions,
 ): Promise<SwapWidgetSignedAllocation> {
+  const resolvedSettlementPartyId =
+    readTrimmedString(instructions.settlementPartyId) ??
+    readTrimmedString(instructions.receiverPartyId);
+  const normalizedInstructions: SwapWidgetAllocationInstructions = resolvedSettlementPartyId
+    ? {
+        ...instructions,
+        settlementPartyId: resolvedSettlementPartyId,
+        receiverPartyId: resolvedSettlementPartyId,
+      }
+    : instructions;
   if (typeof provider.signAllocation === "function") {
-    return provider.signAllocation(instructions);
+    return provider.signAllocation(normalizedInstructions);
   }
-  const embeddedPayload = extractEmbeddedPayload(instructions);
+  const embeddedPayload = extractEmbeddedPayload(normalizedInstructions);
   if (embeddedPayload) {
     const res = await submitCip103Transaction(provider, embeddedPayload, {
-      requestLabel: `Swap ${instructions.fromAmount} ${instructions.fromAsset} to ${instructions.toAsset}`,
-      message: `Approve allocation for Edel swap ${instructions.swapId}`,
+      requestLabel: `Swap ${normalizedInstructions.fromAmount} ${normalizedInstructions.fromAsset} to ${normalizedInstructions.toAsset}`,
+      message: `Approve allocation for Edel swap ${normalizedInstructions.swapId}`,
     });
-    return parseAllocationResultFromProvider(res, instructions.expiresAtEpochMs);
+    return parseAllocationResultFromProvider(res, normalizedInstructions.expiresAtEpochMs);
   }
   if (typeof provider.request === "function") {
     const res = await provider.request({
       method: "canton_signAllocation",
-      params: [instructions],
+      params: [normalizedInstructions],
     });
-    return parseAllocationResultFromProvider(res, instructions.expiresAtEpochMs);
+    return parseAllocationResultFromProvider(res, normalizedInstructions.expiresAtEpochMs);
   }
   return {
     contractIds: [],
-    expiresAtEpochMs: instructions.expiresAtEpochMs ?? Date.now() + 60_000,
+    expiresAtEpochMs: normalizedInstructions.expiresAtEpochMs ?? Date.now() + 60_000,
   };
 }
 
@@ -808,9 +826,11 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
     async signAllocation(
       instructions: SwapWidgetAllocationInstructions,
     ): Promise<SwapWidgetSignedAllocation> {
-      const to = readTrimmedString(instructions.receiverPartyId);
+      const to =
+        readTrimmedString(instructions.settlementPartyId) ??
+        readTrimmedString(instructions.receiverPartyId);
       if (!to) {
-        throw new Error("Missing receiver party ID for swap transfer.");
+        throw new Error("Missing settlement party ID for swap transfer.");
       }
 
       const amount =

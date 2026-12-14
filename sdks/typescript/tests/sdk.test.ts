@@ -6,6 +6,7 @@ import {
   DEFAULT_QUOTE_TTL_SECONDS,
   DEFAULT_SWAP_ATOM_DECIMALS,
   DEFAULT_SWAP_DECIMALS,
+  DEFAULT_SWAP_INTEGRATOR_ALLOWED_ORIGINS,
   decimalToAtoms,
   EdelApiError,
   EdelClient,
@@ -16,7 +17,10 @@ import {
   formatSwapQuoteError,
   generateUuidV4,
   NETWORK_ENDPOINTS,
+  normalizeSwapIntegratorAllowedOrigins,
   proto,
+  resolveSwapSettlementPartyId,
+  SWAP_INTEGRATOR_WILDCARD_ORIGIN,
   type SwapOrder,
   type SwapPair,
   type SwapQuote,
@@ -1641,5 +1645,299 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     });
     expect(prepared.alreadyActive).toBe(true);
     expect(prepared.alreadyPreapproved).toBe(true);
+  });
+
+  test("auto-resolves Edel RFQ settlementPartyId across resolveSwapSettlementPartyId and unwrapSwapOrder", async () => {
+    expect(resolveSwapSettlementPartyId(null)).toBeUndefined();
+    expect(resolveSwapSettlementPartyId(undefined)).toBeUndefined();
+    expect(resolveSwapSettlementPartyId({})).toBeUndefined();
+    expect(
+      resolveSwapSettlementPartyId({
+        settlementPartyId: "  edel::explicit-settlement  ",
+        allocationInstructions: {
+          standardVersion: "v2",
+          interfaceId: "iface",
+          sender: { owner: "alice::1", provider: null, id: "alice::1" },
+          receiver: { owner: "edel::owner", provider: null, id: "edel::id" },
+          asset: "CC",
+          amountAtoms: "10000000000",
+          lockExpiresAtEpochMs: 1_800_000_000_000,
+          memo: "m",
+        },
+        depositAddress: "edel::deposit",
+      }),
+    ).toBe("edel::explicit-settlement");
+    expect(
+      resolveSwapSettlementPartyId({
+        settlementPartyId: "   ",
+        allocationInstructions: {
+          standardVersion: "v2",
+          interfaceId: "iface",
+          sender: { owner: "alice::1", provider: null, id: "alice::1" },
+          receiver: { owner: "  edel::owner  ", provider: null, id: "edel::id" },
+          asset: "CC",
+          amountAtoms: "10000000000",
+          lockExpiresAtEpochMs: 1_800_000_000_000,
+          memo: "m",
+        },
+      }),
+    ).toBe("edel::owner");
+    expect(
+      resolveSwapSettlementPartyId({
+        allocationInstructions: {
+          standardVersion: "v2",
+          interfaceId: "iface",
+          sender: { owner: "alice::1", provider: null, id: "alice::1" },
+          receiver: { owner: null, provider: null, id: "  edel::id  " },
+          asset: "CC",
+          amountAtoms: "10000000000",
+          lockExpiresAtEpochMs: 1_800_000_000_000,
+          memo: "m",
+        },
+      }),
+    ).toBe("edel::id");
+    expect(resolveSwapSettlementPartyId({ depositAddress: "  edel::deposit  " })).toBe(
+      "edel::deposit",
+    );
+
+    const fakeFetch: typeof fetch = (async (input) => {
+      const url = String(input);
+      if (url.endsWith("/v2/swaps/orders/raw_envelope")) {
+        return mockJsonResponse({
+          order: {
+            swapId: "raw_envelope",
+            quoteId: "q_1",
+            status: "awaiting_lock",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromAmountAtoms: "100000000000",
+            toAmountAtoms: "42000000000",
+            allocationInstructions: {
+              standardVersion: "v2",
+              interfaceId: "splice-api-token-allocation-v1",
+              sender: { owner: "alice::1220aaa", provider: null, id: "" },
+              receiver: {
+                owner: "edel-rfq::1220mainnet",
+                provider: null,
+                id: "edel-rfq::fallback",
+              },
+              asset: "CC",
+              amountAtoms: "100000000000",
+              lockExpiresAtEpochMs: 1_800_000_300_000,
+              memo: "raw_envelope",
+            },
+            feeBreakdown: {
+              spotTakerFeeAtoms: "0",
+              rfqFeeAtoms: "0",
+              networkFeeAtoms: "0",
+              integratorFeeAtoms: "0",
+              feeAsset: "USDCx",
+            },
+            createdAtEpochMs: 1_800_000_000_000,
+            updatedAtEpochMs: 1_800_000_000_000,
+            expiresAtEpochMs: 1_800_000_300_000,
+          },
+        });
+      }
+      if (url.endsWith("/v2/swaps/orders/normalized_mock")) {
+        return mockJsonResponse({
+          orderId: "normalized_mock",
+          quoteId: "q_2",
+          status: "awaiting_lock",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+          fromAmount: "10",
+          toAmount: "4.2",
+          minReceived: "4.15",
+          allocationInstructions: {
+            standardVersion: "v2",
+            interfaceId: "splice-api-token-allocation-v1",
+            sender: { owner: "alice::1220aaa", provider: null, id: "" },
+            receiver: { owner: null, provider: null, id: "edel-rfq::1220testnet" },
+            asset: "CC",
+            amountAtoms: "100000000000",
+            lockExpiresAtEpochMs: 1_800_000_300_000,
+            memo: "normalized_mock",
+          },
+          fees: {
+            edelRfqFeeAmount: "0",
+            edelRfqFeeBps: 0,
+            networkFeeAmount: "0",
+            networkFeeAsset: "USDCx",
+            integratorFeeAmount: "0",
+            integratorFeeBps: 0,
+          },
+          createdAtEpochMs: 1_800_000_000_000,
+          updatedAtEpochMs: 1_800_000_000_000,
+          expiresAtEpochMs: 1_800_000_300_000,
+        });
+      }
+      return mockJsonResponse({
+        order: {
+          swapId: "explicit_deposit",
+          quoteId: "q_3",
+          status: "awaiting_lock",
+          fromAsset: "CC",
+          toAsset: "USDCx",
+          fromAmountAtoms: "100000000000",
+          toAmountAtoms: "42000000000",
+          depositAddress: "edel-deposit::1220custom",
+          allocationInstructions: {
+            standardVersion: "v2",
+            interfaceId: "splice-api-token-allocation-v1",
+            sender: { owner: "alice::1220aaa", provider: null, id: "" },
+            receiver: { owner: "edel-rfq::1220primary", provider: null, id: "" },
+            asset: "CC",
+            amountAtoms: "100000000000",
+            lockExpiresAtEpochMs: 1_800_000_300_000,
+            memo: "explicit_deposit",
+          },
+          feeBreakdown: {
+            spotTakerFeeAtoms: "0",
+            rfqFeeAtoms: "0",
+            networkFeeAtoms: "0",
+            integratorFeeAtoms: "0",
+            feeAsset: "USDCx",
+          },
+          createdAtEpochMs: 1_800_000_000_000,
+          updatedAtEpochMs: 1_800_000_000_000,
+          expiresAtEpochMs: 1_800_000_300_000,
+        },
+      });
+    }) as typeof fetch;
+
+    const client = new EdelClient({ fetchImpl: fakeFetch });
+
+    const rawOrder = await client.getSwapOrder("raw_envelope");
+    expect(rawOrder.settlementPartyId).toBe("edel-rfq::1220mainnet");
+    expect(rawOrder.depositAddress).toBe("edel-rfq::1220mainnet");
+
+    const normalizedOrder = await client.getSwapOrder("normalized_mock");
+    expect(normalizedOrder.settlementPartyId).toBe("edel-rfq::1220testnet");
+    expect(normalizedOrder.depositAddress).toBe("edel-rfq::1220testnet");
+
+    const explicitDepositOrder = await client.getSwapOrder("explicit_deposit");
+    expect(explicitDepositOrder.settlementPartyId).toBe("edel-rfq::1220primary");
+    expect(explicitDepositOrder.depositAddress).toBe("edel-deposit::1220custom");
+  });
+
+  test("normalizes partner Swaps allowedOrigins to wildcard '*' by default and supports organization Swaps settings CRUD", async () => {
+    expect(SWAP_INTEGRATOR_WILDCARD_ORIGIN).toBe("*");
+    expect(DEFAULT_SWAP_INTEGRATOR_ALLOWED_ORIGINS).toEqual(["*"]);
+    expect(normalizeSwapIntegratorAllowedOrigins()).toEqual(["*"]);
+    expect(normalizeSwapIntegratorAllowedOrigins(undefined)).toEqual(["*"]);
+    expect(normalizeSwapIntegratorAllowedOrigins([])).toEqual(["*"]);
+    expect(normalizeSwapIntegratorAllowedOrigins(["  ", ""])).toEqual(["*"]);
+    expect(normalizeSwapIntegratorAllowedOrigins(["*"])).toEqual(["*"]);
+    expect(normalizeSwapIntegratorAllowedOrigins(["https://partner.example", " * "])).toEqual([
+      "*",
+    ]);
+    expect(
+      normalizeSwapIntegratorAllowedOrigins([
+        " https://app.partner.example ",
+        "https://swap.partner.example",
+        "https://app.partner.example",
+        "   ",
+      ]),
+    ).toEqual(["https://app.partner.example", "https://swap.partner.example"]);
+
+    const calls: Array<{
+      url: string;
+      method: string;
+      headers: Record<string, string>;
+      body?: Record<string, unknown>;
+    }> = [];
+
+    const fakeFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : undefined;
+      calls.push({ url, method, headers, body });
+
+      if (method === "GET") {
+        return mockJsonResponse({
+          organizationId: "org/lattice-1",
+          integratorId: "lattice",
+          integratorFeeBps: 25,
+          beneficiaryPartyId: "lattice::1220treasury",
+          allowedOrigins: ["*"],
+          configured: true,
+        });
+      }
+      return mockJsonResponse({
+        organizationId: "org/lattice-1",
+        integratorId: body?.integratorId ?? "lattice",
+        integratorFeeBps: body?.integratorFeeBps,
+        beneficiaryPartyId: body?.beneficiaryPartyId ?? null,
+        allowedOrigins: body?.allowedOrigins ?? ["*"],
+        configured: true,
+      });
+    }) as typeof fetch;
+
+    const client = new EdelClient({ apiKey: "org_secret", fetchImpl: fakeFetch });
+
+    const current = await client.getOrganizationSwapsSettings("org/lattice-1");
+    expect(current.integratorFeeBps).toBe(25);
+    expect(current.beneficiaryPartyId).toBe("lattice::1220treasury");
+    expect(current.allowedOrigins).toEqual(["*"]);
+    expect(calls[0].method).toBe("GET");
+    expect(calls[0].url).toBe(
+      "https://mainnet.edel-api.xyz/v2/organizations/org%2Flattice-1/swaps/settings",
+    );
+
+    // 1) Omitting allowedOrigins automatically sends ["*"]
+    const omittedOrigins = await client.updateOrganizationSwapsSettings(
+      "org/lattice-1",
+      {
+        integratorFeeBps: 30,
+        beneficiaryPartyId: "  lattice::1220treasury  ",
+      },
+      "idem_swaps_settings_1",
+    );
+    expect(omittedOrigins.allowedOrigins).toEqual(["*"]);
+    expect(calls[1].method).toBe("PUT");
+    expect(calls[1].url).toBe(
+      "https://mainnet.edel-api.xyz/v2/organizations/org%2Flattice-1/swaps/settings",
+    );
+    expect(calls[1].headers["Idempotency-Key"]).toBe("idem_swaps_settings_1");
+    expect(calls[1].body).toEqual({
+      integratorFeeBps: 30,
+      beneficiaryPartyId: "lattice::1220treasury",
+      allowedOrigins: ["*"],
+    });
+
+    // 2) Empty allowedOrigins [] automatically sends ["*"] and null beneficiaryPartyId is preserved
+    await client.updateOrganizationSwapsSettings("org/lattice-1", {
+      integratorFeeBps: 0,
+      beneficiaryPartyId: null,
+      allowedOrigins: [],
+    });
+    expect(calls[2].body).toEqual({
+      integratorFeeBps: 0,
+      beneficiaryPartyId: null,
+      allowedOrigins: ["*"],
+    });
+
+    // 3) Explicit origin list is trimmed, deduplicated, and preserved alongside optional integratorId
+    const explicit = await client.updateOrganizationSwapsSettings("org/lattice-1", {
+      integratorFeeBps: 15,
+      beneficiaryPartyId: "lattice::1220payout",
+      allowedOrigins: [
+        " https://app.lattice.xyz ",
+        "https://app.lattice.xyz",
+        "http://localhost:3000",
+      ],
+      integratorId: " lattice-bot ",
+    });
+    expect(explicit.allowedOrigins).toEqual(["https://app.lattice.xyz", "http://localhost:3000"]);
+    expect(calls[3].body).toEqual({
+      integratorFeeBps: 15,
+      beneficiaryPartyId: "lattice::1220payout",
+      allowedOrigins: ["https://app.lattice.xyz", "http://localhost:3000"],
+      integratorId: "lattice-bot",
+    });
   });
 });

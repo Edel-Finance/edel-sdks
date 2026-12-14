@@ -69,9 +69,77 @@ MAX_SLIPPAGE_BPS = 5000
 DEFAULT_QUOTE_TTL_SECONDS = 20
 DEFAULT_SWAP_ATOM_DECIMALS = 10
 DEFAULT_SWAP_DECIMALS = DEFAULT_SWAP_ATOM_DECIMALS
+SWAP_INTEGRATOR_WILDCARD_ORIGIN = "*"
+DEFAULT_SWAP_INTEGRATOR_ALLOWED_ORIGINS: list[str] = [SWAP_INTEGRATOR_WILDCARD_ORIGIN]
 
 _DECIMAL_AMOUNT_RE = re.compile(r"^\d+(?:\.\d+)?$")
 _DIGITS_ONLY_RE = re.compile(r"^\d+$")
+
+
+def _first_non_empty_str(*values: Any) -> str | None:
+    for value in values:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if trimmed:
+                return trimmed
+    return None
+
+
+def _extract_allocation_receiver_party(allocation: Any) -> str | None:
+    if not isinstance(allocation, dict):
+        return None
+    receiver = allocation.get("receiver")
+    if not isinstance(receiver, dict):
+        return None
+    return _first_non_empty_str(receiver.get("owner"), receiver.get("id"))
+
+
+def get_swap_settlement_party_id(order: dict[str, Any] | None) -> str | None:
+    """Extract Edel Markets' authoritative RFQ settlement party ID from a swap order response.
+
+    Accepts either an unwrapped swap order dict or an ``{"order": ...}`` response envelope.
+    Integrators and headless bots never configure or pass Edel Markets' settlement party ID;
+    always read it from the created swap order via this helper or
+    ``order["allocationInstructions"]["receiver"]["owner"]``.
+    """
+    if not isinstance(order, dict):
+        return None
+    inner = order.get("order")
+    target = inner if isinstance(inner, dict) else order
+    return _first_non_empty_str(
+        target.get("settlementPartyId"),
+        order.get("settlementPartyId"),
+        _extract_allocation_receiver_party(target.get("allocationInstructions")),
+        _extract_allocation_receiver_party(order.get("allocationInstructions")),
+        target.get("depositAddress"),
+        order.get("depositAddress"),
+    )
+
+
+def normalize_swap_integrator_allowed_origins(
+    origins: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """Normalize partner Swaps ``allowedOrigins``.
+
+    Returns ``["*"]`` when omitted, empty, or containing ``"*"``; otherwise returns
+    trimmed, deduplicated origin strings preserving order.
+    """
+    if not origins:
+        return [SWAP_INTEGRATOR_WILDCARD_ORIGIN]
+    seen: set[str] = set()
+    normalized: list[str] = []
+    for raw in origins:
+        if not isinstance(raw, str):
+            continue
+        trimmed = raw.strip()
+        if not trimmed:
+            continue
+        if trimmed == SWAP_INTEGRATOR_WILDCARD_ORIGIN:
+            return [SWAP_INTEGRATOR_WILDCARD_ORIGIN]
+        if trimmed not in seen:
+            seen.add(trimmed)
+            normalized.append(trimmed)
+    return normalized if normalized else [SWAP_INTEGRATOR_WILDCARD_ORIGIN]
 
 
 def decimal_to_atoms(amount: str, decimals: int = DEFAULT_SWAP_ATOM_DECIMALS) -> str:
@@ -242,6 +310,37 @@ def _normalize_submit_swap_order_body(
         raw_min_out = source.get("min_amount_out_atoms")
     if isinstance(raw_min_out, str) and raw_min_out.strip():
         payload["minAmountOutAtoms"] = raw_min_out.strip()
+    return payload
+
+
+def _normalize_organization_swaps_settings_body(
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    fee_bps = body.get("integratorFeeBps")
+    if fee_bps is None:
+        fee_bps = body.get("integrator_fee_bps")
+    if "beneficiaryPartyId" in body:
+        raw_beneficiary = body.get("beneficiaryPartyId")
+    else:
+        raw_beneficiary = body.get("beneficiary_party_id")
+    if isinstance(raw_beneficiary, str):
+        beneficiary_party_id: str | None = raw_beneficiary.strip() or None
+    else:
+        beneficiary_party_id = None
+    raw_origins = body.get("allowedOrigins")
+    if raw_origins is None:
+        raw_origins = body.get("allowed_origins")
+    allowed_origins = normalize_swap_integrator_allowed_origins(
+        raw_origins if isinstance(raw_origins, (list, tuple)) else None
+    )
+    payload: dict[str, Any] = {
+        "integratorFeeBps": fee_bps,
+        "beneficiaryPartyId": beneficiary_party_id,
+        "allowedOrigins": allowed_origins,
+    }
+    raw_integrator = _resolve_integrator_id(body)
+    if raw_integrator is not None:
+        payload["integratorId"] = raw_integrator
     return payload
 
 
@@ -486,6 +585,14 @@ class EdelClient:
     async def create_swap_order(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
+        """Create a swap order from a quote.
+
+        Optional ``receiverPartyId`` is strictly the user destination wallet receiving swap output
+        (omit to settle back to ``senderPartyId``). Never pass Edel Markets' RFQ settlement party
+        ID; the backend determines it automatically for the active network and returns it on the
+        order (read via ``get_swap_settlement_party_id(order)`` or
+        ``order["allocationInstructions"]["receiver"]["owner"]``).
+        """
         payload, effective_idem = _normalize_create_swap_order_body(
             body, idempotency_key=idempotency_key
         )
@@ -616,6 +723,31 @@ class EdelClient:
                 "toEpochMs": to_epoch_ms,
                 "asset": asset,
             },
+        )
+
+    async def get_organization_swaps_settings(self, organization_id: str) -> Any:
+        encoded = urllib.parse.quote(organization_id, safe="")
+        return await self.request("GET", f"/v2/organizations/{encoded}/swaps/settings")
+
+    async def update_organization_swaps_settings(
+        self,
+        organization_id: str,
+        body: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """Update partner Swaps settings for an organization.
+
+        Only ``integratorFeeBps`` (or ``integrator_fee_bps``) and ``beneficiaryPartyId``
+        (or ``beneficiary_party_id``) are required. ``allowedOrigins`` (or ``allowed_origins``)
+        is optional and defaults automatically to ``["*"]`` when omitted or empty.
+        """
+        encoded = urllib.parse.quote(organization_id, safe="")
+        return await self.request(
+            "PUT",
+            f"/v2/organizations/{encoded}/swaps/settings",
+            json_body=_normalize_organization_swaps_settings_body(body),
+            idempotency_key=idempotency_key,
         )
 
     def realtime(self, *, ticket: str | None = None) -> EdelRealtimeClient:
@@ -759,6 +891,14 @@ class SyncEdelClient:
     def create_swap_order(
         self, body: dict[str, Any], *, idempotency_key: str | None = None
     ) -> Any:
+        """Create a swap order from a quote.
+
+        Optional ``receiverPartyId`` is strictly the user destination wallet receiving swap output
+        (omit to settle back to ``senderPartyId``). Never pass Edel Markets' RFQ settlement party
+        ID; the backend determines it automatically for the active network and returns it on the
+        order (read via ``get_swap_settlement_party_id(order)`` or
+        ``order["allocationInstructions"]["receiver"]["owner"]``).
+        """
         payload, effective_idem = _normalize_create_swap_order_body(
             body, idempotency_key=idempotency_key
         )
@@ -891,6 +1031,31 @@ class SyncEdelClient:
             },
         )
 
+    def get_organization_swaps_settings(self, organization_id: str) -> Any:
+        encoded = urllib.parse.quote(organization_id, safe="")
+        return self.request("GET", f"/v2/organizations/{encoded}/swaps/settings")
+
+    def update_organization_swaps_settings(
+        self,
+        organization_id: str,
+        body: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """Update partner Swaps settings for an organization.
+
+        Only ``integratorFeeBps`` (or ``integrator_fee_bps``) and ``beneficiaryPartyId``
+        (or ``beneficiary_party_id``) are required. ``allowedOrigins`` (or ``allowed_origins``)
+        is optional and defaults automatically to ``["*"]`` when omitted or empty.
+        """
+        encoded = urllib.parse.quote(organization_id, safe="")
+        return self.request(
+            "PUT",
+            f"/v2/organizations/{encoded}/swaps/settings",
+            json_body=_normalize_organization_swaps_settings_body(body),
+            idempotency_key=idempotency_key,
+        )
+
 
 class EdelRealtimeClient:
     """Async WebSocket client for Edel Markets realtime streams."""
@@ -1006,6 +1171,7 @@ __all__ = [
     "DEFAULT_QUOTE_TTL_SECONDS",
     "DEFAULT_SWAP_ATOM_DECIMALS",
     "DEFAULT_SWAP_DECIMALS",
+    "DEFAULT_SWAP_INTEGRATOR_ALLOWED_ORIGINS",
     "EdelApiError",
     "EdelClient",
     "EdelEndpoints",
@@ -1017,12 +1183,15 @@ __all__ = [
     "OPENAPI_OPERATION_SPECS",
     "OpenApiOperationSpec",
     "RealtimeChannelsApi",
+    "SWAP_INTEGRATOR_WILDCARD_ORIGIN",
     "SyncEdelClient",
     "SyncOperationsApi",
     "asyncapi_channels",
     "atoms_to_decimal",
     "build_subscribe_frame",
     "decimal_to_atoms",
+    "get_swap_settlement_party_id",
+    "normalize_swap_integrator_allowed_origins",
     "proto_models",
     "resolve_operation_path",
     "rest_models",

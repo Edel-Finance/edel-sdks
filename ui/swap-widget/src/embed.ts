@@ -21,7 +21,7 @@ export interface SwapWidgetEmbedOptions {
   theme?: SwapWidgetTheme;
   /** Custom label for the primary swap CTA button. Defaults to "Swap". */
   ctaLabel?: string;
-  /** Optional custom Canton Party ID to receive swap output. */
+  /** Optional custom Canton Party ID of the user destination wallet to receive swap output. Never pass Edel Markets' RFQ settlement party ID. */
   receiverPartyId?: string;
   /** Optional Supanova Connect project ID for the built-in Supa Wallet adapter. */
   supanovaProjectId?: string;
