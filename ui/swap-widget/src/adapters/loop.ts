@@ -709,10 +709,11 @@ export function createLoopSdkWalletAdapter(
 
       if (!payload) {
         if (typeof activeProvider.transfer === "function") {
-          const receiverPartyId = instructions.receiverPartyId?.trim() || "";
-          if (!receiverPartyId) {
+          const settlementPartyId =
+            instructions.settlementPartyId?.trim() || instructions.receiverPartyId?.trim() || "";
+          if (!settlementPartyId) {
             throw new Error(
-              "Loop native transfer signing requires a receiverPartyId in allocation instructions.",
+              "Loop native transfer signing requires a settlementPartyId (or receiverPartyId) in allocation instructions.",
             );
           }
           const explicitInstrumentAdmin = instructions.instrumentId?.admin?.trim() || "";
@@ -737,7 +738,7 @@ export function createLoopSdkWalletAdapter(
           const memo = instructions.memo?.trim() || `edel-swap:${instructions.swapId}`;
           try {
             const result = await activeProvider.transfer(
-              receiverPartyId,
+              settlementPartyId,
               transferAmount,
               instrumentSpec,
               {
@@ -751,7 +752,7 @@ export function createLoopSdkWalletAdapter(
           } catch (err: unknown) {
             const detail = formatLoopErrorDetail(err);
             console.warn("[EdelSwapWidget][Loop] provider.transfer failed", {
-              recipient: receiverPartyId,
+              recipient: settlementPartyId,
               amount: transferAmount,
               instrumentSpec,
               executeBefore: executeBefore.toISOString(),

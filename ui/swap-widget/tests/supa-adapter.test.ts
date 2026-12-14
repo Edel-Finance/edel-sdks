@@ -14,6 +14,7 @@ import {
   resolveSupaWalletOptions,
   type SwapWidgetAllocationInstructions,
   type SwapWidgetTransactionPayload,
+  signCip103Allocation,
 } from "../src/wallet.js";
 
 const SAMPLE_CC_INSTRUCTIONS: SwapWidgetAllocationInstructions = {
@@ -611,5 +612,81 @@ describe("createSupaWalletAdapter (@edel-finance/supanova-connect)", () => {
         holdings: [],
       } as unknown as Parameters<typeof normalizeSupanovaHoldings>[0]),
     ).toEqual({});
+  });
+
+  test("adapters and signCip103Allocation prefer settlementPartyId over receiverPartyId alias", async () => {
+    const supaTransferTargets: string[] = [];
+    const fakeWallet = {
+      network: "canton:mainnet",
+      rpcUrl: "https://gateway.supanova.app/rpc?projectId=prj_5f2e83c0254e60d89a3456f4b342b005",
+      async transfer(params: { to: string }) {
+        supaTransferTargets.push(params.to);
+        return {
+          commandId: "cmd_settle_1",
+          tx: { payload: { updateId: "upd_settle_1" } },
+        };
+      },
+    } as unknown as SupaWallet;
+
+    const supaWalletAdapter = createSupaWalletAdapter({ wallet: fakeWallet });
+
+    // settlementPartyId alone works without receiverPartyId
+    await supaWalletAdapter.signAllocation?.({
+      ...SAMPLE_CC_INSTRUCTIONS,
+      settlementPartyId: "edel-rfq::1220primary",
+      receiverPartyId: undefined,
+    });
+    // settlementPartyId takes precedence over legacy receiverPartyId
+    await supaWalletAdapter.signAllocation?.({
+      ...SAMPLE_CC_INSTRUCTIONS,
+      settlementPartyId: "edel-rfq::1220preferred",
+      receiverPartyId: "edel-rfq::1220legacy",
+    });
+    expect(supaTransferTargets).toEqual(["edel-rfq::1220primary", "edel-rfq::1220preferred"]);
+
+    await expect(
+      supaWalletAdapter.signAllocation?.({
+        ...SAMPLE_CC_INSTRUCTIONS,
+        settlementPartyId: undefined,
+        receiverPartyId: undefined,
+      }),
+    ).rejects.toThrow("Missing settlement party ID for swap transfer.");
+
+    // createSupaSdkWalletAdapter (canton.sendCantonCoin) also prefers settlementPartyId
+    const sdkTargets: string[] = [];
+    const supaSdkAdapter = createSupaSdkWalletAdapter({
+      canton: {
+        cantonUser: { partyId: "canton::alice-123" },
+        async sendCantonCoin(receiverPartyId) {
+          sdkTargets.push(receiverPartyId);
+          return { contractId: "00sdk_settle_cid" };
+        },
+      },
+    });
+    await supaSdkAdapter.signAllocation?.({
+      ...SAMPLE_CC_INSTRUCTIONS,
+      settlementPartyId: "edel-rfq::1220sdk-primary",
+      receiverPartyId: "edel-rfq::1220sdk-legacy",
+    });
+    expect(sdkTargets).toEqual(["edel-rfq::1220sdk-primary"]);
+
+    // signCip103Allocation normalizes both settlementPartyId and receiverPartyId
+    const seenCip103: SwapWidgetAllocationInstructions[] = [];
+    const cip103Provider: InjectedCantonProvider = {
+      async request(args) {
+        const firstParam = Array.isArray(args.params)
+          ? (args.params[0] as SwapWidgetAllocationInstructions)
+          : undefined;
+        if (firstParam) seenCip103.push(firstParam);
+        return { contractId: "00cip103_settle_cid" };
+      },
+    };
+    await signCip103Allocation(cip103Provider, {
+      ...SAMPLE_CC_INSTRUCTIONS,
+      settlementPartyId: "  edel-rfq::1220cip103  ",
+      receiverPartyId: undefined,
+    });
+    expect(seenCip103[0]?.settlementPartyId).toBe("edel-rfq::1220cip103");
+    expect(seenCip103[0]?.receiverPartyId).toBe("edel-rfq::1220cip103");
   });
 });

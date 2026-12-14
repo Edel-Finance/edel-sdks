@@ -958,4 +958,61 @@ describe("Supa Wallet CIP-103 & host-bridge adapter", () => {
       (globalThis as { window?: unknown }).window = prevWindow;
     }
   });
+
+  test("createLoopSdkWalletAdapter native transfer prefers settlementPartyId over receiverPartyId alias", async () => {
+    let capturedInit: LoopSdkInitOptions | null = null;
+    const transferRecipients: string[] = [];
+
+    const mockProvider: LoopSdkProviderLike = {
+      party_id: "canton::loop-settlement-1",
+      async getHolding() {
+        return [];
+      },
+      async transfer(recipient) {
+        transferRecipients.push(recipient);
+        return { update_id: "upd_loop_settle_1" };
+      },
+    };
+
+    const mockLoopClient: LoopSdkClientLike = {
+      init(config) {
+        capturedInit = config;
+      },
+      async connect() {
+        capturedInit?.onAccept?.(mockProvider);
+      },
+    };
+
+    const adapter = createLoopSdkWalletAdapter({
+      appName: "Edel Swap",
+      network: "mainnet",
+      loopClient: mockLoopClient,
+    });
+    await adapter.connect();
+
+    await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      settlementPartyId: "edel-rfq::1220loop-primary",
+      expiresAtEpochMs: Date.now() + 10 * 60_000,
+    });
+    await adapter.signAllocation?.({
+      ...SAMPLE_INSTRUCTIONS,
+      settlementPartyId: "edel-rfq::1220loop-preferred",
+      receiverPartyId: "edel-rfq::1220loop-legacy",
+      expiresAtEpochMs: Date.now() + 10 * 60_000,
+    });
+
+    expect(transferRecipients).toEqual([
+      "edel-rfq::1220loop-primary",
+      "edel-rfq::1220loop-preferred",
+    ]);
+
+    await expect(
+      adapter.signAllocation?.({
+        ...SAMPLE_INSTRUCTIONS,
+        settlementPartyId: undefined,
+        receiverPartyId: undefined,
+      }),
+    ).rejects.toThrow("settlementPartyId");
+  });
 });

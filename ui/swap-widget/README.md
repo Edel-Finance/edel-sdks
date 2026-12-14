@@ -101,6 +101,11 @@ Dispatched bubbling, composed `CustomEvent`s:
 - `edel-swap-error`: `{ message: string; error: Error }`
 - `edel-swap-slippage-change`: `{ maxSlippageBps: number }`
 
+## Settlement Party ID and Partner Origins
+
+- **Automatic RFQ settlement party ID**: Never configure or pass Edel Markets' RFQ settlement party ID into `<EdelSwapWidget />` or `buildSwapWidgetUrl`. The widget automatically resolves Edel's backend-provided settlement party via `resolveSwapSettlementPartyId(order)` and forwards it as `settlementPartyId` (with `receiverPartyId` kept as a backwards-compatible alias) to `adapter.signAllocation(...)`. The optional `receiverPartyId` prop is strictly for a custom user destination wallet receiving swap output.
+- **No origin allowlist required**: Partner Swaps settings default `allowedOrigins` to `["*"]` automatically, so only `integratorFeeBps` and `beneficiaryPartyId` are required to start earning fees with `businessId`.
+
 ## Interactive Storybook
 
 ```bash

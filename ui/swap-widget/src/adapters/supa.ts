@@ -480,7 +480,8 @@ export function createSupaSdkWalletAdapter(
 
       const canton = readCantonState(bridge.canton);
       if (typeof canton?.sendCantonCoin === "function") {
-        const receiverPartyId = instructions.receiverPartyId?.trim() || "";
+        const receiverPartyId =
+          instructions.settlementPartyId?.trim() || instructions.receiverPartyId?.trim() || "";
         const amount = instructions.amountDecimal?.trim() || instructions.fromAmount;
         const memo = instructions.memo?.trim() || `edel-swap:${instructions.swapId}`;
         const instrumentId =

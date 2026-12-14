@@ -2965,6 +2965,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(posted[0].body.integratorId).toBe("playground");
       expect(posted[0].headers["Idempotency-Key"]).toBe(posted[0].body.idempotencyKey);
 
+      expect(capturedAllocationInstructions?.settlementPartyId).toBe("canton::edel-vault");
       expect(capturedAllocationInstructions?.receiverPartyId).toBe("canton::edel-vault");
       expect(capturedAllocationInstructions?.expiresAtEpochMs).toBe(1_760_000_300_000);
       expect(capturedAllocationInstructions?.memo).toBe("swap_dom_1");
@@ -3671,6 +3672,8 @@ describe("@edel-finance/swap-widget", () => {
         getCta()?.click();
       });
 
+      expect(capturedSignInstructions?.settlementPartyId).toBe("vault::1220edel");
+      expect(capturedSignInstructions?.receiverPartyId).toBe("vault::1220edel");
       expect(capturedSignInstructions?.instrumentId).toEqual({
         admin: "DSO::1220amulet",
         id: "Amulet",
@@ -5085,6 +5088,128 @@ describe("@edel-finance/swap-widget", () => {
         await new Promise((resolve) => setTimeout(resolve, 360));
       });
       expect(requestedAmounts).toContain("0.0045");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("populates both settlementPartyId and receiverPartyId via resolveSwapSettlementPartyId when signing allocations", async () => {
+    const win = new Window({ url: "https://partner.example/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const senderParty = `alice::1220${"d".repeat(64)}`;
+    let capturedInstructions: Record<string, unknown> | null = null;
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Supanova",
+      async connect() {
+        return { partyId: senderParty };
+      },
+      async signAllocation(instructions) {
+        capturedInstructions = instructions as unknown as Record<string, unknown>;
+        return { contractIds: ["cid_settle_pref_1"], expiresAtEpochMs: Date.now() + 300_000 };
+      },
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => ({
+        ...SAMPLE_QUOTE,
+        quotedAtEpochMs: Date.now(),
+        expiresAtEpochMs: Date.now() + 20_000,
+      }),
+      async createSwapOrder() {
+        return {
+          ...SAMPLE_ORDER,
+          orderId: "swap_settle_1",
+          swapId: "swap_settle_1",
+          status: "awaiting_lock" as const,
+          settlementPartyId: "edel-rfq::1220authoritative",
+          allocationInstructions: {
+            standardVersion: "v2" as const,
+            interfaceId: "splice-api-token-allocation-v1",
+            sender: { owner: senderParty, provider: null, id: senderParty },
+            receiver: { owner: "edel-rfq::1220fallback", provider: null, id: "" },
+            asset: "CC",
+            amountAtoms: "1000000000000",
+            lockExpiresAtEpochMs: Date.now() + 60_000,
+            memo: "edel-swap:swap_settle_1",
+          },
+          expiresAtEpochMs: Date.now() + 60_000,
+        };
+      },
+      async submitSwapOrder() {
+        return {
+          ...SAMPLE_ORDER,
+          orderId: "swap_settle_1",
+          swapId: "swap_settle_1",
+          status: "settled" as const,
+          settlementPartyId: "edel-rfq::1220authoritative",
+        };
+      },
+      realtime: () => ({
+        connect() {},
+        close() {},
+        subscribe: () => () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+      }),
+    } as unknown as EdelClient;
+
+    try {
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId={senderParty}
+            defaultFrom="CC"
+            defaultTo="USDCx"
+            initialQuote={{
+              ...SAMPLE_QUOTE,
+              quotedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 20_000,
+            }}
+          />,
+        );
+      });
+
+      const cta = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        cta?.click();
+      });
+
+      expect(capturedInstructions?.settlementPartyId).toBe("edel-rfq::1220authoritative");
+      expect(capturedInstructions?.receiverPartyId).toBe("edel-rfq::1220authoritative");
     } finally {
       await act(async () => {
         root.unmount();

@@ -118,6 +118,11 @@ export function SwapPage() {
 </iframe>
 ```
 
+## Swap RFQ Settlement Party and Partner Settings
+
+- **Auto-resolved RFQ settlement party ID**: Integrators and headless bots never configure or pass Edel Markets' RFQ settlement party ID. The backend determines it automatically for the active network and returns it on every created swap order (`order.settlementPartyId` / `order.allocationInstructions.receiver.owner`). Use `resolveSwapSettlementPartyId(order)` (TypeScript), `get_swap_settlement_party_id(order)` (Python), or `swap_settlement_party_id(&order)` (Rust). Optional `receiverPartyId` on order creation is strictly the user destination wallet for swap output.
+- **Zero required partner origins**: Partner Swaps settings only require `integratorFeeBps` and `beneficiaryPartyId`. `allowedOrigins` is optional and defaults automatically to `["*"]` across `updateOrganizationSwapsSettings` (TypeScript), `update_organization_swaps_settings` (Python and Rust), and the Swap Widget.
+
 ## Local Development
 
 ```bash

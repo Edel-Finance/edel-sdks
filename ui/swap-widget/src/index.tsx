@@ -125,6 +125,7 @@ export {
   resolveInitialSlippageBps,
   resolveSpotMarketForPair,
   resolveSwapRoute,
+  resolveSwapSettlementPartyId,
   SLIPPAGE_PRESETS_BPS,
   SWAP_RAIL_STEPS,
   SWAP_STATUS_STEPS,

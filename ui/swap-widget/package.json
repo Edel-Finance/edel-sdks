@@ -1,7 +1,21 @@
 {
   "name": "@edel-finance/swap-widget",
   "version": "0.1.0",
-  "description": "Embeddable React Swap Widget and iframe embed for Edel Markets.",
+  "description": "Embeddable React Swap Widget and iframe embed for Edel Canton Swaps (RFQ).",
+  "homepage": "https://docs.edel.finance/developers/swap-widget",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Edel-Finance/edel-sdks.git",
+    "directory": "ui/swap-widget"
+  },
+  "keywords": [
+    "edel",
+    "canton",
+    "rfq",
+    "swaps",
+    "widget",
+    "react"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

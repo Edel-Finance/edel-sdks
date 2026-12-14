@@ -8,6 +8,36 @@ export const MAX_SLIPPAGE_BPS = 5_000;
 export const DEFAULT_QUOTE_TTL_SECONDS = 20;
 export const DEFAULT_SWAP_ATOM_DECIMALS = 10;
 export const DEFAULT_SWAP_DECIMALS = DEFAULT_SWAP_ATOM_DECIMALS;
+export const SWAP_INTEGRATOR_WILDCARD_ORIGIN = "*" as const;
+export const DEFAULT_SWAP_INTEGRATOR_ALLOWED_ORIGINS = [SWAP_INTEGRATOR_WILDCARD_ORIGIN] as const;
+
+/**
+ * Normalize partner Swaps `allowedOrigins`.
+ * Returns `["*"]` when omitted, empty, or containing `"*"`; otherwise returns
+ * trimmed, deduplicated origin strings preserving order.
+ */
+export function normalizeSwapIntegratorAllowedOrigins(
+  origins?: readonly string[] | null,
+): string[] {
+  if (!origins || origins.length === 0) {
+    return [SWAP_INTEGRATOR_WILDCARD_ORIGIN];
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of origins) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (trimmed === SWAP_INTEGRATOR_WILDCARD_ORIGIN) {
+      return [SWAP_INTEGRATOR_WILDCARD_ORIGIN];
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      normalized.push(trimmed);
+    }
+  }
+  return normalized.length > 0 ? normalized : [SWAP_INTEGRATOR_WILDCARD_ORIGIN];
+}
 
 /**
  * Convert a human-readable decimal amount string (e.g. "100" or "0.25") into
@@ -107,7 +137,12 @@ export interface SwapQuoteRequest {
   integratorFeeBps?: number;
   /** Optional Canton Party ID of the sender requesting the quote. */
   senderPartyId?: string;
-  /** Optional Canton Party ID of the recipient for TransferPreapproval verification. */
+  /**
+   * Optional Canton Party ID of the user destination wallet receiving swap output
+   * (used for TransferPreapproval verification). Omit to settle swap output back to
+   * `senderPartyId`. Never pass Edel Markets' RFQ settlement party ID here; Edel's
+   * settlement party is determined automatically by the backend and returned on the order.
+   */
   recipientPartyId?: string;
   recipientAddress?: string;
 }
@@ -237,7 +272,13 @@ export interface CreateSwapOrderRequest {
    * Mapped to `senderPartyId` on the wire; never serialized as `recipientAddress`.
    */
   recipientAddress?: string;
-  /** Optional Canton Party ID to receive swap output. Omitted when empty or identical to `senderPartyId`. */
+  /**
+   * Optional Canton Party ID of the user destination wallet to receive swap output.
+   * Omit (or leave identical to `senderPartyId`) to settle swap output back to the sender.
+   * Never pass Edel Markets' RFQ settlement party ID here; the backend determines Edel's
+   * settlement party automatically for the active network and returns it on
+   * `order.settlementPartyId` (`order.allocationInstructions.receiver.owner`).
+   */
   receiverPartyId?: string;
   /** Optional idempotency key sent in both the JSON body and the `Idempotency-Key` header. Auto-generated when omitted. */
   idempotencyKey?: string;
@@ -283,7 +324,13 @@ export interface SwapOrder {
   priceImpactBps?: number;
   estimatedSeconds?: number;
   senderPartyId?: string;
+  /** Optional Canton Party ID of the user destination wallet receiving swap output. */
   receiverPartyId?: string;
+  /**
+   * Edel Markets' authoritative RFQ settlement party ID for the active network,
+   * automatically resolved by the backend (never pass this as a request parameter).
+   */
+  settlementPartyId?: string;
   integratorId?: string | null;
   allocationInstructions?: SwapV2AllocationInstruction;
   depositAddress?: string;
@@ -389,6 +436,65 @@ export interface ListSwapOrdersOptions {
 export interface ListSwapOrdersResponse {
   orders: SwapOrder[];
   accruedIntegratorFeeAtoms: string;
+}
+
+export interface OrganizationSwapsSettings {
+  organizationId?: string;
+  integratorId?: string;
+  /** Partner integrator fee markup in basis points. */
+  integratorFeeBps: number;
+  /** Canton Party ID receiving partner fee payouts/withdrawals, or `null` when unset. */
+  beneficiaryPartyId: string | null;
+  /** Allowed browser origins for the partner's Swaps integration. Defaults to `["*"]` (all valid origins). */
+  allowedOrigins: string[];
+  configured?: boolean;
+  enabled?: boolean;
+  createdAtEpochMs?: number;
+  updatedAtEpochMs?: number;
+  [key: string]: unknown;
+}
+
+export interface UpdateOrganizationSwapsSettingsRequest {
+  /** Partner integrator fee markup in basis points. */
+  integratorFeeBps: number;
+  /** Canton Party ID receiving partner fee payouts/withdrawals, or `null` to clear. */
+  beneficiaryPartyId: string | null;
+  /**
+   * Optional allowed browser origins. Omit or leave empty to default automatically
+   * to `["*"]` (allow all valid origins).
+   */
+  allowedOrigins?: readonly string[];
+  /** Optional partner or business integrator identifier override. */
+  integratorId?: string;
+}
+
+/**
+ * Resolve Edel Markets' authoritative RFQ settlement party ID returned by the backend
+ * on a `SwapOrder`. Integrators and bots never configure or pass Edel's settlement party ID;
+ * always read it from the created swap order via this helper or `order.settlementPartyId`.
+ */
+export function resolveSwapSettlementPartyId(
+  order:
+    | Pick<SwapOrder, "settlementPartyId" | "allocationInstructions" | "depositAddress">
+    | null
+    | undefined,
+): string | undefined {
+  if (!order) return undefined;
+  const candidates = [
+    order.settlementPartyId,
+    order.allocationInstructions?.receiver?.owner,
+    order.allocationInstructions?.receiver?.id,
+    order.depositAddress,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return undefined;
 }
 
 const USD_STABLECOIN_SYMBOLS = new Set(["USDCX", "USDC", "USDT", "USD"]);
