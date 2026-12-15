@@ -34,6 +34,8 @@ export const ASYNCAPI_CHANNELS = [
   "account.xreserve-bridge",
   "account.settlement",
   "market.orderbook",
+  "pre_ipo.campaign",
+  "pre_ipo.allocation",
 ] as const;
 
 export type AsyncApiChannel = (typeof ASYNCAPI_CHANNELS)[number];
@@ -76,6 +78,8 @@ export const ASYNCAPI_CHANNEL_SPECS: Record<AsyncApiChannel, AsyncApiChannelSpec
   "account.xreserve-bridge": { address: "account.xreserve-bridge", messages: ["RealtimeXreserveBridgeStatePayload"] },
   "account.settlement": { address: "account.settlement", messages: ["RealtimeAccountSettlementPayload"] },
   "market.orderbook": { address: "market.orderbook", messages: ["RealtimeMarketOrderbookPayload"] },
+  "pre_ipo.campaign": { address: "pre_ipo.campaign", messages: ["RealtimePreIpoCampaignPayload"] },
+  "pre_ipo.allocation": { address: "pre_ipo.allocation", messages: ["RealtimePreIpoAllocationPayload"] },
 };
 
 export interface RealtimeChannelSubscribeOptions {
@@ -225,6 +229,14 @@ export class EdelRealtimeChannels {
 
   marketOrderbook(options: RealtimeChannelSubscribeOptions = {}): () => void {
     return this.subscriber.subscribeChannel("market.orderbook", options);
+  }
+
+  preIpoCampaign(options: RealtimeChannelSubscribeOptions = {}): () => void {
+    return this.subscriber.subscribeChannel("pre_ipo.campaign", options);
+  }
+
+  preIpoAllocation(options: RealtimeChannelSubscribeOptions = {}): () => void {
+    return this.subscriber.subscribeChannel("pre_ipo.allocation", options);
   }
 
 }

@@ -75,9 +75,15 @@ function verifyContracts() {
     }
   }
 
-  console.log(
-    `[contracts] Verified ${entries.length} contract files from ${manifest.source.repository}@${manifest.source.releaseTag} (${manifest.source.commitSha.slice(0, 12)})`,
-  );
+  const { repository, releaseTag, commitSha, supplements = [] } = manifest.source;
+  const sources = [`${repository}@${releaseTag} (${commitSha.slice(0, 12)})`];
+  for (const supplement of supplements) {
+    if (!supplement.name || !/^[0-9a-f]{40}$/.test(supplement.commitSha)) {
+      throw new Error("Every supplemental contract source needs a name and a full commit SHA");
+    }
+    sources.push(`${supplement.name} (${supplement.commitSha.slice(0, 12)})`);
+  }
+  console.log(`[contracts] Verified ${entries.length} contract files from ${sources.join(", ")}`);
   return manifest;
 }
 

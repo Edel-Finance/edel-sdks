@@ -47512,6 +47512,651 @@
           }
         }
       }
+    },
+    "/v2/pre-ipo/campaigns": {
+      "get": {
+        "operationId": "listPreIpoCampaigns",
+        "summary": "List Pre-IPO campaigns",
+        "description": "Returns published offerings, prices, subscription windows, committed USDCx and participant counts. All atom values are decimal integer strings. Use pre_ipo.campaign for subsequent changes. When Pre-IPOs are disabled, the route returns 403 feature_disabled. If the venue cannot verify availability, it returns 503.",
+        "tags": [
+          "Pre-IPOs"
+        ],
+        "x-edel-market-types": [
+          "spot"
+        ],
+        "security": [],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreIpoCampaigns"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit window that refused this request resets, rounded up. Retry after it.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable or handler not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/pre-ipo/campaigns/{preIpoCampaignId}": {
+      "get": {
+        "operationId": "getPreIpoCampaign",
+        "summary": "Get a Pre-IPO campaign",
+        "description": "Returns the offering terms, latest pool totals and planned spot market configuration. The market id appears after launch. When Pre-IPOs are disabled, the route returns 403 feature_disabled. If the venue cannot verify availability, it returns 503.",
+        "tags": [
+          "Pre-IPOs"
+        ],
+        "x-edel-market-types": [
+          "spot"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "preIpoCampaignId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreIpoCampaign"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit window that refused this request resets, rounded up. Retry after it.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable or handler not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/pre-ipo/campaigns/{preIpoCampaignId}/deposits": {
+      "post": {
+        "operationId": "depositPreIpoCampaign",
+        "summary": "Deposit USDCx into a Pre-IPO campaign",
+        "description": "Commits a positive amount in USDCx atoms (10 decimals) to escrow. Send an Idempotency-Key of 1 to 128 visible ASCII characters. To resolve a pending receipt or an interrupted request, retry the same amount with the same key. Deposits outside the half-open subscription window return 409 pre_ipo_campaign_closed. Requires a trading session, a trader key with trade scope or an organization key with trading_spot write access. Use your own account, or name the linked account when using an organization key. A key scoped to one sub-account defaults to that account. When Pre-IPOs are disabled, the route returns 403 feature_disabled. If the venue cannot verify availability, it returns 503.",
+        "tags": [
+          "Pre-IPOs"
+        ],
+        "x-edel-market-types": [
+          "spot"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "preIpoCampaignId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7e]{1,128}$",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreIpoDepositRequest"
+              },
+              "example": {
+                "amountAtoms": "10000000000"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreIpoDepositReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected by the existing venue contract",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit window that refused this request resets, rounded up. Retry after it.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable or handler not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/pre-ipo/allocations": {
+      "get": {
+        "operationId": "getPreIpoAllocations",
+        "summary": "Get my Pre-IPO allocations",
+        "description": "Returns commitments, estimated or final accepted amounts, token allocations, refunds and purchase fees. Follow pre_ipo.allocation for private updates. When Pre-IPOs are disabled, the route returns 403 feature_disabled. If the venue cannot verify availability, it returns 503.",
+        "tags": [
+          "Pre-IPOs"
+        ],
+        "x-edel-market-types": [
+          "spot"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "query",
+            "required": false,
+            "description": "Use your own account, or name the linked account when using an organization key. A key scoped to one sub-account defaults to that account.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7e]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreIpoAllocations"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit window that refused this request resets, rounded up. Retry after it.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable or handler not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/referrals/summary": {
+      "get": {
+        "operationId": "getReferralSummary",
+        "summary": "Get my referral reward totals",
+        "description": "Returns accrued and paid USDCx atoms separately for trading fees and settled Pre-IPO investments. When Pre-IPOs are disabled, the route returns 403 feature_disabled. If the venue cannot verify availability, it returns 503.",
+        "tags": [
+          "Referrals"
+        ],
+        "x-edel-market-types": [
+          "spot"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "query",
+            "required": false,
+            "description": "Use your own account, or name the linked account when using an organization key. A key scoped to one sub-account defaults to that account.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7e]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit window that refused this request resets, rounded up. Retry after it.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable or handler not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/referrals/accruals": {
+      "get": {
+        "operationId": "getReferralAccruals",
+        "summary": "Get my referral accruals",
+        "description": "Each reward names its source, basis amount, referral rate, payable amount and payment state. Only Pre-IPO investment rewards carry a campaign id. When Pre-IPOs are disabled, the route returns 403 feature_disabled. If the venue cannot verify availability, it returns 503.",
+        "tags": [
+          "Referrals"
+        ],
+        "x-edel-market-types": [
+          "spot"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "query",
+            "required": false,
+            "description": "Use your own account, or name the linked account when using an organization key. A key scoped to one sub-account defaults to that account.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7e]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralAccruals"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit window that refused this request resets, rounded up. Retry after it.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable or handler not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CcxtV2ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -50504,7 +51149,17 @@
               "spot_convert_invalid_lot_size",
               "spot_convert_below_min_notional",
               "spot_convert_sell_unfilled",
-              "spot_convert_squid_failed_usdcx_kept"
+              "spot_convert_squid_failed_usdcx_kept",
+              "pre_ipo_campaign_not_found",
+              "pre_ipo_campaign_closed",
+              "pre_ipo_account_forbidden",
+              "pre_ipo_account_cap_exceeded",
+              "pre_ipo_hard_cap_exceeded",
+              "pre_ipo_idempotency_conflict",
+              "pre_ipo_transfer_refused",
+              "pre_ipo_invalid_amount",
+              "pre_ipo_invalid_request",
+              "pre_ipo_unavailable"
             ],
             "description": "For sub-account funding, partner_organization_required identifies a trader credential, sub_account_transfer_pair_refused identifies an invalid pair, sub_account_not_found identifies a missing or foreign sub-account, and sub_account_external_transfer_refused identifies external funding. Only the organization's mother account can fund a sub-account. Available to partner organizations only."
           },
@@ -50727,7 +51382,17 @@
                   "spot_convert_invalid_lot_size",
                   "spot_convert_below_min_notional",
                   "spot_convert_sell_unfilled",
-                  "spot_convert_squid_failed_usdcx_kept"
+                  "spot_convert_squid_failed_usdcx_kept",
+                  "pre_ipo_campaign_not_found",
+                  "pre_ipo_campaign_closed",
+                  "pre_ipo_account_forbidden",
+                  "pre_ipo_account_cap_exceeded",
+                  "pre_ipo_hard_cap_exceeded",
+                  "pre_ipo_idempotency_conflict",
+                  "pre_ipo_transfer_refused",
+                  "pre_ipo_invalid_amount",
+                  "pre_ipo_invalid_request",
+                  "pre_ipo_unavailable"
                 ]
               },
               "safeMessage": {
@@ -112694,6 +113359,660 @@
           "withdrawalId"
         ],
         "additionalProperties": false
+      },
+      "PreIpoCampaigns": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "preIpoCampaignId": {
+              "type": "string",
+              "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "totalCommittedAtoms": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "participantCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "oversubscriptionRatioBps": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "scheduled",
+                "open",
+                "closing",
+                "settling",
+                "settled_launched",
+                "cancelled_refunding",
+                "cancelled_refunded"
+              ]
+            },
+            "baseAsset": {
+              "type": "string",
+              "minLength": 1
+            },
+            "quoteAsset": {
+              "type": "string",
+              "enum": [
+                "USDCx"
+              ]
+            },
+            "baseDecimals": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "offeringPriceAtoms": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,37}$"
+            },
+            "totalTokensAtoms": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,37}$"
+            },
+            "raiseGoalAtoms": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,37}$"
+            },
+            "softCapAtoms": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "minDepositAtoms": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,37}$"
+            },
+            "maxDepositPerAccountAtoms": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]{0,37}$"
+            },
+            "allocationMode": {
+              "type": "string",
+              "enum": [
+                "pro_rata_oversubscribed",
+                "hard_cap_fcfs"
+              ]
+            },
+            "purchaseFeeBps": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500
+            },
+            "startAt": {
+              "type": "string"
+            },
+            "endAt": {
+              "type": "string"
+            },
+            "launchedMarketId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "launchMarketConfig": {
+              "type": "object",
+              "properties": {
+                "tickSizeAtoms": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,37}$"
+                },
+                "lotSizeAtoms": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,37}$"
+                },
+                "minPrice": {
+                  "type": "string",
+                  "maxLength": 50,
+                  "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+                },
+                "maxPrice": {
+                  "type": "string",
+                  "maxLength": 50,
+                  "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+                },
+                "minQuantity": {
+                  "type": "string",
+                  "maxLength": 50,
+                  "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+                },
+                "maxQuantity": {
+                  "type": "string",
+                  "maxLength": 50,
+                  "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+                },
+                "minNotionalAtoms": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,37})$"
+                },
+                "marketOrderPriceBandBps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "makerFeeRateHundredthsBps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000
+                },
+                "takerFeeRateHundredthsBps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "crypto",
+                    "equities",
+                    "commodities",
+                    "fx",
+                    "indices",
+                    "memes"
+                  ]
+                }
+              },
+              "required": [
+                "tickSizeAtoms",
+                "lotSizeAtoms",
+                "minPrice",
+                "maxPrice",
+                "minQuantity",
+                "maxQuantity",
+                "minNotionalAtoms",
+                "marketOrderPriceBandBps",
+                "makerFeeRateHundredthsBps",
+                "takerFeeRateHundredthsBps",
+                "category"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "preIpoCampaignId",
+            "totalCommittedAtoms",
+            "participantCount",
+            "oversubscriptionRatioBps",
+            "status",
+            "baseAsset",
+            "quoteAsset",
+            "baseDecimals",
+            "offeringPriceAtoms",
+            "totalTokensAtoms",
+            "raiseGoalAtoms",
+            "softCapAtoms",
+            "minDepositAtoms",
+            "maxDepositPerAccountAtoms",
+            "allocationMode",
+            "purchaseFeeBps",
+            "startAt",
+            "endAt",
+            "launchedMarketId",
+            "launchMarketConfig"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "PreIpoCampaign": {
+        "type": "object",
+        "properties": {
+          "preIpoCampaignId": {
+            "type": "string",
+            "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "totalCommittedAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "participantCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "oversubscriptionRatioBps": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "open",
+              "closing",
+              "settling",
+              "settled_launched",
+              "cancelled_refunding",
+              "cancelled_refunded"
+            ]
+          },
+          "baseAsset": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quoteAsset": {
+            "type": "string",
+            "enum": [
+              "USDCx"
+            ]
+          },
+          "baseDecimals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offeringPriceAtoms": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,37}$"
+          },
+          "totalTokensAtoms": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,37}$"
+          },
+          "raiseGoalAtoms": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,37}$"
+          },
+          "softCapAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "minDepositAtoms": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,37}$"
+          },
+          "maxDepositPerAccountAtoms": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]{0,37}$"
+          },
+          "allocationMode": {
+            "type": "string",
+            "enum": [
+              "pro_rata_oversubscribed",
+              "hard_cap_fcfs"
+            ]
+          },
+          "purchaseFeeBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 500
+          },
+          "startAt": {
+            "type": "string"
+          },
+          "endAt": {
+            "type": "string"
+          },
+          "launchedMarketId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "launchMarketConfig": {
+            "type": "object",
+            "properties": {
+              "tickSizeAtoms": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,37}$"
+              },
+              "lotSizeAtoms": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,37}$"
+              },
+              "minPrice": {
+                "type": "string",
+                "maxLength": 50,
+                "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+              },
+              "maxPrice": {
+                "type": "string",
+                "maxLength": 50,
+                "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+              },
+              "minQuantity": {
+                "type": "string",
+                "maxLength": 50,
+                "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+              },
+              "maxQuantity": {
+                "type": "string",
+                "maxLength": 50,
+                "pattern": "^[0-9]+(?:\\.[0-9]{1,10})?$"
+              },
+              "minNotionalAtoms": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,37})$"
+              },
+              "marketOrderPriceBandBps": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "makerFeeRateHundredthsBps": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "takerFeeRateHundredthsBps": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "crypto",
+                  "equities",
+                  "commodities",
+                  "fx",
+                  "indices",
+                  "memes"
+                ]
+              }
+            },
+            "required": [
+              "tickSizeAtoms",
+              "lotSizeAtoms",
+              "minPrice",
+              "maxPrice",
+              "minQuantity",
+              "maxQuantity",
+              "minNotionalAtoms",
+              "marketOrderPriceBandBps",
+              "makerFeeRateHundredthsBps",
+              "takerFeeRateHundredthsBps",
+              "category"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "preIpoCampaignId",
+          "totalCommittedAtoms",
+          "participantCount",
+          "oversubscriptionRatioBps",
+          "status",
+          "baseAsset",
+          "quoteAsset",
+          "baseDecimals",
+          "offeringPriceAtoms",
+          "totalTokensAtoms",
+          "raiseGoalAtoms",
+          "softCapAtoms",
+          "minDepositAtoms",
+          "maxDepositPerAccountAtoms",
+          "allocationMode",
+          "purchaseFeeBps",
+          "startAt",
+          "endAt",
+          "launchedMarketId",
+          "launchMarketConfig"
+        ],
+        "additionalProperties": false
+      },
+      "PreIpoDepositRequest": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "pattern": "^[\\x21-\\x7e]{1,128}$"
+          },
+          "amountAtoms": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,37}$"
+          }
+        },
+        "required": [
+          "amountAtoms"
+        ],
+        "additionalProperties": false
+      },
+      "PreIpoDepositReceipt": {
+        "type": "object",
+        "properties": {
+          "preIpoCampaignId": {
+            "type": "string",
+            "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amountAtoms": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,37}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "committed",
+              "pending"
+            ]
+          },
+          "engineTransferId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "preIpoCampaignId",
+          "subscriptionId",
+          "amountAtoms",
+          "status",
+          "engineTransferId"
+        ],
+        "additionalProperties": false
+      },
+      "PreIpoAllocations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "preIpoCampaignId": {
+              "type": "string",
+              "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "committedUsdcxAtoms": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "acceptedUsdcxAtoms": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "allocatedTokenAtoms": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "refundUsdcxAtoms": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "purchaseFeeAtoms": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "scheduled",
+                "open",
+                "closing",
+                "settling",
+                "settled_launched",
+                "cancelled_refunding",
+                "cancelled_refunded"
+              ]
+            },
+            "final": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "preIpoCampaignId",
+            "committedUsdcxAtoms",
+            "acceptedUsdcxAtoms",
+            "allocatedTokenAtoms",
+            "refundUsdcxAtoms",
+            "purchaseFeeAtoms",
+            "status",
+            "final"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "ReferralSummary": {
+        "type": "object",
+        "properties": {
+          "tradingFeeRewards": {
+            "type": "object",
+            "properties": {
+              "accruedAtoms": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "paidAtoms": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": [
+              "accruedAtoms",
+              "paidAtoms"
+            ],
+            "additionalProperties": false
+          },
+          "preIpoInvestmentRewards": {
+            "type": "object",
+            "properties": {
+              "accruedAtoms": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "paidAtoms": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": [
+              "accruedAtoms",
+              "paidAtoms"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "tradingFeeRewards",
+          "preIpoInvestmentRewards"
+        ],
+        "additionalProperties": false
+      },
+      "ReferralAccruals": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "baseAtoms": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "shareBps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "payableAtoms": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "paid": {
+                  "type": "boolean"
+                },
+                "settledAtEpochMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "trading_fee"
+                  ]
+                },
+                "preIpoCampaignId": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "baseAtoms",
+                "shareBps",
+                "payableAtoms",
+                "paid",
+                "settledAtEpochMs",
+                "source",
+                "preIpoCampaignId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "baseAtoms": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "shareBps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "payableAtoms": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "paid": {
+                  "type": "boolean"
+                },
+                "settledAtEpochMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "pre_ipo_investment"
+                  ]
+                },
+                "preIpoCampaignId": {
+                  "type": "string",
+                  "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              },
+              "required": [
+                "baseAtoms",
+                "shareBps",
+                "payableAtoms",
+                "paid",
+                "settledAtEpochMs",
+                "source",
+                "preIpoCampaignId"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
       }
     }
   }

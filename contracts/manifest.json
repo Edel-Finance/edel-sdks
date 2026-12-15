@@ -3,7 +3,25 @@
     "repository": "Edel-Finance/edel-perps-backend",
     "releaseTag": "v0.2.137",
     "commitSha": "e4c91c258d51e2f6b16c2259a0bb0cdc04a20876",
-    "basePath": "docs/api/generated"
+    "basePath": "docs/api/generated",
+    "supplements": [
+      {
+        "name": "Pre-IPOs and referral rewards",
+        "commitSha": "65daad12a3f24519bed7f83eeb909f0f3c2e6e83",
+        "operations": [
+          "depositPreIpoCampaign",
+          "getPreIpoAllocations",
+          "getPreIpoCampaign",
+          "getReferralAccruals",
+          "getReferralSummary",
+          "listPreIpoCampaigns"
+        ],
+        "channels": [
+          "pre_ipo.campaign",
+          "pre_ipo.allocation"
+        ]
+      }
+    ]
   },
   "networks": [
     "mainnet",
@@ -11,19 +29,19 @@
   ],
   "files": {
     "external-rest.openapi.json": {
-      "sha256": "042d934d3d1c63ca324a582653ac755172f116cfe1fdb44eb9c47ccbe174cd68",
+      "sha256": "3abfb68b049a0164b26c4c14ed6528c398237ee1fc0212043f12c68152945fcc",
       "format": "openapi-3.1"
     },
     "asyncapi.json": {
-      "sha256": "0d354e879f88e983ea96fbe511c2d12d84fcdc9adf4b408ed2fb9805b81313ed",
+      "sha256": "d418e3a11b560bcd603e63ade48cf66f4ca04141f74d98875f825d423fcd2374",
       "format": "asyncapi-3.1"
     },
     "realtime-streams.proto": {
-      "sha256": "b00bfb6d3d354dd3cbebaf8e88f87282634942ccedc54458feb0c2481ff74836",
+      "sha256": "5e51a6d19adbf904dfce09c5f2c53538ff4f22ede61611455f363bbe55d8c078",
       "format": "proto3"
     },
     "realtime-stream-contract.json": {
-      "sha256": "f960ffe20474e37086ea69429e21d4ec8683c3c64843694938d536363d5fec1f",
+      "sha256": "8a47b154bcf61abed59e3e3e3b914c40f808a91c87c8687e0d659390a609ba4a",
       "format": "realtime-contract-v1"
     }
   }

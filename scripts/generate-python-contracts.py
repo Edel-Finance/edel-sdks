@@ -336,7 +336,7 @@ def generate_proto_models() -> tuple[int, int]:
                     )
         out.append("")
 
-    for mname in seen_msgs:
+    for mname in sorted(seen_msgs):
         out.append(f"{mname}.model_rebuild()")
     out.append("")
 

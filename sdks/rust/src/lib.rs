@@ -16,6 +16,9 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 
+mod pre_ipo;
+pub use pre_ipo::*;
+
 /// Auto-generated Protobuf realtime stream schemas compiled from
 /// `contracts/realtime-streams.proto` via `buffa-build` (with zero-copy views
 /// and canonical proto3 JSON).
@@ -934,13 +937,17 @@ impl RealtimeSubscribeFrame {
 
 pub struct EdelRealtimeClient {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    authenticated_account: Option<String>,
 }
 
 impl EdelRealtimeClient {
     pub async fn connect(url: &str, ticket: Option<&str>) -> Result<Self, EdelError> {
         let target = build_realtime_url(url, ticket);
         let (ws, _) = connect_async(&target).await?;
-        Ok(Self { ws })
+        Ok(Self {
+            ws,
+            authenticated_account: None,
+        })
     }
 
     pub async fn subscribe(&mut self, frame: &RealtimeSubscribeFrame) -> Result<(), EdelError> {
@@ -971,7 +978,20 @@ impl EdelRealtimeClient {
         while let Some(msg) = self.ws.next().await {
             match msg {
                 Ok(Message::Text(txt)) => {
-                    return Some(serde_json::from_str::<Value>(&txt).map_err(EdelError::from));
+                    let frame = serde_json::from_str::<Value>(&txt).map_err(EdelError::from);
+                    if let Ok(value) = &frame {
+                        match value["op"].as_str() {
+                            Some("auth_ok") => {
+                                self.authenticated_account =
+                                    value["accountId"].as_str().map(String::from);
+                            }
+                            Some("private_subscriptions_dropped") => {
+                                self.authenticated_account = None
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Some(frame);
                 }
                 Ok(Message::Close(_)) => return None,
                 Ok(_) => continue,
