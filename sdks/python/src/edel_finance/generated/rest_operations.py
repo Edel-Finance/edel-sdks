@@ -3214,6 +3214,54 @@ OPENAPI_OPERATION_SPECS: dict[str, OpenApiOperationSpec] = {
         path_params=(),
         has_body=False,
     ),
+    "listPreIpoCampaigns": OpenApiOperationSpec(
+        operation_id="listPreIpoCampaigns",
+        method_name="list_pre_ipo_campaigns",
+        method="GET",
+        path="/v2/pre-ipo/campaigns",
+        path_params=(),
+        has_body=False,
+    ),
+    "getPreIpoCampaign": OpenApiOperationSpec(
+        operation_id="getPreIpoCampaign",
+        method_name="get_pre_ipo_campaign",
+        method="GET",
+        path="/v2/pre-ipo/campaigns/{preIpoCampaignId}",
+        path_params=("preIpoCampaignId",),
+        has_body=False,
+    ),
+    "depositPreIpoCampaign": OpenApiOperationSpec(
+        operation_id="depositPreIpoCampaign",
+        method_name="deposit_pre_ipo_campaign",
+        method="POST",
+        path="/v2/pre-ipo/campaigns/{preIpoCampaignId}/deposits",
+        path_params=("preIpoCampaignId",),
+        has_body=True,
+    ),
+    "getPreIpoAllocations": OpenApiOperationSpec(
+        operation_id="getPreIpoAllocations",
+        method_name="get_pre_ipo_allocations",
+        method="GET",
+        path="/v2/pre-ipo/allocations",
+        path_params=(),
+        has_body=False,
+    ),
+    "getReferralSummary": OpenApiOperationSpec(
+        operation_id="getReferralSummary",
+        method_name="get_referral_summary",
+        method="GET",
+        path="/v2/referrals/summary",
+        path_params=(),
+        has_body=False,
+    ),
+    "getReferralAccruals": OpenApiOperationSpec(
+        operation_id="getReferralAccruals",
+        method_name="get_referral_accruals",
+        method="GET",
+        path="/v2/referrals/accruals",
+        path_params=(),
+        has_body=False,
+    ),
 }
 
 
@@ -10440,6 +10488,114 @@ class AsyncOperationsApi:
             idempotency_key=idempotency_key,
         )
 
+    async def list_pre_ipo_campaigns(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.call(
+            "listPreIpoCampaigns",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    async def get_pre_ipo_campaign(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.call(
+            "getPreIpoCampaign",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    async def deposit_pre_ipo_campaign(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.call(
+            "depositPreIpoCampaign",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    async def get_pre_ipo_allocations(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.call(
+            "getPreIpoAllocations",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    async def get_referral_summary(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.call(
+            "getReferralSummary",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    async def get_referral_accruals(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return await self.call(
+            "getReferralAccruals",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
 
 class SyncOperationsApi:
     """Auto-generated synchronous methods for every OpenAPI operation."""
@@ -17643,6 +17799,114 @@ class SyncOperationsApi:
     ) -> Any:
         return self.call(
             "renewAuthSessionV2",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    def list_pre_ipo_campaigns(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.call(
+            "listPreIpoCampaigns",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    def get_pre_ipo_campaign(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.call(
+            "getPreIpoCampaign",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    def deposit_pre_ipo_campaign(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.call(
+            "depositPreIpoCampaign",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    def get_pre_ipo_allocations(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.call(
+            "getPreIpoAllocations",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    def get_referral_summary(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.call(
+            "getReferralSummary",
+            path_params=path_params,
+            params=params,
+            json_body=json_body,
+            headers=headers,
+            idempotency_key=idempotency_key,
+        )
+
+    def get_referral_accruals(
+        self,
+        *,
+        path_params: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        return self.call(
+            "getReferralAccruals",
             path_params=path_params,
             params=params,
             json_body=json_body,

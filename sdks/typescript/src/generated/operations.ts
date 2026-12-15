@@ -423,6 +423,12 @@ export const OPENAPI_OPERATIONS = {
   createAppSessionHandoffV2: { method: "POST", path: "/v2/auth/app-handoff", pathParams: [], hasBody: true },
   exchangeAppSessionHandoffV2: { method: "POST", path: "/v2/auth/app-handoff/exchange", pathParams: [], hasBody: true },
   renewAuthSessionV2: { method: "POST", path: "/v2/auth/session/renew", pathParams: [], hasBody: false },
+  listPreIpoCampaigns: { method: "GET", path: "/v2/pre-ipo/campaigns", pathParams: [], hasBody: false },
+  getPreIpoCampaign: { method: "GET", path: "/v2/pre-ipo/campaigns/{preIpoCampaignId}", pathParams: ["preIpoCampaignId"], hasBody: false },
+  depositPreIpoCampaign: { method: "POST", path: "/v2/pre-ipo/campaigns/{preIpoCampaignId}/deposits", pathParams: ["preIpoCampaignId"], hasBody: true },
+  getPreIpoAllocations: { method: "GET", path: "/v2/pre-ipo/allocations", pathParams: [], hasBody: false },
+  getReferralSummary: { method: "GET", path: "/v2/referrals/summary", pathParams: [], hasBody: false },
+  getReferralAccruals: { method: "GET", path: "/v2/referrals/accruals", pathParams: [], hasBody: false },
 } as const satisfies Record<string, OpenApiOperationSpec>;
 
 export type OpenApiOperationId = keyof typeof OPENAPI_OPERATIONS;
@@ -434,7 +440,7 @@ export function resolveOperationPath(
   return template.replace(/\{([^}]+)\}/g, (_match, key: string) => {
     const val = pathParams?.[key];
     if (val === undefined || val === null) {
-      throw new Error(`Missing required path parameter: ${key}`);
+      throw new Error("Missing required path parameter: " + key);
     }
     return encodeURIComponent(String(val));
   });
@@ -2057,6 +2063,30 @@ export class EdelOperationsClient {
 
   renewAuthSessionV2<T = unknown>(params: OperationCallParams = {}): Promise<T> {
     return this.call<T>("renewAuthSessionV2", params);
+  }
+
+  listPreIpoCampaigns<T = unknown>(params: OperationCallParams = {}): Promise<T> {
+    return this.call<T>("listPreIpoCampaigns", params);
+  }
+
+  getPreIpoCampaign<T = unknown>(params: OperationCallParams = {}): Promise<T> {
+    return this.call<T>("getPreIpoCampaign", params);
+  }
+
+  depositPreIpoCampaign<T = unknown>(params: OperationCallParams = {}): Promise<T> {
+    return this.call<T>("depositPreIpoCampaign", params);
+  }
+
+  getPreIpoAllocations<T = unknown>(params: OperationCallParams = {}): Promise<T> {
+    return this.call<T>("getPreIpoAllocations", params);
+  }
+
+  getReferralSummary<T = unknown>(params: OperationCallParams = {}): Promise<T> {
+    return this.call<T>("getReferralSummary", params);
+  }
+
+  getReferralAccruals<T = unknown>(params: OperationCallParams = {}): Promise<T> {
+    return this.call<T>("getReferralAccruals", params);
   }
 
 }

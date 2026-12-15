@@ -18,6 +18,22 @@ import {
   type OperationCallParams,
 } from "./generated/operations.js";
 import {
+  allocationUpdate,
+  campaignUpdate,
+  type PreIpoAllocation,
+  type PreIpoAllocations,
+  type PreIpoCampaign,
+  type PreIpoCampaigns,
+  type PreIpoCampaignUpdate,
+  type PreIpoDepositReceipt,
+  type PreIpoDepositRequest,
+  type ReferralAccruals,
+  type ReferralSummary,
+  requireAccountId,
+  requireCampaignId,
+  validateDeposit,
+} from "./pre-ipo.js";
+import {
   atomsToDecimal,
   type CreateSwapHistoryChallengeRequest,
   type CreateSwapHistoryChallengeResponse,
@@ -52,6 +68,7 @@ export * from "./generated/asyncapi.js";
 export * from "./generated/operations.js";
 export * as proto from "./generated/proto/realtime-streams_pb.js";
 export * as rest from "./generated/rest/index.js";
+export type * from "./pre-ipo.js";
 export * from "./swap.js";
 
 export type EdelNetwork = "mainnet" | "testnet";
@@ -247,6 +264,46 @@ export class EdelClient {
   }
 
   // ---- Typed Market Data REST Methods (CCXT v2) ----
+
+  listPreIpoCampaigns(): Promise<PreIpoCampaigns> {
+    return this.operations.listPreIpoCampaigns();
+  }
+
+  getPreIpoCampaign(preIpoCampaignId: string): Promise<PreIpoCampaign> {
+    requireCampaignId(preIpoCampaignId);
+    return this.operations.getPreIpoCampaign({ path: { preIpoCampaignId } });
+  }
+
+  /** Reuse one persisted key and identical inputs until this deposit has a known outcome. */
+  depositPreIpoCampaign(
+    preIpoCampaignId: string,
+    body: PreIpoDepositRequest,
+    idempotencyKey: string,
+  ): Promise<PreIpoDepositReceipt> {
+    requireCampaignId(preIpoCampaignId);
+    validateDeposit(body.amountAtoms, idempotencyKey);
+    if (body.accountId !== undefined) requireAccountId(body.accountId);
+    return this.operations.depositPreIpoCampaign({
+      path: { preIpoCampaignId },
+      body,
+      idempotencyKey,
+    });
+  }
+
+  getPreIpoAllocations(accountId?: string): Promise<PreIpoAllocations> {
+    if (accountId !== undefined) requireAccountId(accountId);
+    return this.operations.getPreIpoAllocations({ query: { accountId } });
+  }
+
+  getReferralSummary(accountId?: string): Promise<ReferralSummary> {
+    if (accountId !== undefined) requireAccountId(accountId);
+    return this.operations.getReferralSummary({ query: { accountId } });
+  }
+
+  getReferralAccruals(accountId?: string): Promise<ReferralAccruals> {
+    if (accountId !== undefined) requireAccountId(accountId);
+    return this.operations.getReferralAccruals({ query: { accountId } });
+  }
 
   getMarkets(params?: { type?: "spot" | "perps" }): Promise<MarketSummary[]> {
     const path =
@@ -642,6 +699,7 @@ export interface RealtimeSubscription {
   marketId?: string;
   accountId?: string;
   orderId?: string;
+  fromSequence?: number;
 }
 
 export class EdelRealtimeClient {
@@ -656,7 +714,11 @@ export class EdelRealtimeClient {
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private reconnectAttempts = 0;
   private closed = false;
-  private readonly activeSubscriptions = new Map<string, RealtimeSubscription>();
+  private authenticatedAccount?: string;
+  private readonly activeSubscriptions = new Map<
+    string,
+    RealtimeSubscription & { references: number }
+  >();
   private readonly listeners = new Set<(frame: unknown) => void>();
   private readonly openListeners = new Set<() => void>();
   private readonly closeListeners = new Set<() => void>();
@@ -687,8 +749,10 @@ export class EdelRealtimeClient {
 
     const ws = new this.webSocketImpl(target);
     this.ws = ws;
+    this.authenticatedAccount = undefined;
 
     ws.addEventListener("open", () => {
+      if (ws !== this.ws) return;
       this.reconnectAttempts = 0;
       this.startHeartbeat();
       for (const sub of this.activeSubscriptions.values()) {
@@ -700,14 +764,18 @@ export class EdelRealtimeClient {
     });
 
     ws.addEventListener("message", (event) => {
+      if (ws !== this.ws || this.closed) return;
       const data = (event as MessageEvent).data;
       const payload = typeof data === "string" ? safeJsonParse(data) : data;
+      this.trackAuthentication(payload);
       for (const listener of this.listeners) {
         listener(payload);
       }
     });
 
     ws.addEventListener("close", () => {
+      if (ws !== this.ws) return;
+      this.authenticatedAccount = undefined;
       this.stopHeartbeat();
       for (const listener of this.closeListeners) {
         listener();
@@ -724,20 +792,36 @@ export class EdelRealtimeClient {
   }
 
   subscribe(sub: RealtimeSubscription): () => void {
-    const key = subscriptionKey(sub);
-    this.activeSubscriptions.set(key, sub);
-    if (this.isConnected) {
-      this.sendSubscribeFrame(sub);
+    if (
+      sub.fromSequence !== undefined &&
+      (!Number.isSafeInteger(sub.fromSequence) || sub.fromSequence < 1)
+    ) {
+      throw new TypeError("fromSequence must be a positive safe integer");
     }
+    const key = subscriptionKey(sub);
+    const active = this.activeSubscriptions.get(key) ?? { ...sub, references: 0 };
+    if (sub.fromSequence !== undefined && sub.fromSequence !== active.fromSequence) {
+      throw new Error("Unsubscribe before changing the replay cursor");
+    }
+    if (active.references++ === 0) {
+      this.activeSubscriptions.set(key, active);
+      if (this.isConnected) this.sendSubscribeFrame(active);
+    }
+    let released = false;
     return () => {
-      this.unsubscribe(sub);
+      if (released || this.activeSubscriptions.get(key) !== active) return;
+      released = true;
+      if (--active.references === 0) this.unsubscribe(active);
     };
   }
 
   unsubscribe(sub: RealtimeSubscription): void {
     const key = subscriptionKey(sub);
     this.activeSubscriptions.delete(key);
-    if (this.isConnected && this.ws) {
+    // The Pre-IPO transport supports subscribe and socket close only. Drop local delivery
+    // and future resubscription without sending an unsupported wire command.
+    if (sub.channel === "pre_ipo.campaign" || sub.channel === "pre_ipo.allocation") return;
+    if (this.isConnected && this.ws && this.canSubscribe(sub)) {
       const payload: Record<string, unknown> = {
         type: "unsubscribe",
         version: "realtime-subscribe/v1",
@@ -776,6 +860,64 @@ export class EdelRealtimeClient {
     return () => {
       unsubListener();
       unsubChannel();
+    };
+  }
+
+  /** Send a freshly minted ticket on an open socket. Obtain a new ticket on reconnect. */
+  authenticate(ticket: string): void {
+    if (!this.isConnected || !this.ws) throw new Error("Realtime WebSocket is not connected");
+    if (!ticket.trim()) throw new TypeError("A realtime ticket is required");
+    this.ws.send(JSON.stringify({ op: "auth", ticket }));
+  }
+
+  subscribePreIpoCampaign(
+    preIpoCampaignId: string,
+    onUpdate: (event: PreIpoCampaignUpdate, sequence: number) => void,
+    fromSequence?: number,
+  ): () => void {
+    requireCampaignId(preIpoCampaignId);
+    return this.subscribePreIpo(
+      { channel: "pre_ipo.campaign", marketId: preIpoCampaignId, fromSequence },
+      (frame) => campaignUpdate(frame, preIpoCampaignId),
+      onUpdate,
+    );
+  }
+
+  /** Queued until auth_ok binds this socket to the requested account. */
+  subscribePreIpoAllocation(
+    accountId: string,
+    onUpdate: (event: PreIpoAllocation, sequence: number) => void,
+    fromSequence?: number,
+  ): () => void {
+    requireAccountId(accountId);
+    return this.subscribePreIpo(
+      { channel: "pre_ipo.allocation", accountId, fromSequence },
+      (frame) =>
+        this.authenticatedAccount === accountId ? allocationUpdate(frame, accountId) : undefined,
+      onUpdate,
+    );
+  }
+
+  private subscribePreIpo<T>(
+    sub: RealtimeSubscription,
+    parse: (frame: unknown) => { payload: T; sequence: number } | undefined,
+    onUpdate: (event: T, sequence: number) => void,
+  ): () => void {
+    const release = this.subscribe(sub);
+    const key = subscriptionKey(sub);
+    const stop = this.onMessage((frame) => {
+      const event = parse(frame);
+      const active = this.activeSubscriptions.get(key);
+      if (!event || !active) return;
+      onUpdate(event.payload, event.sequence);
+      // Reconnect at the next expected frame. Never advance over an observed gap.
+      if (active.fromSequence === undefined || active.fromSequence === event.sequence) {
+        active.fromSequence = event.sequence + 1;
+      }
+    });
+    return () => {
+      stop();
+      release();
     };
   }
 
@@ -834,8 +976,28 @@ export class EdelRealtimeClient {
     this.ws?.close();
   }
 
+  private trackAuthentication(frame: unknown): void {
+    if (!frame || typeof frame !== "object") return;
+    const { op, accountId } = frame as Record<string, unknown>;
+    if (op === "private_subscriptions_dropped") this.authenticatedAccount = undefined;
+    if (op !== "auth_ok" || typeof accountId !== "string" || !accountId) return;
+    if (this.authenticatedAccount === accountId) return;
+    this.authenticatedAccount = accountId;
+    for (const sub of this.activeSubscriptions.values()) {
+      if (sub.channel === "pre_ipo.allocation") this.sendSubscribeFrame(sub);
+    }
+  }
+
+  private canSubscribe(sub: RealtimeSubscription): boolean {
+    return (
+      sub.channel !== "pre_ipo.allocation" ||
+      (!!sub.accountId && sub.accountId === this.authenticatedAccount)
+    );
+  }
+
   private sendSubscribeFrame(sub: RealtimeSubscription): void {
     if (!this.ws || this.ws.readyState !== this.webSocketImpl.OPEN) return;
+    if (!this.canSubscribe(sub)) return;
     const payload: Record<string, unknown> = {
       version: "realtime-subscribe/v1",
       requestId: generateUuidV4(),
@@ -844,6 +1006,7 @@ export class EdelRealtimeClient {
     if (sub.marketId !== undefined) payload.marketId = sub.marketId;
     if (sub.accountId !== undefined) payload.accountId = sub.accountId;
     if (sub.orderId !== undefined) payload.orderId = sub.orderId;
+    if (sub.fromSequence !== undefined) payload.fromSequence = sub.fromSequence;
     this.ws.send(JSON.stringify(payload));
   }
 
