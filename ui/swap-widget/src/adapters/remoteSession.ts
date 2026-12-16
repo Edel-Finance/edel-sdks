@@ -22,16 +22,20 @@ function refused(message: string) {
   return Object.assign(new Error(message), { code: 4001 });
 }
 
+function activeAccount(account: Wallet | undefined, network: string): account is Wallet {
+  return (
+    account?.status === "allocated" &&
+    !account.disabled &&
+    isPartyId(account.partyId) &&
+    !!account.publicKey?.trim() &&
+    account.networkId === network
+  );
+}
+
 function primary(wallets: Wallet[], network: string) {
   const candidates = wallets.length === 1 ? wallets : wallets.filter((wallet) => wallet.primary);
   const account = candidates.length === 1 ? candidates[0] : undefined;
-  if (
-    account?.status !== "allocated" ||
-    account.disabled ||
-    !isPartyId(account.partyId) ||
-    !account.publicKey?.trim() ||
-    account.networkId !== network
-  )
+  if (!activeAccount(account, network))
     throw Error("Choose an active account on the correct Canton network.");
   return account;
 }
@@ -137,16 +141,21 @@ export function remoteSession(options: RemoteWalletOptions) {
     window.addEventListener("pagehide", pageHidden);
     const watch = (event: MessageEvent) => {
       if (current !== session) return;
+      let accounts: EventMap["accountsChanged"];
       try {
         const data = eventData(event);
-        if (event.type === "statusChanged") checkStatus(data);
-        else if (
-          primary(Array.isArray(data) ? data : [data], networkId).partyId !== account.partyId
-        )
-          lost();
+        if (event.type === "statusChanged") return checkStatus(data);
+        const wallets: Wallet[] = Array.isArray(data) ? data : [data];
+        const updated = primary(wallets, networkId);
+        if (updated.partyId !== account.partyId || updated.publicKey !== account.publicKey)
+          throw Error("Wallet account changed.");
+        accounts = wallets
+          .filter((wallet) => activeAccount(wallet, networkId))
+          .map(({ partyId, primary, status }) => ({ partyId, primary, status }));
       } catch {
-        lost();
+        return lost();
       }
+      for (const notify of listeners.accountsChanged) notify(accounts);
     };
     events.addEventListener("statusChanged", watch);
     events.addEventListener("accountsChanged", watch);
@@ -327,7 +336,7 @@ export function remoteSession(options: RemoteWalletOptions) {
     });
   }
   async function execute(
-    build: (session: Session) => Promise<PrepareExecuteParams>,
+    build: (session: Session) => Promise<PrepareExecuteParams | undefined>,
     beforeSubmit?: () => void,
   ) {
     const session = active();
@@ -335,6 +344,7 @@ export function remoteSession(options: RemoteWalletOptions) {
       await verify(session);
       signal.throwIfAborted();
       const params = await build(session);
+      if (!params) return;
       await verify(session);
       signal.throwIfAborted();
       const commandId = params.commandId || crypto.randomUUID();

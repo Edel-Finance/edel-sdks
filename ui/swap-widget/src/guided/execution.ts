@@ -6,6 +6,7 @@ import {
   swapOrderDeadline,
   validateSwapAllocation,
 } from "@edel-finance/sdk";
+import { submitPreapproval } from "../preapproval.js";
 import { resolvePreapprovalInstrument, type SwapWidgetAllocationInstructions } from "../wallet.js";
 import type { Wallet } from "./useQuote.js";
 
@@ -22,34 +23,18 @@ export async function enableTransfers(
     await adapter.setupPreapproval(instrument);
     return;
   }
-  if (!adapter.submitTransaction)
-    return "Enable incoming transfers in your wallet, then check again.";
-  const setup = await client.prepareSwapPreapproval({
-    partyId,
-    asset: quote.toAsset,
-    businessId: request.businessId,
-  });
-  if (
-    !stillConnected() ||
-    setup.transactionPayload?.actAs?.some((party) => party !== partyId) ||
-    (setup.partyId && setup.partyId !== partyId) ||
-    (setup.asset && setup.asset !== quote.toAsset)
-  )
-    throw Error("Approval does not match this account and asset.");
-  if (setup.alreadyActive || setup.alreadyPreapproved) return;
-  if (!setup.supported || !setup.transactionPayload)
-    return setup.instructions || "Enable incoming transfers in your wallet, then check again.";
-  await adapter.submitTransaction(setup.transactionPayload, {
-    requestLabel: `Enable ${quote.toAsset}`,
-    preapproval: { asset: quote.toAsset, instrumentId: quote.toInstrumentId ?? undefined },
-  });
+  const { instructions } = await submitPreapproval(
+    client,
+    adapter,
+    { partyId, asset: quote.toAsset, businessId: request.businessId },
+    quote.toInstrumentId,
+    stillConnected,
+  );
+  return instructions;
 }
 
 // The allocation goes to the order's escrow. The payout party belongs to the order.
-export function allocation(
-  order: SwapOrder,
-  intent: ReviewIntent,
-): SwapWidgetAllocationInstructions {
+export function allocation(order: SwapOrder, intent: ReviewIntent) {
   const { request, quote } = intent;
   const a = order.allocationInstructions;
   const receiver = validateSwapAllocation(order, intent);
@@ -69,5 +54,5 @@ export function allocation(
     decimals: a?.decimals,
     amountDecimal: a?.amountDecimal,
     synchronizerId: a?.synchronizerId,
-  };
+  } satisfies SwapWidgetAllocationInstructions;
 }

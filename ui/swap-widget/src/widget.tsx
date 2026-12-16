@@ -63,6 +63,7 @@ import {
   isValidHttpsLogoUrl,
   TokenOnChainLogo,
 } from "./logos.js";
+import { submitPreapproval } from "./preapproval.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 import {
   createLoopWalletAdapter,
@@ -3294,6 +3295,17 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
     }
   };
 
+  const canSubmitPreapproval = !!(
+    effectiveAdapter.submitPreparedTransaction || effectiveAdapter.submitTransaction
+  );
+  const requestPreapproval = (asset: string, partyId: string) =>
+    submitPreapproval(
+      client,
+      effectiveAdapter,
+      { partyId, asset, ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}) },
+      quote?.toInstrumentId,
+    );
+
   const handleSwap = async (swapOptions?: { skipAutoSign?: boolean }) => {
     if (
       !quote ||
@@ -3342,24 +3354,10 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
           if (nativePreapprovalPromise) {
             await nativePreapprovalPromise;
             didAutoPreapproval = true;
-          } else if (typeof effectiveAdapter.submitTransaction === "function") {
-            const prepared = await client.prepareSwapPreapproval({
-              partyId: activePartyId,
-              asset: targetAsset,
-              ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}),
-            });
-            if (prepared.supported && prepared.transactionPayload) {
-              await effectiveAdapter.submitTransaction(prepared.transactionPayload, {
-                requestLabel: `Enable ${targetAsset} Pre-approval`,
-                message: `Approve receiving ${targetAsset} directly from Edel Swaps`,
-              });
-              didAutoPreapproval = true;
-            } else if (!prepared.alreadyPreapproved && !prepared.alreadyActive) {
-              throw new Error(
-                prepared.instructions?.trim() ||
-                  `Pre-approval for ${targetAsset} must be enabled manually in your Canton wallet.`,
-              );
-            }
+          } else if (canSubmitPreapproval) {
+            const result = await requestPreapproval(targetAsset, activePartyId);
+            if (result.instructions) throw new Error(result.instructions);
+            didAutoPreapproval = result.submitted;
           }
           if (didAutoPreapproval) {
             const completedKey = `${activePartyId.trim()}:${targetAsset.trim().toUpperCase()}`;
@@ -3475,13 +3473,12 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
 
   const handleEnablePreapproval = async () => {
     const supportsNativeSetup = typeof effectiveAdapter.setupPreapproval === "function";
-    const supportsSubmitTx = typeof effectiveAdapter.submitTransaction === "function";
     if (
       enablingPreapproval ||
       !preapprovalRequiredAsset ||
       !activePartyId ||
       isCustomRecipient ||
-      (!supportsNativeSetup && !supportsSubmitTx)
+      (!supportsNativeSetup && !canSubmitPreapproval)
     ) {
       return;
     }
@@ -3505,31 +3502,11 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
         setPreapprovalRequiredAsset(null);
         setQuoteError(null);
         shouldRetrySwap = true;
-      } else if (effectiveAdapter.submitTransaction) {
-        const res = await client.prepareSwapPreapproval({
-          partyId: activePartyId,
-          asset: targetAsset,
-          ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}),
-        });
-        if (res.supported && res.transactionPayload) {
-          await effectiveAdapter.submitTransaction(res.transactionPayload, {
-            requestLabel: `Enable ${targetAsset} Pre-approval`,
-            message: `Approve receiving ${targetAsset} directly from Edel Swaps`,
-          });
-          setPreapprovalRequiredAsset(null);
-          setQuoteError(null);
-          shouldRetrySwap = true;
-        } else if (res.alreadyPreapproved || res.alreadyActive) {
-          setPreapprovalRequiredAsset(null);
-          setQuoteError(null);
-          shouldRetrySwap = true;
-        } else {
-          setPreapprovalRequiredAsset(null);
-          setQuoteError(
-            res.instructions?.trim() ||
-              `Pre-approval for ${targetAsset} must be enabled manually in your Canton wallet.`,
-          );
-        }
+      } else if (canSubmitPreapproval) {
+        const { instructions } = await requestPreapproval(targetAsset, activePartyId);
+        setPreapprovalRequiredAsset(null);
+        setQuoteError(instructions ?? null);
+        shouldRetrySwap = !instructions;
       }
     } catch (err: unknown) {
       const e = err instanceof Error ? err : new Error(String(err));
@@ -3821,8 +3798,7 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
     preapprovalRequiredAsset &&
       activePartyId &&
       !isCustomRecipient &&
-      (typeof effectiveAdapter.setupPreapproval === "function" ||
-        typeof effectiveAdapter.submitTransaction === "function"),
+      (typeof effectiveAdapter.setupPreapproval === "function" || canSubmitPreapproval),
   );
 
   const errorRetryAction: { label: string; onClick: () => void } | null =

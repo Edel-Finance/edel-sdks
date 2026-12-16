@@ -3674,6 +3674,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(capturedSubmitTx).toEqual({
         payload: preapprovalPayload,
         options: {
+          preapproval: { asset: "USDCx" },
           requestLabel: "Enable USDCx Pre-approval",
           message: "Approve receiving USDCx directly from Edel Swaps",
         },

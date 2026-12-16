@@ -268,7 +268,11 @@ describe("automatic first-time TransferPreapproval and external recipient verifi
       async connect() {
         return { partyId: ALICE_PARTY };
       },
-      async submitTransaction(payload) {
+      async submitTransaction(payload, options) {
+        expect(options?.preapproval).toEqual({
+          asset: "QQQe",
+          instrumentId: { admin: QQQE_ADMIN, id: "QQQe" },
+        });
         callOrder.push("submitTransaction");
         expect(payload).toEqual(preapprovalPayload);
         return { update_id: "upd_loop_pre_1" };

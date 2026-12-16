@@ -7,12 +7,19 @@ import {
   type SwapInstrumentId,
 } from "@edel-finance/sdk";
 import {
+  AMULET_PREAPPROVAL_PROPOSAL,
   amountProblem,
   INSTRUMENTS,
   isPartyId,
+  REGISTRY_PREAPPROVAL,
   sameAmount,
+  templateRef,
 } from "@edel-finance/supanova-core/lite";
-import type { SwapWidgetTransactionPayload, SwapWidgetWalletAdapter } from "../wallet.js";
+import type {
+  SwapWidgetSubmitTransactionOptions,
+  SwapWidgetTransactionPayload,
+  SwapWidgetWalletAdapter,
+} from "../wallet.js";
 import { type RemoteWalletOptions, remoteSession } from "./remoteSession.js";
 
 export interface Cip0103WalletOptions extends RemoteWalletOptions {
@@ -62,9 +69,6 @@ function params(payload: SwapWidgetTransactionPayload, partyId: string): Prepare
     ] as PrepareExecuteParams["disclosedContracts"],
     commandId: payload.commandId,
     synchronizerId: payload.synchronizerId,
-    packageIdSelectionPreference: payload.packageIdSelectionPreference
-      ? [...payload.packageIdSelectionPreference]
-      : undefined,
   };
 }
 
@@ -80,17 +84,15 @@ function checkApproval(
   const allowances = args?.instrumentAllowances;
   const valid =
     instrument.id === "Amulet"
-      ? create?.templateId?.endsWith(
-          ":Splice.Wallet.TransferPreapproval:TransferPreapprovalProposal",
-        ) && args?.expectedDso === instrument.admin
-      : create?.templateId?.endsWith(
-          ":Utility.Registry.App.V0.Model.TransferPreapproval:TransferPreapproval",
-        ) &&
+      ? create?.templateId === templateRef(AMULET_PREAPPROVAL_PROPOSAL) &&
+        args?.expectedDso === instrument.admin
+      : create?.templateId === templateRef(REGISTRY_PREAPPROVAL) &&
         args?.instrumentAdmin === instrument.admin &&
         Array.isArray(allowances) &&
         allowances.length === 1 &&
         allowances[0]?.id === instrument.id;
   if (
+    payload.packageIdSelectionPreference?.length ||
     payload.commands.length !== 1 ||
     Object.keys(payload.commands[0]).length !== 1 ||
     args?.receiver !== partyId ||
@@ -110,6 +112,18 @@ export function createCip0103WalletAdapter(options: Cip0103WalletOptions): Cip01
       (params) => active.rpc.request({ method: "ledgerApi", params }),
       active.account.partyId,
     );
+  function approvalParams(
+    payload: SwapWidgetTransactionPayload,
+    details?: SwapWidgetSubmitTransactionOptions,
+  ) {
+    const partyId = session.active().account.partyId;
+    const requested = details?.preapproval;
+    if (!requested) throw Error("Missing preapproval instrument.");
+    const instrument = match(instruments, requested.asset, requested.instrumentId);
+    const snapshot = structuredClone(payload);
+    checkApproval(snapshot, partyId, instrument.instrumentId);
+    return params(snapshot, partyId);
+  }
   return {
     name: options.name,
     icon: options.icon,
@@ -128,16 +142,15 @@ export function createCip0103WalletAdapter(options: Cip0103WalletOptions): Cip01
       return cantonSwapBalances(rows, instruments);
     },
     async submitTransaction(payload, details) {
-      const partyId = session.active().account.partyId;
-      const requested = details?.preapproval;
-      if (!requested) throw Error("Missing preapproval instrument.");
-      checkApproval(
-        payload,
-        partyId,
-        match(instruments, requested.asset, requested.instrumentId).instrumentId,
-      );
-      const updateId = await session.execute(async () => params(payload, partyId));
+      const command = approvalParams(payload, details);
+      const updateId = await session.execute(async () => command);
       return { updateId };
+    },
+    async submitPreparedTransaction(prepare, details) {
+      await session.execute(async () => {
+        const payload = await prepare();
+        if (payload) return approvalParams(payload, details);
+      });
     },
     async signAllocation(order) {
       const expiresAtEpochMs = order.expiresAtEpochMs;
@@ -180,6 +193,7 @@ export function createCip0103WalletAdapter(options: Cip0103WalletOptions): Cip01
             submitted = true;
           },
         );
+        if (!updateId) throw Error("Missing transfer confirmation.");
         return { contractIds: [updateId], expiresAtEpochMs };
       } catch (error) {
         // A local preparation failure cannot have moved funds. After submission, preserve uncertainty.

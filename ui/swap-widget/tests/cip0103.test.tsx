@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { EdelClient } from "@edel-finance/sdk";
+import { type EdelClient, swapSigningWasRefused } from "@edel-finance/sdk";
 import { findInstrument } from "@edel-finance/supanova-core/lite";
 import { act } from "react";
 import {
@@ -68,7 +68,7 @@ afterEach(async () => {
   Object.assign(globalThis, original);
 });
 
-function fixture() {
+function fixture(accounts?: (typeof user)[]) {
   const dom = setupHappyDom();
   const adapter = createCoveWalletAdapter({ network: "mainnet" });
   const state = {
@@ -147,6 +147,8 @@ function fixture() {
                 commandId,
                 payload: { signature: "signed only" },
               });
+              if (state.result === "closure") return popup.close();
+              if (state.result === "timeout") return;
               event("txChanged", {
                 status: state.result === "unknown" ? "executed" : state.result,
                 commandId,
@@ -194,7 +196,7 @@ function fixture() {
         network: { networkId: state.network },
         connection: { isConnected: true, isNetworkConnected: true },
       });
-    if (method === "listAccounts") return respond([state.party]);
+    if (method === "listAccounts") return respond(accounts ?? [state.party]);
     if (method === "ledgerApi") {
       if (state.badRead) return respond({});
       if (params.requestMethod === "get") return respond({ offset: 7 });
@@ -307,6 +309,56 @@ test("rejects blocked popups, refusals, unexpected hosts, inactive parties and n
   await expect(adapter.connect()).rejects.toThrow("active");
   expect(await adapter.restoreSession?.()).toBeNull();
 });
+test("multiple approved accounts require a unique primary, even when it is listed last", async () => {
+  const alice = { ...user, primary: false };
+  const bob = { ...user, partyId: BOB_PARTY, publicKey: "bob-key" };
+  const { adapter } = fixture([alice, bob]);
+  expect(await adapter.connect()).toEqual({ partyId: BOB_PARTY, address: "bob-key" });
+  expect(await adapter.signMessage("history")).toMatchObject({ publicKey: "bob-key" });
+  await adapter.disconnect?.();
+  for (const primary of [false, true]) {
+    alice.primary = primary;
+    bob.primary = primary;
+    await expect(adapter.connect()).rejects.toThrow("active account");
+    expect(await adapter.restoreSession?.()).toBeNull();
+  }
+});
+test("forwards validated account updates while the approved primary stays active", async () => {
+  const { adapter, event } = fixture();
+  await adapter.connect();
+  const provider = adapter.sessionProvider?.();
+  const updates: unknown[] = [];
+  const listener = (accounts: unknown) => updates.push(accounts);
+  provider?.on("accountsChanged", listener);
+  const secondary = { ...user, primary: false, partyId: BOB_PARTY, publicKey: "bob-key" };
+  event("accountsChanged", [[secondary, user]]);
+  event("accountsChanged", [{ ...secondary, disabled: true }, user]);
+  provider?.removeListener("accountsChanged", listener);
+  event("accountsChanged", [user]);
+  const primary = { partyId: ALICE_PARTY, primary: true, status: "allocated" };
+  expect(updates).toEqual([
+    [{ partyId: BOB_PARTY, primary: false, status: "allocated" }, primary],
+    [primary],
+  ]);
+  expect(await adapter.getBalances?.()).toEqual({ USDCx: "123.0000000001" });
+});
+test("a replacement signing key for the same party cancels funding and disconnects once", async () => {
+  const { adapter, event, state } = fixture();
+  await adapter.connect();
+  const notifications: string[] = [];
+  const provider = adapter.sessionProvider?.();
+  provider?.on("accountsChanged", () => notifications.push("accounts"));
+  provider?.on("statusChanged", ({ connection }) => {
+    if (!connection.isConnected) notifications.push("disconnected");
+  });
+  const funding = adapter.signAllocation?.(order);
+  event("accountsChanged", [{ ...user, publicKey: "replacement" }]);
+  await expect(funding).rejects.toThrow();
+  event("statusChanged", { connection: { isConnected: false } });
+  expect(notifications).toEqual(["disconnected"]);
+  expect(state.submissions).toHaveLength(0);
+  expect(await adapter.restoreSession?.()).toBeNull();
+});
 test("invalidates a changed or revoked account and never restores a different party", async () => {
   const { adapter, event, state } = fixture();
   await adapter.connect();
@@ -346,6 +398,41 @@ test("rejects stale sender, insufficient funds, failed reads and changed authori
   await expect(adapter.signAllocation?.(order)).rejects.toThrow();
   expect(state.submissions).toHaveLength(0);
 });
+test("rejects a lookalike preapproval package or a substituted package selection before prompting", async () => {
+  const { adapter, state } = fixture();
+  await adapter.connect();
+  const lookalike = structuredClone(approval);
+  lookalike.commands[0].CreateCommand.templateId =
+    "#unrelated:Utility.Registry.App.V0.Model.TransferPreapproval:TransferPreapproval";
+  await expect(adapter.submitTransaction?.(lookalike, details)).rejects.toThrow();
+  await expect(
+    adapter.submitTransaction?.(
+      { ...approval, packageIdSelectionPreference: ["a".repeat(64)] },
+      details,
+    ),
+  ).rejects.toThrow();
+  expect(state.opens).toBe(1);
+  expect(state.submissions).toHaveLength(0);
+});
+
+test("signs the validated approval even if its original input is later modified", async () => {
+  const { adapter, state } = fixture();
+  await adapter.connect();
+  const payload = structuredClone(approval);
+  const result = adapter.submitTransaction?.(payload, details);
+  payload.commands[0].CreateCommand.createArguments.receiver = BOB_PARTY;
+  await result;
+  expect(state.submissions).toMatchObject([{ commands: approval.commands }]);
+});
+
+test("preparation without a transaction releases the popup without requesting a signature", async () => {
+  const { adapter, state } = fixture();
+  await adapter.connect();
+  await adapter.submitPreparedTransaction?.(async () => undefined, details);
+  expect(state.submissions).toHaveLength(0);
+  expect(await adapter.signMessage("history")).toMatchObject({ signature: "approved" });
+});
+
 test("accepts only narrowly scoped preapproval and returns matching executed receipts", async () => {
   const { adapter, state } = fixture();
   await adapter.connect();
@@ -426,6 +513,55 @@ test("Canton Coin uses the pinned DSO and Scan registry, including CC preapprova
   expect(state.submissions).toHaveLength(2);
 });
 
+for (const [result, message] of [
+  ["timeout", "timed out"],
+  ["closure", "closed without confirmation"],
+]) {
+  test(`missing receipt after popup ${result} leaves funding uncertain`, async () => {
+    const { adapter, state } = fixture();
+    await adapter.connect();
+    state.result = result;
+    // Capture only the prompt's timers. Do not leave time mocked across any await.
+    const timers = { setTimeout, setInterval };
+    let poll = () => {};
+    let timeout = () => {};
+    let signing: Promise<unknown> | undefined;
+    try {
+      Object.assign(globalThis, {
+        setInterval(callback: () => void) {
+          poll = callback;
+        },
+        setTimeout(callback: () => void) {
+          timeout = callback;
+        },
+      });
+      signing = adapter.signAllocation?.(order);
+    } finally {
+      Object.assign(globalThis, timers);
+    }
+    const completion = Promise.allSettled([signing]);
+    await Bun.sleep(0);
+    expect(state.submissions).toHaveLength(1);
+    const now = Date.now;
+    try {
+      poll();
+      Date.now = () => now() + 4_000;
+      poll();
+      timeout();
+    } finally {
+      Date.now = now;
+    }
+    const [outcome] = await completion;
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status === "rejected") {
+      expect(outcome.reason.message).toContain(message);
+      expect(swapSigningWasRefused(outcome.reason)).toBe(false);
+    }
+    expect(await adapter.signMessage("history")).toMatchObject({ signature: "approved" });
+    expect(state.submissions).toHaveLength(1);
+  });
+}
+
 test("concurrent prompts are blocked and session revocation cancels in-flight funding", async () => {
   const { adapter, state, event } = fixture();
   await adapter.connect();
@@ -479,7 +615,13 @@ for (const outcome of ["executed", "unknown"]) {
       expect(button?.disabled).toBe(false);
       await act(async () => {
         button?.click();
+        if (label === "Enable incoming transfers") {
+          // The browser only grants popup access synchronously during the click.
+          state.blocked = true;
+          expect(state.opens).toBe(2);
+        }
         await Bun.sleep(15);
+        state.blocked = false;
       });
     };
     await act(async () =>
@@ -509,6 +651,12 @@ for (const outcome of ["executed", "unknown"]) {
     await click("Enable incoming transfers");
     expect(state.submissions).toHaveLength(1);
     await click("Prepare swap");
+    expect(container.querySelector('[aria-label="Copy recipient"]')?.getAttribute("title")).toBe(
+      ALICE_PARTY,
+    );
+    expect(container.querySelector('[aria-label="Copy escrow party"]')?.textContent).toContain(
+      BOB_PARTY,
+    );
     state.result = outcome;
     await click("Sign swap");
     expect(state.submissions).toHaveLength(2);

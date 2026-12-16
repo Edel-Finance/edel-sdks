@@ -149,6 +149,11 @@ export interface SwapWidgetWalletAdapter {
     payload: SwapWidgetTransactionPayload,
     options?: SwapWidgetSubmitTransactionOptions,
   ): Promise<unknown>;
+  /** Start the wallet prompt on click, then prepare inside it. No payload means nothing to sign. */
+  submitPreparedTransaction?(
+    prepare: () => Promise<SwapWidgetTransactionPayload | undefined>,
+    options: SwapWidgetSubmitTransactionOptions,
+  ): Promise<void>;
   /** Optional native TransferPreapproval setup hook (e.g. Supanova Connect). Invoke synchronously on user click. */
   setupPreapproval?(instrument: SwapWidgetPreapprovalInstrument): Promise<unknown>;
 }

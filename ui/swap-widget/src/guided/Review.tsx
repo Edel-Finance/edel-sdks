@@ -103,7 +103,11 @@ export function Review({
   const [intent, setIntent] = useState(initial);
   const { quote, request } = intent;
   const [previous, setPrevious] = useState<SwapQuote>();
-  const [firm, setFirm] = useState<SwapOrder>();
+  const [prepared, setPrepared] = useState<{
+    order: SwapOrder;
+    instructions: ReturnType<typeof allocation>;
+  }>();
+  const firm = prepared?.order;
   const [stage, setStage] = useState<Stage>("review");
   const [error, setError] = useState("");
   const [manual, setManual] = useState("");
@@ -150,7 +154,7 @@ export function Review({
     if (currentWallet.current !== wallet) return;
     onQuote?.(next);
     setPrevious(firm ? { ...quote, ...firm } : quote);
-    setFirm(undefined);
+    setPrepared(undefined);
     setAccepted(false);
     setIntent({ request, quote: next });
     setInterrupted(false);
@@ -181,12 +185,11 @@ export function Review({
       if (orderId(order)) submitted(order, false);
       return;
     }
-    allocation(order, intent);
-    setAccepted(false);
-    setFirm(order);
-  }
-  async function sign(active: Wallet, order: SwapOrder) {
     const instructions = allocation(order, intent);
+    setAccepted(false);
+    setPrepared({ order, instructions });
+  }
+  async function sign(active: Wallet, { order, instructions }: NonNullable<typeof prepared>) {
     if (
       approval ||
       (external && !recipientReady(quote)) ||
@@ -289,7 +292,7 @@ export function Review({
         return;
       }
       if (nextAction === "prepare") await prepare();
-      else if (firm) await sign(wallet, firm);
+      else if (prepared) await sign(wallet, prepared);
     } catch (err) {
       const reason = message(err);
       const recovery = reviewRecovery(err);
@@ -364,6 +367,11 @@ export function Review({
           <Row label="Sender">
             <Reference label="sender" value={request.senderPartyId} />
           </Row>
+          {prepared && (
+            <Row label="Escrow">
+              <Reference label="escrow party" value={prepared.instructions.receiverPartyId} full />
+            </Row>
+          )}
           <Row label="Recipient">
             <Reference label="recipient" value={request.recipientPartyId} full={external} />
           </Row>
