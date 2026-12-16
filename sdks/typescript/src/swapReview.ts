@@ -84,7 +84,15 @@ export function swapReviewRecovery(error: unknown) {
 export function swapSigningWasRefused(error: unknown) {
   const code = errorCode(error);
   if (code)
-    return ["4001", "4100", "4200", "-32601", "user_rejected", "action_rejected"].includes(code);
+    return [
+      "4001",
+      "4100",
+      "4200",
+      "-32601",
+      "user_rejected",
+      "action_rejected",
+      "signing_unavailable",
+    ].includes(code);
   const reason = error instanceof Error ? error.message : String(error);
   return /\b((rejected|declined|cancelled|canceled) by (?:the )?user|user (rejected|declined|denied|cancelled|canceled)|signature (rejected|declined)|signing unavailable|signing is unavailable|wallet unavailable|popup blocked)\b/i.test(
     reason,

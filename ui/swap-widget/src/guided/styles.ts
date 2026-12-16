@@ -540,7 +540,7 @@ export const guidedStyles = `
     overflow: auto;
     overflow-wrap: anywhere;
     padding: 20px;
-    color: inherit;
+    color: var(--edel-text, inherit);
     margin: auto;
     max-height: 85dvh;
     animation: edel-guided-sheet-in 300ms cubic-bezier(0.22, 1, 0.36, 1);

@@ -40,6 +40,7 @@ export async function enableTransfers(
     return setup.instructions || "Enable incoming transfers in your wallet, then check again.";
   await adapter.submitTransaction(setup.transactionPayload, {
     requestLabel: `Enable ${quote.toAsset}`,
+    preapproval: { asset: quote.toAsset, instrumentId: quote.toInstrumentId ?? undefined },
   });
 }
 
@@ -52,6 +53,7 @@ export function allocation(
   const a = order.allocationInstructions;
   const receiver = validateSwapAllocation(order, intent);
   return {
+    senderPartyId: request.senderPartyId,
     swapId: orderId(order),
     quoteId: quote.quoteId,
     fromAsset: order.fromAsset,
@@ -60,7 +62,7 @@ export function allocation(
     minReceived: order.minReceived,
     recipientAddress: request.recipientPartyId,
     receiverPartyId: receiver,
-    expiresAtEpochMs: a?.lockExpiresAtEpochMs ?? order.expiresAtEpochMs,
+    expiresAtEpochMs: Math.min(a?.lockExpiresAtEpochMs ?? Infinity, order.expiresAtEpochMs),
     memo: a?.memo,
     instrumentId: a?.instrumentId,
     decimals: a?.decimals,

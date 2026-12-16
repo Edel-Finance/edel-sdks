@@ -114,9 +114,11 @@ export function useSwapWallet<A extends SwapWidgetWalletAdapter>(options: Sessio
   const [connectingName, setConnectingName] = useState<string | null>(null);
   const [error, setError] = useState<WalletModalError | null>(null);
   const attempt = useRef(0);
+  const usedAdapter = useRef<A | undefined>(undefined);
   useEffect(
     () => () => {
       attempt.current++;
+      usedAdapter.current?.dispose?.();
     },
     [],
   );
@@ -127,7 +129,8 @@ export function useSwapWallet<A extends SwapWidgetWalletAdapter>(options: Sessio
     queueMicrotask(async () => {
       if (token !== attempt.current) return;
       try {
-        const account = await adapter?.restoreSession?.();
+        usedAdapter.current = adapter;
+        const account = await adapter?.restoreSession?.(restoring.partyId);
         if (token !== attempt.current) return;
         if (adapter && account?.partyId === restoring.partyId) {
           setWallet({ adapter, partyId: account.partyId });
@@ -184,6 +187,8 @@ export function useSwapWallet<A extends SwapWidgetWalletAdapter>(options: Sessio
     setConnectingName(adapter.name);
     setError(null);
     try {
+      usedAdapter.current?.dispose?.();
+      usedAdapter.current = adapter;
       const account = await adapter.connect();
       if (token !== attempt.current) return;
       if (!account.partyId?.trim()) throw Error("No active wallet account. Please try again.");

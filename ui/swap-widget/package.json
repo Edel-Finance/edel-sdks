@@ -14,6 +14,10 @@
       "types": "./dist/adapters/supa.d.ts",
       "import": "./dist/adapters/supa.js"
     },
+    "./cip0103": {
+      "types": "./dist/adapters/cip0103.d.ts",
+      "import": "./dist/adapters/cip0103.js"
+    },
     "./loop": {
       "types": "./dist/adapters/loop.d.ts",
       "import": "./dist/adapters/loop.js"
@@ -32,8 +36,11 @@
     "typecheck": "tsgo --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@canton-network/core-rpc-transport": "1.21.0",
+    "@canton-network/core-wallet-dapp-remote-rpc-client": "1.21.0",
     "@edel-finance/sdk": "workspace:*",
-    "@edel-finance/supanova-connect": "^0.10.0"
+    "@edel-finance/supanova-connect": "^0.11.1",
+    "@edel-finance/supanova-core": "^0.11.1"
   },
   "peerDependencies": {
     "@fivenorth/loop-sdk": "^0.18.0",

@@ -48,6 +48,7 @@ import {
   validateMaxSlippageBps,
 } from "./swap.js";
 
+export * from "./cantonTransfer.js";
 export * from "./generated/asyncapi.js";
 export * from "./generated/operations.js";
 export * as proto from "./generated/proto/realtime-streams_pb.js";

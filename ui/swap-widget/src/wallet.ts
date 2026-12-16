@@ -73,6 +73,7 @@ export function resolvePreapprovalInstrument(
 }
 
 export interface SwapWidgetAllocationInstructions {
+  senderPartyId?: string;
   swapId: string;
   quoteId: string;
   fromAsset: string;
@@ -112,6 +113,7 @@ export interface SwapWidgetTransactionPayload {
 }
 
 export interface SwapWidgetSubmitTransactionOptions {
+  readonly preapproval?: { asset: string; instrumentId?: SwapWidgetInstrumentId };
   readonly message?: string;
   readonly requestLabel?: string;
 }
@@ -131,7 +133,9 @@ export interface SwapWidgetWalletAdapter {
    * Optional silent session restore invoked on widget mount when a previous
    * connection was persisted. Must never open a popup window or prompt the user.
    */
-  restoreSession?(): Promise<SwapWidgetWalletAccount | null>;
+  restoreSession?(expectedPartyId?: string): Promise<SwapWidgetWalletAccount | null>;
+  /** Release local event streams without revoking a restorable wallet session. */
+  dispose?(): void;
   /** Optional disconnect hook. */
   disconnect?(): Promise<void>;
   /** Optional unlocked wallet balances keyed by normalized asset symbol (e.g. `{ CC: "57.46", USDCx: "120.5" }`). */
