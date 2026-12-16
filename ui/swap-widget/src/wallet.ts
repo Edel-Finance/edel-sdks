@@ -746,7 +746,14 @@ export function resolveSupaTransferInstrument(
  */
 export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}): SupaWalletAdapter {
   const supanovaOptions = resolveSupaWalletOptions(options);
-  const wallet = options.wallet ?? (options.createWallet ?? createSupaWallet)(supanovaOptions);
+  let walletInstance: SupaWallet | null =
+    options.wallet ?? (options.createWallet ? options.createWallet(supanovaOptions) : null);
+  const getWallet = (): SupaWallet => {
+    if (!walletInstance) {
+      walletInstance = createSupaWallet(supanovaOptions);
+    }
+    return walletInstance;
+  };
   const name = readTrimmedString(options.name) ?? "Supanova";
 
   let cachedAccount: Wallet | null = null;
@@ -755,10 +762,13 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
     name,
     subtitle: "Canton Wallet",
     icon: SUPA_WALLET_LOGO_DATA_URI,
-    wallet,
+    get wallet(): SupaWallet {
+      return getWallet();
+    },
     supanovaOptions,
 
     async connect(): Promise<SwapWidgetWalletAccount> {
+      const wallet = getWallet();
       const connection = await wallet.connect();
       if (!connection.isConnected) {
         throw new Error(connection.reason ?? "Supanova session was not established.");
@@ -773,6 +783,7 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
 
     async restoreSession(): Promise<SwapWidgetWalletAccount | null> {
       try {
+        const wallet = getWallet();
         if (typeof wallet.ready === "function") {
           await wallet.ready();
         }
@@ -797,11 +808,11 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
 
     async disconnect(): Promise<void> {
       cachedAccount = null;
-      await wallet.disconnect();
+      await getWallet().disconnect();
     },
 
     async getBalances(): Promise<Record<string, string>> {
-      const holdings = await wallet.getHoldings();
+      const holdings = await getWallet().getHoldings();
       return normalizeSupanovaHoldings(holdings);
     },
 
@@ -822,7 +833,7 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
       const memo = readTrimmedString(instructions.memo) ?? `edel-swap:${instructions.swapId}`;
       const instrument = resolveSupaTransferInstrument(instructions);
 
-      const { commandId, tx } = await wallet.transfer({
+      const { commandId, tx } = await getWallet().transfer({
         to,
         amount,
         instrument,
@@ -857,12 +868,12 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
           : {}),
       };
 
-      const { tx } = await wallet.prepareExecuteAndWait(params);
+      const { tx } = await getWallet().prepareExecuteAndWait(params);
       return tx.payload;
     },
 
     async signMessage(message: string): Promise<SupaSignedMessageProof> {
-      const { signature } = await wallet.signMessage(message);
+      const { signature } = await getWallet().signMessage(message);
       const publicKey = readTrimmedString(cachedAccount?.publicKey);
       return {
         signature,
@@ -871,21 +882,21 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
     },
 
     getIncomingTransfers(): Promise<TransferOffer[]> {
-      return wallet.getIncomingTransfers();
+      return getWallet().getIncomingTransfers();
     },
 
     respondToTransfer(offer: string, action: TransferOfferAction): Promise<TransferResult> {
-      return wallet.respondToTransfer({ offer, action });
+      return getWallet().respondToTransfer({ offer, action });
     },
 
     getPreapprovals(): Promise<Preapproval[]> {
-      return wallet.getPreapprovals();
+      return getWallet().getPreapprovals();
     },
 
     setupPreapproval(
       instrument: SupaTransferParams["instrument"],
     ): Promise<SetupPreapprovalResult> {
-      return wallet.setupPreapproval({ instrument });
+      return getWallet().setupPreapproval({ instrument });
     },
   };
 }

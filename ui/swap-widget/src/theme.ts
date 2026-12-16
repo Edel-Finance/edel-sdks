@@ -1,9 +1,9 @@
 /**
  * Alpine Forest II theme tokens and CSS-isolated style sheet for @edel-finance/swap-widget.
  *
- * Visual tokens, radii, spacing, and typography are lifted directly from
- * edel-markets-frontend's Alpine Forest II Deposit Bridge modal so the embeddable
- * swap widget matches the production trading terminal 1:1.
+ * Refined dark and light Alpine Forest palettes with generous rounded surfaces,
+ * tabular numerals, zero vertical scrollbars on numeric outputs, slim scrollbars,
+ * and mobile-safe pickers that stay inside the visible viewport.
  *
  * All rules are scoped to `.edel-sw-root` with an explicit reset so the widget
  * never inherits or leaks styles when embedded in SuperNova, Loop, or partner dApps.
@@ -45,18 +45,18 @@ export interface AlpineThemeTokens {
 
 export const ALPINE_FOREST_THEMES: Record<SwapWidgetTheme, AlpineThemeTokens> = {
   dark: {
-    bg: "#020c0a",
-    cardBg: "#0e1312",
-    panel2: "#121716",
-    surfaceBg: "rgba(172, 231, 204, 0.045)",
-    surfaceHover: "rgba(172, 231, 204, 0.08)",
-    surface4: "rgba(172, 231, 204, 0.115)",
-    border: "rgba(172, 231, 204, 0.06)",
-    borderStrong: "rgba(172, 231, 204, 0.12)",
-    textStrong: "#ffffff",
-    text: "#eff3f1",
-    text2: "#9ba8a2",
-    textMuted: "#818e88",
+    bg: "#020303",
+    cardBg: "#090b0a",
+    panel2: "#0e1312",
+    surfaceBg: "#060807",
+    surfaceHover: "#121b18",
+    surface4: "#17231f",
+    border: "rgba(255, 255, 255, 0.08)",
+    borderStrong: "rgba(255, 255, 255, 0.14)",
+    textStrong: "#f5fbf8",
+    text: "#eff5f2",
+    text2: "#c5d2cc",
+    textMuted: "#9aa8a2",
     accent: "#8bfbd5",
     accentRgb: "139, 251, 213",
     tintRgb: "172, 231, 204",
@@ -65,23 +65,23 @@ export const ALPINE_FOREST_THEMES: Record<SwapWidgetTheme, AlpineThemeTokens> = 
     buttonPrimaryBg: "#8bfbd5",
     buttonPrimaryHover: "#a4fde0",
     buttonPrimaryText: "#03130e",
-    buttonDisabledBg: "rgba(139, 251, 213, 0.095)",
-    buttonDisabledText: "rgba(139, 251, 213, 0.62)",
+    buttonDisabledBg: "#0e1312",
+    buttonDisabledText: "#7f8f88",
     success: "#62e0b2",
     warning: "#f0be6d",
     danger: "#f2738e",
     dangerSoft: "rgba(242, 115, 142, 0.1)",
-    dangerLine: "rgba(242, 115, 142, 0.24)",
-    shadow: "0 32px 96px rgba(0, 0, 0, 0.55)",
-    shadowPop: "0 24px 64px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.32)",
+    dangerLine: "rgba(242, 115, 142, 0.28)",
+    shadow: "0 24px 72px rgba(0, 0, 0, 0.48)",
+    shadowPop: "0 24px 64px rgba(0, 0, 0, 0.58), 0 2px 10px rgba(0, 0, 0, 0.36)",
   },
   light: {
-    bg: "#e7eeec",
+    bg: "#fbfcfb",
     cardBg: "#ffffff",
     panel2: "#ffffff",
-    surfaceBg: "rgba(10, 36, 28, 0.045)",
-    surfaceHover: "rgba(10, 36, 28, 0.075)",
-    surface4: "rgba(10, 36, 28, 0.11)",
+    surfaceBg: "#f7faf9",
+    surfaceHover: "#edf3f0",
+    surface4: "#e3ece8",
     border: "rgba(10, 36, 28, 0.1)",
     borderStrong: "rgba(10, 36, 28, 0.16)",
     textStrong: "#04130e",
@@ -91,27 +91,30 @@ export const ALPINE_FOREST_THEMES: Record<SwapWidgetTheme, AlpineThemeTokens> = 
     accent: "#006a52",
     accentRgb: "0, 150, 110",
     tintRgb: "10, 36, 28",
-    accentHover: "#2bd3a4",
+    accentHover: "#005441",
     accentText: "#032419",
     buttonPrimaryBg: "#3ae0b1",
     buttonPrimaryHover: "#2bd3a4",
     buttonPrimaryText: "#032419",
-    buttonDisabledBg: "rgba(0, 150, 110, 0.1)",
-    buttonDisabledText: "rgba(0, 106, 82, 0.55)",
+    buttonDisabledBg: "#f0f4f2",
+    buttonDisabledText: "#6f8178",
     success: "#0a734f",
     warning: "#a2650a",
     danger: "#ae2844",
     dangerSoft: "rgba(174, 40, 68, 0.08)",
     dangerLine: "rgba(174, 40, 68, 0.24)",
-    shadow: "0 30px 90px rgba(10, 36, 28, 0.14)",
-    shadowPop: "0 24px 64px rgba(10, 36, 28, 0.15), 0 2px 8px rgba(10, 36, 28, 0.07)",
+    shadow: "0 20px 60px rgba(10, 36, 28, 0.09)",
+    shadowPop: "0 20px 56px rgba(10, 36, 28, 0.15), 0 2px 8px rgba(10, 36, 28, 0.07)",
   },
 };
 
 export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   const t = ALPINE_FOREST_THEMES[theme];
-  const ease = "cubic-bezier(0.2, 0.9, 0.3, 1)";
-  const backdropBg = theme === "dark" ? "rgba(2, 12, 10, 0.72)" : "rgba(10, 36, 28, 0.28)";
+  const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const backdropBg = theme === "dark" ? "rgba(2, 5, 4, 0.72)" : "rgba(10, 36, 28, 0.28)";
+  const raisedBg = theme === "dark" ? t.panel2 : "#f0f4f2";
+  const scrollThumb = theme === "dark" ? "rgba(154, 168, 162, 0.35)" : "rgba(86, 104, 95, 0.3)";
+
   return `
 .edel-sw-root {
   all: initial;
@@ -121,27 +124,49 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   gap: 12px;
   box-sizing: border-box;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums lining-nums;
   color: ${t.text};
   background: ${t.cardBg};
-  border: 1px solid ${t.border};
-  border-radius: 18px;
-  padding: 20px;
-  width: min(452px, 100%);
-  max-width: 452px;
+  border: 1px solid ${t.borderStrong};
+  border-radius: 26px;
+  padding: 16px;
+  width: min(464px, 100%);
+  max-width: 464px;
   box-shadow: ${t.shadow};
-  line-height: 1.4;
+  line-height: 1.42;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   color-scheme: ${theme};
 }
 .edel-sw-root *, .edel-sw-root *::before, .edel-sw-root *::after {
   box-sizing: border-box;
   font-family: inherit;
 }
+.edel-sw-root * {
+  scrollbar-width: thin;
+  scrollbar-color: ${scrollThumb} transparent;
+}
+.edel-sw-root *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.edel-sw-root *::-webkit-scrollbar-track,
+.edel-sw-root *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.edel-sw-root *::-webkit-scrollbar-thumb {
+  background: ${scrollThumb};
+  border-radius: 999px;
+}
+
+/* Clean Top Bar */
 .edel-sw-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  padding: 2px 4px;
+  min-height: 34px;
 }
 .edel-sw-brand {
   display: inline-flex;
@@ -155,22 +180,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: block;
 }
 .edel-sw-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   color: ${t.textStrong};
-}
-.edel-sw-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: rgba(${t.tintRgb}, 0.06);
-  color: ${t.text2};
-  font-size: 11.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .edel-sw-header-right {
@@ -178,21 +191,67 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex-wrap: nowrap;
+}
+.edel-sw-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid ${t.border};
+  background: transparent;
+  color: ${t.textMuted};
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.edel-sw-slippage-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid ${t.borderStrong};
+  background: transparent;
+  color: ${t.text2};
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 150ms ${ease}, border-color 150ms ${ease}, color 150ms ${ease};
+}
+.edel-sw-slippage-trigger:hover,
+.edel-sw-slippage-trigger:focus-visible,
+.edel-sw-slippage-trigger[aria-expanded="true"] {
+  background: rgba(${t.accentRgb}, 0.1);
+  border-color: rgba(${t.accentRgb}, 0.34);
+  color: ${t.accent};
 }
 .edel-sw-wallet-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
-  padding: 0 6px 0 8px;
+  height: 28px;
+  padding: 0 6px 0 9px;
   border-radius: 999px;
   background: rgba(${t.accentRgb}, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.28);
+  border: 1px solid rgba(${t.accentRgb}, 0.28);
   color: ${t.accent};
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  max-width: 148px;
+}
+.edel-sw-wallet-pill > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .edel-sw-wallet-dot {
   width: 6px;
@@ -204,8 +263,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-wallet-disconnect {
   display: inline-grid;
   place-items: center;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -220,16 +279,16 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-wallet-disconnect:hover,
 .edel-sw-wallet-disconnect:focus-visible {
-  background: rgba(${t.tintRgb}, 0.12);
+  background: rgba(${t.tintRgb}, 0.14);
   color: ${t.textStrong};
 }
 
-/* 4-Step Progress Rail (verbatim from bridge-rail) */
+/* 4-Step Progress Rail (shown during active review, signing, and settlement) */
 .edel-sw-rail {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
-  padding: 0;
+  padding: 2px 0;
   list-style: none;
 }
 .edel-sw-rail-step {
@@ -267,7 +326,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px rgba(${t.tintRgb}, 0.16);
+  box-shadow: inset 0 0 0 1.5px rgba(${t.tintRgb}, 0.18);
   color: ${t.textMuted};
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -298,7 +357,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-weight: 600;
 }
 
-/* Send / Receive Pair (verbatim from bridge-pair & bridge-box) */
+/* Send / Receive Pair & Generous Wells */
 .edel-sw-pair {
   position: relative;
   display: grid;
@@ -311,16 +370,17 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-box {
   display: grid;
   gap: 8px;
-  padding: 14px 16px;
-  border-radius: 16px;
+  padding: 16px 18px;
+  border-radius: 20px;
   background: ${t.surfaceBg};
-  transition: box-shadow 140ms ${ease};
+  border: 1px solid ${t.border};
+  transition: border-color 150ms ${ease};
 }
 .edel-sw-box[data-pay]:focus-within {
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.45);
+  border-color: ${t.accent};
 }
-.edel-sw-box[data-invalid] {
-  box-shadow: inset 0 0 0 1px ${t.dangerLine};
+.edel-sw-box[data-invalid="true"] {
+  border-color: ${t.danger};
 }
 .edel-sw-label {
   display: flex;
@@ -329,10 +389,16 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   gap: 8px;
   min-height: 22px;
   color: ${t.textMuted};
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 400;
 }
 .edel-sw-label-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.edel-sw-label-right {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -342,23 +408,22 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  max-width: 170px;
-  padding: 0 3px 0 7px;
+  height: 22px;
+  max-width: 176px;
+  padding: 0 4px 0 8px;
   border-radius: 999px;
-  background: rgba(${t.tintRgb}, 0.06);
-  box-shadow: inset 0 0 0 1px ${t.borderStrong};
+  background: transparent;
   color: ${t.text2};
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transition: background-color 140ms ${ease}, box-shadow 140ms ${ease}, color 140ms ${ease};
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
 }
 .edel-sw-recipient-pill[data-custom="true"] {
   background: rgba(${t.accentRgb}, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.34);
-  color: ${theme === "dark" ? "#a2ffd9" : t.accent};
+  border: 1px solid rgba(${t.accentRgb}, 0.34);
+  color: ${t.accent};
 }
 .edel-sw-recipient-status {
   display: inline-flex;
@@ -373,12 +438,12 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-recipient-status[data-status="active"] {
   background: rgba(${t.accentRgb}, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.28);
+  border: 1px solid rgba(${t.accentRgb}, 0.28);
   color: ${t.success};
 }
 .edel-sw-recipient-status[data-status="missing"] {
   background: rgba(240, 190, 109, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(240, 190, 109, 0.32);
+  border: 1px solid rgba(240, 190, 109, 0.32);
   color: ${t.warning};
 }
 .edel-sw-recipient-text {
@@ -389,8 +454,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-recipient-edit-btn {
   display: inline-grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -405,32 +470,31 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-recipient-edit-btn:focus-visible,
 .edel-sw-recipient-edit-btn[aria-expanded="true"] {
   background: rgba(${t.accentRgb}, 0.18);
-  color: ${theme === "dark" ? "#a2ffd9" : t.accent};
+  color: ${t.accent};
 }
 .edel-sw-recipient-editor {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   margin-top: 2px;
-  padding: 8px 10px;
-  border-radius: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
   background: ${t.panel2};
   border: 1px solid ${t.borderStrong};
-  transition: border-color 140ms ${ease}, box-shadow 140ms ${ease};
+  transition: border-color 140ms ${ease};
 }
 .edel-sw-recipient-editor:focus-within {
-  border-color: ${theme === "dark" ? "rgba(162, 255, 217, 0.45)" : `rgba(${t.accentRgb}, 0.45)`};
-  box-shadow: 0 0 0 1px ${theme === "dark" ? "rgba(162, 255, 217, 0.18)" : `rgba(${t.accentRgb}, 0.16)`};
+  border-color: ${t.accent};
 }
 .edel-sw-recipient-editor[data-invalid="true"] {
-  border-color: ${t.dangerLine};
+  border-color: ${t.danger};
 }
 .edel-sw-recipient-input {
   width: 100%;
   min-width: 0;
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid ${t.border};
+  border-radius: 8px;
   background: ${t.surfaceBg};
   color: ${t.textStrong};
   font: inherit;
@@ -444,7 +508,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-recipient-error {
   color: ${t.danger};
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.35;
 }
 .edel-sw-recipient-actions {
@@ -457,28 +521,29 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 24px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   outline: 0;
   transition: background-color 140ms ${ease}, color 140ms ${ease};
 }
 .edel-sw-recipient-btn-reset {
-  background: rgba(${t.tintRgb}, 0.07);
+  background: ${raisedBg};
   color: ${t.text2};
+  border: 1px solid ${t.borderStrong};
 }
 .edel-sw-recipient-btn-reset:hover,
 .edel-sw-recipient-btn-reset:focus-visible {
-  background: rgba(${t.tintRgb}, 0.13);
+  background: ${t.surfaceHover};
   color: ${t.textStrong};
 }
 .edel-sw-recipient-btn-apply {
-  background: ${theme === "dark" ? "#a2ffd9" : t.buttonPrimaryBg};
+  background: ${t.buttonPrimaryBg};
   color: ${t.buttonPrimaryText};
   font-weight: 600;
 }
@@ -488,8 +553,9 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-label-meta {
   color: ${t.textMuted};
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .edel-sw-row {
   display: flex;
@@ -501,21 +567,33 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 40px;
+  width: 100%;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: ${t.textStrong};
-  font-size: 30px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
-  letter-spacing: -0.02em;
+  font-size: 34px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 500;
+  letter-spacing: -0.025em;
   outline: 0;
+  overflow: hidden;
+  overflow-y: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edel-sw-input[data-long="true"] {
+  font-size: 26px;
 }
 .edel-sw-input[data-empty="true"] {
   color: ${t.textMuted};
+}
+.edel-sw-input[data-invalid="true"] {
+  color: ${t.danger};
 }
 .edel-sw-input::placeholder {
   color: ${t.textMuted};
@@ -525,7 +603,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 17px;
+  min-height: 20px;
   color: ${t.textMuted};
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -540,11 +618,17 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   white-space: nowrap;
 }
 .edel-sw-box-sub-sep {
-  opacity: 0.6;
+  opacity: 0.5;
 }
 .edel-sw-usd-value {
-  color: ${t.text2};
+  color: ${t.textMuted};
   font-variant-numeric: tabular-nums;
+}
+.edel-sw-token-name {
+  color: ${t.textMuted};
+  opacity: 0.78;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .edel-sw-balance-wrap {
   display: inline-flex;
@@ -560,21 +644,21 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   transition: color 140ms ${ease};
 }
 .edel-sw-balance[data-insufficient="true"] {
-  color: #ff6b7a;
+  color: ${theme === "dark" ? "#ff6b7a" : t.danger};
   font-weight: 500;
 }
 .edel-sw-max-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 18px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 8px;
   border: 0;
   border-radius: 999px;
   background: rgba(${t.accentRgb}, 0.12);
   color: ${t.accent};
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
   cursor: pointer;
@@ -586,7 +670,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   background: rgba(${t.accentRgb}, 0.22);
 }
 
-/* Overlapping Center Flip Button (verbatim from bridge-pair__arrow) */
+/* Crisp Circular Flip Button Centered on the Seam */
 .edel-sw-flip {
   position: absolute;
   top: 50%;
@@ -594,36 +678,31 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   z-index: 3;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   padding: 0;
-  border: 4px solid ${t.cardBg};
-  border-radius: 11px;
-  background:
-    linear-gradient(${t.surfaceHover}, ${t.surfaceHover}) padding-box,
-    ${t.cardBg} padding-box;
-  color: ${t.text};
+  border: 1px solid ${t.borderStrong};
+  outline: 4px solid ${t.cardBg};
+  border-radius: 50%;
+  background: ${raisedBg};
+  color: ${t.accent};
   cursor: pointer;
-  outline: 0;
-  box-sizing: content-box;
   transform: translate(-50%, -50%);
-  transition: background-color 140ms ${ease}, color 140ms ${ease}, box-shadow 140ms ${ease};
+  transition: background-color 150ms ${ease}, border-color 150ms ${ease}, color 150ms ${ease};
 }
 .edel-sw-flip:hover {
-  background:
-    linear-gradient(${t.surface4}, ${t.surface4}) padding-box,
-    ${t.cardBg} padding-box;
-  color: ${t.accent};
+  background: ${t.surfaceHover};
+  border-color: rgba(${t.accentRgb}, 0.42);
 }
 .edel-sw-flip:focus-visible {
-  box-shadow: 0 0 0 1.5px rgba(${t.accentRgb}, 0.55);
+  box-shadow: 0 0 0 2px rgba(${t.accentRgb}, 0.55);
 }
 .edel-sw-flip-icon {
   display: block;
   transition: transform 220ms ${ease};
 }
 
-/* Token Pill Trigger & Canton Mini-Badge (verbatim from bridge-token-button & bridge-on-chain) */
+/* Rounded Pill Token Selector & Canton Mini-Badge */
 .edel-sw-token-picker {
   flex: none;
 }
@@ -632,27 +711,28 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 38px;
-  padding: 0 10px 0 7px;
-  border: 0;
+  height: 42px;
+  padding: 0 12px 0 8px;
+  border: 1px solid ${t.borderStrong};
   border-radius: 999px;
-  background: ${t.surfaceHover};
+  background: ${raisedBg};
   color: ${t.textStrong};
   font: inherit;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   cursor: pointer;
   outline: 0;
   white-space: nowrap;
-  transition: background-color 140ms ${ease}, box-shadow 140ms ${ease};
+  transition: background-color 140ms ${ease}, border-color 140ms ${ease};
 }
 .edel-sw-token-trigger:hover {
-  background: ${t.surface4};
+  background: ${t.surfaceHover};
+  border-color: rgba(${t.accentRgb}, 0.35);
 }
 .edel-sw-token-trigger:focus-visible,
 .edel-sw-token-trigger[aria-expanded="true"] {
-  background: ${t.surface4};
-  box-shadow: inset 0 0 0 1.5px rgba(${t.accentRgb}, 0.55);
+  background: ${t.surfaceHover};
+  border-color: ${t.accent};
 }
 .edel-sw-on-chain {
   position: relative;
@@ -688,7 +768,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   transform: rotate(180deg);
 }
 
-/* Searchable Token Dropdown (verbatim from bridge-select) */
+/* Mobile-Safe Searchable Token Dropdown */
 @keyframes edel-sw-select-in {
   from {
     opacity: 0;
@@ -700,28 +780,38 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   top: calc(100% + 6px);
   right: 0;
   left: 0;
-  z-index: 20;
+  z-index: 24;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 340px;
+  gap: 6px;
+  max-height: min(310px, 52dvh);
+  max-width: 100%;
   overflow: hidden;
-  padding: 6px;
-  border-radius: 14px;
+  padding: 8px;
+  border-radius: 18px;
   background: ${t.panel2};
-  box-shadow: ${t.shadowPop}, inset 0 0 0 1px rgba(${t.tintRgb}, 0.08);
+  border: 1px solid ${t.borderStrong};
+  box-shadow: ${t.shadowPop};
   animation: edel-sw-select-in 160ms ${ease} both;
+}
+.edel-sw-token-menu[data-placement="up"] {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 .edel-sw-token-search {
   display: flex;
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 38px;
-  padding: 0 10px;
-  border-radius: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
   background: ${t.surfaceBg};
+  border: 1px solid ${t.border};
   color: ${t.textMuted};
+}
+.edel-sw-token-search:focus-within {
+  border-color: ${t.accent};
 }
 .edel-sw-token-search input {
   flex: 1;
@@ -730,7 +820,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   background: transparent;
   color: ${t.textStrong};
   font: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
   outline: 0;
 }
 .edel-sw-token-search input::placeholder {
@@ -742,7 +832,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   flex-direction: column;
   gap: 2px;
   min-height: 0;
-  max-height: 264px;
+  max-height: min(236px, 38dvh);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -754,10 +844,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 52px;
+  min-height: 50px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -771,7 +861,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   background: ${t.surfaceHover};
 }
 .edel-sw-token-option[aria-selected="true"] {
-  background: ${t.surfaceBg};
+  background: rgba(${t.accentRgb}, 0.08);
 }
 .edel-sw-token-option-text {
   display: grid;
@@ -780,7 +870,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-token-option-text strong {
   color: ${t.textStrong};
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 .edel-sw-token-option-text span {
@@ -791,7 +881,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   white-space: nowrap;
 }
 .edel-sw-token-option-aside {
-  color: ${t.text2};
+  color: ${t.textMuted};
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -808,25 +898,67 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   text-align: center;
 }
 
-/* Max Slippage Presets (verbatim from bridge-preset) */
+/* Sleek Slippage Popover Panel */
 .edel-sw-slippage {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+  left: 16px;
+  z-index: 26;
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  box-shadow: inset 0 0 0 1px rgba(${t.tintRgb}, 0.08);
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: ${t.panel2};
+  border: 1px solid ${t.borderStrong};
+  box-shadow: ${t.shadowPop};
+  animation: edel-sw-select-in 150ms ${ease} both;
 }
 .edel-sw-slippage-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12.5px;
-  color: ${t.textMuted};
+  gap: 8px;
+  font-size: 13px;
+  color: ${t.text2};
+}
+.edel-sw-slippage-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .edel-sw-slippage-header strong {
-  color: ${t.text};
-  font-weight: 500;
+  color: ${t.textStrong};
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+.edel-sw-slippage-close {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: ${t.textMuted};
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-slippage-close:hover,
+.edel-sw-slippage-close:focus-visible {
+  background: ${t.surfaceHover};
+  color: ${t.textStrong};
+}
+.edel-sw-slippage-desc {
+  margin: 0;
+  font-size: 12px;
+  color: ${t.textMuted};
+  line-height: 1.4;
 }
 .edel-sw-slippage-pills {
   display: flex;
@@ -838,46 +970,48 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-pill {
   flex: 1;
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid ${t.borderStrong};
   border-radius: 999px;
-  background: rgba(${t.tintRgb}, 0.06);
+  background: ${t.surfaceBg};
   color: ${t.text2};
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   cursor: pointer;
   outline: 0;
   text-align: center;
-  transition: background-color 140ms ${ease}, color 140ms ${ease};
+  transition: background-color 140ms ${ease}, border-color 140ms ${ease}, color 140ms ${ease};
 }
 .edel-sw-pill:hover {
-  background: ${t.surface4};
+  background: ${t.surfaceHover};
   color: ${t.textStrong};
 }
 .edel-sw-pill:focus-visible {
-  box-shadow: inset 0 0 0 1.5px rgba(${t.accentRgb}, 0.55);
+  border-color: ${t.accent};
 }
 .edel-sw-pill[data-active="true"] {
   background: rgba(${t.accentRgb}, 0.14);
+  border-color: rgba(${t.accentRgb}, 0.36);
   color: ${t.accent};
 }
 .edel-sw-custom-wrap {
   display: flex;
   align-items: center;
-  flex: 1.25;
-  height: 28px;
-  background: rgba(${t.tintRgb}, 0.06);
+  flex: 1.3;
+  height: 34px;
+  background: ${t.surfaceBg};
+  border: 1px solid ${t.borderStrong};
   border-radius: 999px;
-  padding: 0 10px;
-  transition: box-shadow 140ms ${ease}, background-color 140ms ${ease};
+  padding: 0 12px;
+  transition: border-color 140ms ${ease}, background-color 140ms ${ease};
 }
 .edel-sw-custom-wrap:focus-within,
 .edel-sw-custom-wrap[data-active="true"] {
-  background: rgba(${t.accentRgb}, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.45);
+  background: rgba(${t.accentRgb}, 0.08);
+  border-color: ${t.accent};
 }
 .edel-sw-custom-input {
   width: 100%;
@@ -885,7 +1019,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   border: 0;
   outline: 0;
   color: ${t.textStrong};
-  font-size: 12px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   min-width: 0;
@@ -894,51 +1028,55 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   color: ${t.textMuted};
 }
 .edel-sw-custom-suffix {
-  font-size: 11.5px;
+  font-size: 12px;
   color: ${t.textMuted};
   margin-left: 2px;
 }
 
-/* Collapsible Quote Summary Bar & Details Panel */
-.edel-sw-quote {
+/* Clean Quote Summary & Accordion */
+.edel-sw-quote,
+.edel-sw-quote-empty {
   display: grid;
-  border-radius: 14px;
-  box-shadow: inset 0 0 0 1px rgba(${t.tintRgb}, 0.08);
-  overflow: hidden;
-  font-size: 12.5px;
+  gap: 0;
+  padding: 2px 10px 4px;
+  font-size: 13px;
 }
 .edel-sw-quote-toggle {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-height: 40px;
-  padding: 10px 12px 12px;
+  padding: 6px 0 10px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: ${t.text};
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
   outline: 0;
-  transition: background-color 140ms ${ease};
+  transition: color 140ms ${ease};
 }
-.edel-sw-quote-toggle:hover {
-  background: ${t.surfaceBg};
+.edel-sw-quote-toggle:disabled {
+  cursor: default;
+}
+.edel-sw-quote-toggle:hover:not(:disabled) .edel-sw-quote-details-label {
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .edel-sw-quote-toggle:focus-visible {
-  background: ${t.surfaceBg};
-  box-shadow: inset 0 0 0 1.5px rgba(${t.accentRgb}, 0.55);
+  box-shadow: 0 0 0 1.5px rgba(${t.accentRgb}, 0.55);
 }
 .edel-sw-quote-rate {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: ${t.text};
+  color: ${t.textStrong};
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -947,6 +1085,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   flex: none;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
   color: ${t.textMuted};
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -956,26 +1095,33 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: ${t.text2};
+  color: ${t.textMuted};
 }
 .edel-sw-gas-icon {
   display: block;
   flex-shrink: 0;
   color: ${t.textMuted};
 }
+.edel-sw-quote-details-label {
+  color: ${t.accent};
+  font-weight: 500;
+  font-size: 12.5px;
+}
 .edel-sw-quote-ttl {
   display: inline-flex;
   align-items: center;
   height: 20px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 999px;
-  background: rgba(${t.tintRgb}, 0.06);
+  background: ${raisedBg};
+  border: 1px solid ${t.border};
   color: ${t.text2};
   font-size: 11px;
   font-weight: 500;
 }
 .edel-sw-quote-ttl[data-expired="true"] {
   background: ${t.dangerSoft};
+  border-color: ${t.dangerLine};
   color: ${t.danger};
 }
 @keyframes edel-sw-live-pulse {
@@ -1012,8 +1158,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-quote-chevron {
   display: block;
   flex-shrink: 0;
-  color: ${t.textMuted};
-  transition: transform 160ms ${ease};
+  color: ${t.accent};
+  transition: transform 180ms ${ease};
 }
 .edel-sw-quote-toggle[aria-expanded="true"] .edel-sw-quote-chevron {
   transform: rotate(180deg);
@@ -1024,9 +1170,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   right: 0;
   bottom: 0;
   display: block;
-  height: 2.5px;
+  height: 2px;
   width: 100%;
-  background: rgba(${t.tintRgb}, 0.1);
+  background: rgba(${t.tintRgb}, 0.09);
+  border-radius: 999px;
   overflow: hidden;
   pointer-events: none;
 }
@@ -1039,8 +1186,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-fees {
   display: grid;
   gap: 0;
-  padding: 10px 12px;
-  border-top: 1px solid rgba(${t.tintRgb}, 0.06);
+  margin: 6px 0 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid ${t.border};
   background: ${t.surfaceBg};
   font-size: 12.5px;
 }
@@ -1050,7 +1199,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 0;
-  border-top: 1px solid rgba(${t.tintRgb}, 0.06);
+  border-top: 1px solid ${t.border};
   color: ${t.textMuted};
   line-height: 18px;
 }
@@ -1062,37 +1211,64 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   padding-bottom: 0;
 }
 .edel-sw-fee-line strong {
-  color: ${t.text};
+  color: ${t.text2};
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
 }
-.edel-sw-fee-note {
-  padding: 0 0 6px;
-  color: ${t.accent};
-  font-size: 11px;
-  line-height: 15px;
+.edel-sw-quote-totals {
+  display: grid;
+  gap: 8px;
+  padding-top: 11px;
+  border-top: 1px solid ${t.borderStrong};
 }
-.edel-sw-quote-preapproval-note {
-  padding: 6px 12px 8px;
-  border-top: 1px solid rgba(${t.tintRgb}, 0.06);
-  background: rgba(${t.accentRgb}, 0.05);
+.edel-sw-total-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 19px;
+  color: ${t.textMuted};
+}
+.edel-sw-total-row strong {
+  color: ${t.text2};
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.edel-sw-total-row[data-emphasis="true"] strong {
+  color: ${t.textStrong};
+  font-weight: 600;
+}
+.edel-sw-fee-note {
+  padding: 2px 0 6px;
   color: ${t.accent};
   font-size: 11.5px;
   line-height: 15px;
+}
+.edel-sw-quote-preapproval-note {
+  margin: 6px 0 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(${t.accentRgb}, 0.2);
+  background: rgba(${t.accentRgb}, 0.06);
+  color: ${t.accent};
+  font-size: 12px;
+  line-height: 16px;
 }
 .edel-sw-warning {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 11px 14px;
+  border-radius: 16px;
   background: rgba(240, 190, 109, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(240, 190, 109, 0.3);
+  border: 1px solid rgba(240, 190, 109, 0.3);
   color: ${t.warning};
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 12.5px;
+  line-height: 18px;
 }
 
 /* Single-line Order Status Caption */
@@ -1101,23 +1277,23 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
   background: ${t.surfaceBg};
-  box-shadow: inset 0 0 0 1px rgba(${t.tintRgb}, 0.08);
+  border: 1px solid ${t.border};
   color: ${t.text2};
-  font-size: 12px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  line-height: 16px;
+  line-height: 17px;
 }
 .edel-sw-status-caption[data-tone="success"] {
   background: rgba(${t.accentRgb}, 0.09);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.28);
+  border-color: rgba(${t.accentRgb}, 0.28);
   color: ${t.accent};
 }
 .edel-sw-status-caption[data-tone="danger"] {
   background: ${t.dangerSoft};
-  box-shadow: inset 0 0 0 1px ${t.dangerLine};
+  border-color: ${t.dangerLine};
   color: ${t.danger};
 }
 .edel-sw-status-caption strong {
@@ -1126,24 +1302,25 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   white-space: nowrap;
 }
 
-/* Primary Mint CTA Button (verbatim from bridge-cta & alpine-forest-2) */
+/* Full-Width Pill Primary CTA Button */
 .edel-sw-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  min-height: 46px;
-  padding: 0 16px;
-  border-radius: 12px;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: 999px;
   border: 0;
   background: ${t.buttonPrimaryBg};
   color: ${t.buttonPrimaryText};
-  font-size: 14.5px;
+  font-size: 16px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   cursor: pointer;
   outline: 0;
-  transition: background-color 140ms ${ease}, color 140ms ${ease}, box-shadow 140ms ${ease};
+  transition: background-color 150ms ${ease}, color 150ms ${ease}, transform 120ms ${ease};
 }
 .edel-sw-cta-icon {
   display: block;
@@ -1152,16 +1329,42 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-cta:hover:not(:disabled) {
   background: ${t.buttonPrimaryHover};
 }
+.edel-sw-cta:active:not(:disabled) {
+  transform: scale(0.99);
+}
 .edel-sw-cta:focus-visible {
-  box-shadow: 0 0 0 2px rgba(${t.accentRgb}, 0.45);
+  box-shadow: 0 0 0 2.5px rgba(${t.accentRgb}, 0.45);
 }
 .edel-sw-cta:disabled {
   background: ${t.buttonDisabledBg};
   color: ${t.buttonDisabledText};
   cursor: not-allowed;
 }
+.edel-sw-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid ${t.borderStrong};
+  background: transparent;
+  color: ${t.text2};
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: 0;
+  transition: background-color 140ms ${ease}, color 140ms ${ease};
+}
+.edel-sw-ghost-btn:hover,
+.edel-sw-ghost-btn:focus-visible {
+  background: ${t.surfaceHover};
+  color: ${t.textStrong};
+}
 
-/* Inline Connect Wallet Sheet (Across / Squid Router style) */
+/* Inline Connect Wallet Sheet */
 @keyframes edel-sw-sheet-in {
   from {
     opacity: 0;
@@ -1176,7 +1379,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: flex-end;
   justify-content: center;
   padding: 12px;
-  border-radius: 18px;
+  border-radius: 26px;
   background: ${backdropBg};
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -1186,7 +1389,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   inset: 0;
   padding: 0;
   border: 0;
-  border-radius: 18px;
+  border-radius: 26px;
   background: transparent;
   cursor: default;
 }
@@ -1196,10 +1399,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   width: 100%;
   display: grid;
   gap: 10px;
-  padding: 16px;
-  border-radius: 16px;
+  padding: 18px;
+  border-radius: 22px;
   background: ${t.panel2};
-  box-shadow: ${t.shadowPop}, inset 0 0 0 1px ${t.borderStrong};
+  border: 1px solid ${t.borderStrong};
+  box-shadow: ${t.shadowPop};
   animation: edel-sw-sheet-in 180ms ${ease} both;
 }
 .edel-sw-wallet-sheet-header {
@@ -1209,7 +1413,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   gap: 10px;
 }
 .edel-sw-wallet-sheet-title {
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: ${t.textStrong};
@@ -1217,12 +1421,12 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-wallet-sheet-close {
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
-  background: rgba(${t.tintRgb}, 0.06);
+  border-radius: 999px;
+  background: ${t.surfaceBg};
   color: ${t.text2};
   font: inherit;
   font-size: 16px;
@@ -1233,17 +1437,17 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-wallet-sheet-close:hover,
 .edel-sw-wallet-sheet-close:focus-visible {
-  background: ${t.surface4};
+  background: ${t.surfaceHover};
   color: ${t.textStrong};
 }
 .edel-sw-wallet-sheet-desc {
   color: ${t.textMuted};
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 12.5px;
+  line-height: 17px;
 }
 .edel-sw-wallet-list {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .edel-sw-wallet-option {
   display: grid;
@@ -1251,22 +1455,21 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 12px;
+  padding: 12px 14px;
+  border: 1px solid ${t.border};
+  border-radius: 16px;
   background: ${t.surfaceBg};
-  box-shadow: inset 0 0 0 1px ${t.border};
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
   outline: 0;
-  transition: background-color 140ms ${ease}, box-shadow 140ms ${ease};
+  transition: background-color 140ms ${ease}, border-color 140ms ${ease};
 }
 .edel-sw-wallet-option:hover:not(:disabled),
 .edel-sw-wallet-option:focus-visible:not(:disabled) {
   background: ${t.surfaceHover};
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.42);
+  border-color: rgba(${t.accentRgb}, 0.42);
 }
 .edel-sw-wallet-option:disabled {
   opacity: 0.65;
@@ -1280,7 +1483,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   border-radius: 10px;
   overflow: hidden;
   background: rgba(${t.accentRgb}, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.24);
+  border: 1px solid rgba(${t.accentRgb}, 0.24);
   color: ${t.accent};
   flex-shrink: 0;
 }
@@ -1297,7 +1500,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-wallet-option-text strong {
   color: ${t.textStrong};
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 18px;
 }
@@ -1318,16 +1521,16 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   white-space: nowrap;
 }
 
-/* Error Notice (verbatim from bridge-notice[data-tone="error"]) */
+/* Error Notice */
 .edel-sw-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 11px 14px;
+  border-radius: 16px;
   background: ${t.dangerSoft};
-  box-shadow: inset 0 0 0 1px ${t.dangerLine};
+  border: 1px solid ${t.dangerLine};
   font-size: 12.5px;
   line-height: 18px;
   color: ${t.danger};
@@ -1349,15 +1552,14 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(${t.accentRgb}, 0.32);
   border-radius: 999px;
   background: rgba(${t.accentRgb}, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.32);
   color: ${t.accent};
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   outline: 0;
@@ -1366,8 +1568,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-error-action-full {
   width: 100%;
-  height: 32px;
-  border-radius: 10px;
+  height: 36px;
+  border-radius: 999px;
 }
 .edel-sw-error-action:hover,
 .edel-sw-error-action:focus-visible {
@@ -1511,7 +1713,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-progress-title,
 .edel-sw-settled-title {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.015em;
   color: ${t.textStrong};
@@ -1527,33 +1729,33 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 11px;
   border-radius: 999px;
   background: rgba(${t.accentRgb}, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(${t.accentRgb}, 0.24);
+  border: 1px solid rgba(${t.accentRgb}, 0.24);
   color: ${t.accent};
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .edel-sw-checklist {
   width: 100%;
   margin: 0;
-  padding: 12px 14px;
+  padding: 14px 16px;
   list-style: none;
   display: grid;
   gap: 10px;
-  border-radius: 14px;
+  border-radius: 18px;
   background: ${t.surfaceBg};
-  box-shadow: inset 0 0 0 1px ${t.border};
+  border: 1px solid ${t.border};
   text-align: left;
 }
 .edel-sw-check-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.35;
   color: ${t.textMuted};
 }
@@ -1643,11 +1845,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   width: 100%;
   display: grid;
   gap: 0;
-  padding: 12px 14px;
-  border-radius: 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
   background: ${t.surfaceBg};
-  box-shadow: inset 0 0 0 1px ${t.border};
-  font-size: 12.5px;
+  border: 1px solid ${t.border};
+  font-size: 13px;
   text-align: left;
 }
 .edel-sw-receipt-row {
@@ -1656,7 +1858,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   justify-content: space-between;
   gap: 12px;
   padding: 7px 0;
-  border-top: 1px solid rgba(${t.tintRgb}, 0.06);
+  border-top: 1px solid ${t.border};
   color: ${t.textMuted};
 }
 .edel-sw-receipt-row:first-child {
@@ -1693,11 +1895,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border: 0;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid ${t.borderStrong};
   border-radius: 999px;
-  background: rgba(${t.tintRgb}, 0.08);
+  background: ${raisedBg};
   color: ${t.text2};
   font: inherit;
   font-size: 11px;
@@ -1707,13 +1909,54 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   transition: background-color 140ms ${ease}, color 140ms ${ease};
 }
 .edel-sw-copy-btn:hover,
-.edel-sw-copy-btn:focus-visible {
-  background: rgba(${t.accentRgb}, 0.16);
-  color: ${t.accent};
-}
+.edel-sw-copy-btn:focus-visible,
 .edel-sw-copy-btn[data-copied="true"] {
   background: rgba(${t.accentRgb}, 0.16);
+  border-color: rgba(${t.accentRgb}, 0.34);
   color: ${t.accent};
+}
+
+@media (max-width: 480px) {
+  .edel-sw-root {
+    padding: 12px;
+    border-radius: 22px;
+    gap: 10px;
+  }
+  .edel-sw-box {
+    padding: 14px 14px;
+    border-radius: 18px;
+  }
+  .edel-sw-input {
+    font-size: 28px;
+    height: 38px;
+  }
+  .edel-sw-input[data-long="true"] {
+    font-size: 22px;
+  }
+  .edel-sw-token-trigger {
+    height: 38px;
+    font-size: 14px;
+    padding: 0 10px 0 7px;
+  }
+  .edel-sw-token-menu {
+    max-height: min(260px, 46dvh);
+  }
+  .edel-sw-token-list {
+    max-height: min(192px, 34dvh);
+  }
+  .edel-sw-slippage {
+    left: 12px;
+    right: 12px;
+    top: 52px;
+  }
+  .edel-sw-quote-toggle {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .edel-sw-cta {
+    min-height: 48px;
+    font-size: 15px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1724,7 +1967,9 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   .edel-sw-orbital-ring-inner,
   .edel-sw-check-pulse,
   .edel-sw-success-glow,
-  .edel-sw-live-dot {
+  .edel-sw-live-dot,
+  .edel-sw-token-menu,
+  .edel-sw-slippage {
     animation: none;
   }
   .edel-sw-success-circle,

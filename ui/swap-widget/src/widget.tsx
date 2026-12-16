@@ -4,34 +4,58 @@ import {
   DEFAULT_QUOTE_TTL_SECONDS,
   EdelClient,
   type EdelNetwork,
+  type EstimateSwapUsdOptions,
+  type EstimateSwapUsdRequest,
+  type ExtractSpotUsdPricesOptions,
+  estimateSwapUsdAmounts,
+  extractSpotUsdPrices,
   floorAmountToLotSize,
   floorMaxAmountForPair,
   formatApproximateUsd,
   formatMinimumNetworkFeeError,
   formatSwapQuoteError,
+  formatTotalSwapFees,
+  isUsdQuoteSymbol,
   isUsdStablecoin,
   MAX_SLIPPAGE_BPS,
   type MarketSummary,
   MIN_SLIPPAGE_BPS,
+  resolveSpotTickersUrl,
+  type SpotTickerLike,
+  type SwapFeeCurrencyTotal,
+  type SwapFeeSummary,
   type SwapOrder,
   type SwapOrderStatus,
   type SwapPair,
   type SwapQuote,
+  type SwapUsdEstimates,
+  summarizeSwapFees,
   type ValidateSwapAmountOptions,
   validateSwapAmountForPair,
 } from "@edel-finance/sdk";
 
 export {
+  type EstimateSwapUsdOptions,
+  type EstimateSwapUsdRequest,
+  type ExtractSpotUsdPricesOptions,
+  estimateSwapUsdAmounts,
+  extractSpotUsdPrices,
   floorAmountToLotSize,
   floorMaxAmountForPair,
   formatApproximateUsd,
   formatMinimumNetworkFeeError,
   formatSwapQuoteError,
+  formatTotalSwapFees,
+  type SpotTickerLike,
+  type SwapFeeCurrencyTotal,
+  type SwapFeeSummary,
+  type SwapUsdEstimates,
+  summarizeSwapFees,
   type ValidateSwapAmountOptions,
   validateSwapAmountForPair,
 };
 
-import type { CSSProperties } from "react";
+import type { CSSProperties, RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EdelBrandMark,
@@ -248,6 +272,10 @@ export interface EdelSwapWidgetProps {
   ctaLabel?: string;
   /** Custom label for the disconnected Connect Wallet CTA button. Defaults to "Connect Wallet". */
   connectLabel?: string;
+  /** Preferred custom label for the disconnected Connect Wallet CTA button (standalone shell parity). */
+  connectWalletLabel?: string;
+  /** Optional custom URL for spot USD ticker bootstrap (defaults to `${client.baseUrl}/v2/spot/tickers`). */
+  spotPricesUrl?: string;
   /** Optional custom wallet adapter (defaults to built-in Supanova connector). */
   walletAdapter?: SwapWidgetWalletAdapter;
   /** Optional list of wallet adapters shown in the inline Connect Wallet sheet. */
@@ -262,6 +290,8 @@ export interface EdelSwapWidgetProps {
   connectedPartyId?: string;
   /** Optional host-controlled counter; increment to refresh wallet balances in place without remounting the widget. */
   balanceRefreshTrigger?: number;
+  /** When provided, clicking Connect Wallet delegates to the host app's wallet modal instead of opening the inline sheet. */
+  onRequestConnect?: () => void;
   /** Callback fired when the built-in wallet connects. */
   onWalletConnect?: (account: SwapWidgetWalletAccount) => void;
   /** Callback fired when the wallet disconnects. */
@@ -282,6 +312,14 @@ export interface EdelSwapWidgetProps {
   onSwapComplete?: (order: SwapOrder) => void;
   /** Callback fired when an order is submitted via POST /v2/swaps/orders/:swapId/submit. */
   onOrderSubmitted?: (order: SwapOrder) => void;
+  /** Callback fired whenever an order is created, submitted, recovered, or transitions status (for host history persistence). */
+  onOrderRecorded?: (order: SwapOrder) => void;
+  /** Callback fired when the user clicks "View receipt" on an active or settled swap order. */
+  onViewReceipt?: (swapId: string) => void;
+  /** Callback fired when the user reverses the send and receive assets. */
+  onPairReversed?: (nextFrom: string, nextTo: string) => void;
+  /** Callback fired right before prompting the connected wallet to sign a swap transfer. */
+  onSigningPrompt?: () => void;
   /** Callback fired on quote or execution errors. */
   onError?: (error: Error) => void;
   /** Additional inline styles applied to the root container. */
@@ -945,8 +983,23 @@ export function extractLiveMidPriceFromFrame(
 }
 
 /**
+ * Resolve the asset symbol in which a quote's fee amounts (Edel RFQ fee,
+ * integrator markup, and network fee) are denominated. Prefers
+ * `quote.fees.feeAsset`, then `quote.fees.networkFeeAsset`, falling back to
+ * `quote.toAsset` only when both are absent.
+ */
+export function resolveQuoteFeeAsset(quote: SwapQuote): string {
+  const feeAsset = quote.fees.feeAsset?.trim();
+  if (feeAsset) return feeAsset;
+  const networkFeeAsset = quote.fees.networkFeeAsset?.trim();
+  if (networkFeeAsset) return networkFeeAsset;
+  return quote.toAsset;
+}
+
+/**
  * Recalculate a browsing `SwapQuote` in place when a live WebSocket price tick arrives,
- * deducting RFQ fee, integrator fee, and network fee accurately.
+ * deducting RFQ fee, integrator fee, and network fee accurately while keeping displayed
+ * fee amounts denominated in `feeAsset`.
  */
 export function recalculateQuoteWithLiveRate(
   quote: SwapQuote,
@@ -960,25 +1013,29 @@ export function recalculateQuoteWithLiveRate(
   }
 
   const grossOut = fromNum * liveRate;
-  const edelRfqFeeNum =
+  const edelRfqFeeInToAsset =
     quote.fees.edelRfqFeeBps > 0 ? grossOut * (quote.fees.edelRfqFeeBps / 10_000) : 0;
-  const integratorFeeNum =
+  const integratorFeeInToAsset =
     quote.fees.integratorFeeBps > 0 ? grossOut * (quote.fees.integratorFeeBps / 10_000) : 0;
 
   const rawNetworkFee = Number(quote.fees.networkFeeAmount);
-  const networkFeeAsset = quote.fees.networkFeeAsset?.trim().toUpperCase() ?? "";
+  const feeAssetUpper = resolveQuoteFeeAsset(quote).trim().toUpperCase();
+  const networkFeeAssetUpper = (quote.fees.networkFeeAsset?.trim() || feeAssetUpper).toUpperCase();
   const toAssetUpper = quote.toAsset.trim().toUpperCase();
   const fromAssetUpper = quote.fromAsset.trim().toUpperCase();
   let networkFeeInToAsset = 0;
   if (Number.isFinite(rawNetworkFee) && rawNetworkFee > 0) {
-    if (networkFeeAsset === toAssetUpper) {
+    if (networkFeeAssetUpper === toAssetUpper) {
       networkFeeInToAsset = rawNetworkFee;
-    } else if (networkFeeAsset === fromAssetUpper) {
+    } else if (networkFeeAssetUpper === fromAssetUpper) {
       networkFeeInToAsset = rawNetworkFee * liveRate;
     }
   }
 
-  const netOut = Math.max(0, grossOut - edelRfqFeeNum - integratorFeeNum - networkFeeInToAsset);
+  const netOut = Math.max(
+    0,
+    grossOut - edelRfqFeeInToAsset - integratorFeeInToAsset - networkFeeInToAsset,
+  );
   const minReceivedNum = netOut * (1 - maxSlippageBps / 10_000);
 
   const prevMinReceived = Number(quote.minReceived);
@@ -995,12 +1052,27 @@ export function recalculateQuoteWithLiveRate(
     }
   }
 
-  const edelRfqFeeAmount =
-    quote.fees.edelRfqFeeBps > 0 ? formatLiveDecimal(edelRfqFeeNum) : quote.fees.edelRfqFeeAmount;
-  const integratorFeeAmount =
-    quote.fees.integratorFeeBps > 0
-      ? formatLiveDecimal(integratorFeeNum)
-      : quote.fees.integratorFeeAmount;
+  // Keep Edel RFQ fee and integrator markup denominated in feeAsset:
+  // scale against grossOut when feeAsset is toAsset, against fromNum when
+  // feeAsset is fromAsset, and preserve server-quoted amounts for multi-hop
+  // swaps whose feeAsset (e.g. USDCx) is neither leg endpoint.
+  let edelRfqFeeAmount = quote.fees.edelRfqFeeAmount;
+  let integratorFeeAmount = quote.fees.integratorFeeAmount;
+  if (feeAssetUpper === toAssetUpper) {
+    if (quote.fees.edelRfqFeeBps > 0) {
+      edelRfqFeeAmount = formatLiveDecimal(edelRfqFeeInToAsset);
+    }
+    if (quote.fees.integratorFeeBps > 0) {
+      integratorFeeAmount = formatLiveDecimal(integratorFeeInToAsset);
+    }
+  } else if (feeAssetUpper === fromAssetUpper) {
+    if (quote.fees.edelRfqFeeBps > 0) {
+      edelRfqFeeAmount = formatLiveDecimal(fromNum * (quote.fees.edelRfqFeeBps / 10_000));
+    }
+    if (quote.fees.integratorFeeBps > 0) {
+      integratorFeeAmount = formatLiveDecimal(fromNum * (quote.fees.integratorFeeBps / 10_000));
+    }
+  }
 
   return {
     ...quote,
@@ -1084,6 +1156,7 @@ interface TokenDropdownProps {
   onSelect: (next: string) => void;
   onClose: () => void;
   testId: string;
+  placement?: "down" | "up";
 }
 
 function TokenDropdown({
@@ -1095,6 +1168,7 @@ function TokenDropdown({
   onSelect,
   onClose,
   testId,
+  placement = "down",
 }: TokenDropdownProps) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -1109,7 +1183,13 @@ function TokenDropdown({
   );
 
   return (
-    <div className="edel-sw-token-menu" role="listbox" aria-label={ariaLabel} data-testid={testId}>
+    <div
+      className="edel-sw-token-menu"
+      role="listbox"
+      aria-label={ariaLabel}
+      data-testid={testId}
+      data-placement={placement}
+    >
       <div className="edel-sw-token-search">
         <svg
           width="15"
@@ -1450,6 +1530,385 @@ function WalletIcon({
   );
 }
 
+function formatCompactSlippagePercent(bps: number): string {
+  const pct = Number((bps / 100).toFixed(2));
+  return `${pct}%`;
+}
+
+function SlidersIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M4 7H20M4 17H20" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <circle
+        cx="9"
+        cy="7"
+        r="2.2"
+        fill="var(--edel-sw-card-bg)"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      <circle
+        cx="15"
+        cy="17"
+        r="2.2"
+        fill="var(--edel-sw-card-bg)"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+    </svg>
+  );
+}
+
+interface SlippagePopoverProps {
+  maxSlippageBps: number;
+  customMode: boolean;
+  customSlippageInput: string;
+  onSelectPreset: (bps: number) => void;
+  onCustomChange: (raw: string) => void;
+  onFocusCustom: () => void;
+  onClose: () => void;
+  popoverRef: RefObject<HTMLDivElement | null>;
+}
+
+function SlippagePopover({
+  maxSlippageBps,
+  customMode,
+  customSlippageInput,
+  onSelectPreset,
+  onCustomChange,
+  onFocusCustom,
+  onClose,
+  popoverRef,
+}: SlippagePopoverProps) {
+  return (
+    <div
+      ref={popoverRef}
+      className="edel-sw-slippage"
+      role="dialog"
+      aria-label="Slippage settings"
+      data-testid="slippage-selector"
+    >
+      <div className="edel-sw-slippage-header">
+        <span>Max slippage</span>
+        <span className="edel-sw-slippage-header-right">
+          <strong>{formatBps(maxSlippageBps)}</strong>
+          <button
+            type="button"
+            className="edel-sw-slippage-close"
+            aria-label="Close slippage settings"
+            data-testid="slippage-close"
+            onClick={onClose}
+          >
+            &times;
+          </button>
+        </span>
+      </div>
+      <p className="edel-sw-slippage-desc">
+        Set how much the price can move before the swap is cancelled.
+      </p>
+      <fieldset className="edel-sw-slippage-pills" aria-label="Max slippage presets">
+        {SLIPPAGE_PRESETS_BPS.map((bps) => {
+          const isActive = !customMode && maxSlippageBps === bps;
+          return (
+            <button
+              key={bps}
+              type="button"
+              className="edel-sw-pill"
+              data-slippage-bps={bps}
+              data-active={isActive ? "true" : "false"}
+              aria-pressed={isActive}
+              onClick={() => onSelectPreset(bps)}
+            >
+              {formatPresetPercent(bps)}
+            </button>
+          );
+        })}
+        <div className="edel-sw-custom-wrap" data-active={customMode ? "true" : "false"}>
+          <input
+            aria-label="Custom slippage percent"
+            className="edel-sw-custom-input"
+            inputMode="decimal"
+            placeholder="Custom"
+            value={customSlippageInput}
+            onFocus={onFocusCustom}
+            onChange={(e) => onCustomChange(e.target.value)}
+          />
+          <span className="edel-sw-custom-suffix">%</span>
+        </div>
+      </fieldset>
+    </div>
+  );
+}
+
+function isEventInsideElement(event: Event, element: HTMLElement | null): boolean {
+  if (!element) return false;
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  if (path.length > 0) return path.includes(element);
+  return Boolean(event.target && element.contains(event.target as Node));
+}
+
+function ChevronDownIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M4 6L8 10L12 6"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ViewReceiptButton({
+  swapId,
+  onViewReceipt,
+}: {
+  swapId?: string;
+  onViewReceipt?: (swapId: string) => void;
+}) {
+  if (!onViewReceipt || !swapId) return null;
+  return (
+    <button
+      type="button"
+      className="edel-sw-ghost-btn"
+      data-testid="swap-view-receipt-btn"
+      onClick={() => onViewReceipt(swapId)}
+    >
+      View receipt
+    </button>
+  );
+}
+
+interface QuoteCountdownState {
+  showFirmCountdown: boolean;
+  firmQuoteExpired: boolean;
+  remainingSec: number;
+  orderTerminal: boolean;
+  ttlPercent: number;
+}
+
+interface QuoteSummarySectionProps {
+  quote: SwapQuote | null;
+  loadingQuote: boolean;
+  quoteError: string | null;
+  detailsOpen: boolean;
+  onToggleDetails: () => void;
+  countdown: QuoteCountdownState;
+  isSelfPreapprovalRequired: boolean;
+  toAsset: string;
+}
+
+function QuoteSummarySection({
+  quote,
+  loadingQuote,
+  quoteError,
+  detailsOpen,
+  onToggleDetails,
+  countdown,
+  isSelfPreapprovalRequired,
+  toAsset,
+}: QuoteSummarySectionProps) {
+  const { showFirmCountdown, firmQuoteExpired, remainingSec, orderTerminal, ttlPercent } =
+    countdown;
+  if (!quote) {
+    if (quoteError) return null;
+    return (
+      <div className="edel-sw-quote-empty" data-testid="quote-summary-empty">
+        <div className="edel-sw-quote-toggle">
+          <span className="edel-sw-quote-rate">
+            {loadingQuote ? "Getting quote..." : "Exchange rate"}
+          </span>
+          <span className="edel-sw-quote-meta">
+            <span className="edel-sw-quote-details-label">Quote details</span>
+            <ChevronDownIcon className="edel-sw-quote-chevron" />
+          </span>
+        </div>
+        <div className="edel-sw-quote-totals">
+          <div className="edel-sw-total-row">
+            <span>Total fees</span>
+            <strong>&mdash;</strong>
+          </div>
+          <div className="edel-sw-total-row" data-emphasis="true">
+            <span>Minimum received</span>
+            <strong>&mdash;</strong>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const feeAsset = resolveQuoteFeeAsset(quote);
+  const networkFeeAsset = quote.fees.networkFeeAsset || feeAsset;
+  const totalFeesLabel = formatTotalSwapFees(quote.fees, quote.toAsset);
+
+  return (
+    <div
+      className="edel-sw-quote"
+      data-testid="quote-fee-breakdown"
+      data-min-amount-out-atoms={quote.minAmountOutAtoms}
+    >
+      <button
+        type="button"
+        className="edel-sw-quote-toggle"
+        aria-expanded={detailsOpen}
+        data-testid="quote-details-toggle"
+        onClick={onToggleDetails}
+      >
+        <span className="edel-sw-quote-rate">
+          1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
+        </span>
+        <span className="edel-sw-quote-meta">
+          <span className="edel-sw-quote-gas" data-testid="quote-gas-fee">
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="edel-sw-gas-icon"
+              data-testid="quote-gas-icon"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h15M7 7h5v4H7V7ZM15 11h1.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0v-6.5l-2.5-2.5"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>
+              {quote.fees.networkFeeAmount} {networkFeeAsset}
+            </span>
+          </span>
+          {showFirmCountdown ? (
+            <span
+              className="edel-sw-quote-ttl"
+              data-testid="quote-ttl-countdown"
+              data-expired={firmQuoteExpired ? "true" : undefined}
+            >
+              {firmQuoteExpired ? "Expired" : `${remainingSec}s`}
+            </span>
+          ) : (
+            <span className="edel-sw-quote-live" data-testid="quote-live-badge">
+              <span className="edel-sw-live-dot" aria-hidden="true" />
+              <span>Live</span>
+            </span>
+          )}
+          <span className="edel-sw-quote-details-label">Quote details</span>
+          <ChevronDownIcon className="edel-sw-quote-chevron" />
+        </span>
+        {!orderTerminal && (
+          <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
+            <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
+          </span>
+        )}
+      </button>
+
+      {!detailsOpen && isSelfPreapprovalRequired && (
+        <div className="edel-sw-quote-preapproval-note" data-testid="quote-preapproval-fee-note">
+          Includes one-time {toAsset} pre-approval
+        </div>
+      )}
+
+      {detailsOpen && (
+        <div className="edel-sw-fees" data-testid="quote-details-panel">
+          <div className="edel-sw-fee-line">
+            <span>Rate</span>
+            <strong>
+              1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
+            </strong>
+          </div>
+          <div className="edel-sw-fee-line" data-testid="quote-rfq-fee-row">
+            <span>Edel RFQ fee ({formatBps(quote.fees.edelRfqFeeBps)})</span>
+            <strong data-testid="quote-rfq-fee-value">
+              {quote.fees.edelRfqFeeAmount} {feeAsset}
+            </strong>
+          </div>
+          <div className="edel-sw-fee-line" data-testid="quote-network-fee-row">
+            <span>Network fee</span>
+            <strong data-testid="quote-network-fee-value">
+              {quote.fees.networkFeeAmount} {networkFeeAsset}
+            </strong>
+          </div>
+          {isSelfPreapprovalRequired && (
+            <div className="edel-sw-fee-note" data-testid="quote-preapproval-fee-note">
+              Includes one-time {toAsset} pre-approval
+            </div>
+          )}
+          <div className="edel-sw-fee-line" data-testid="quote-integrator-fee-row">
+            <span>Integrator markup ({formatBps(quote.fees.integratorFeeBps)})</span>
+            <strong data-testid="quote-integrator-fee-value">
+              {quote.fees.integratorFeeAmount} {feeAsset}
+            </strong>
+          </div>
+          <div className="edel-sw-fee-line">
+            <span>Price impact</span>
+            <strong>{formatBps(quote.priceImpactBps)}</strong>
+          </div>
+          <div className="edel-sw-fee-line">
+            <span>Min received</span>
+            <strong>
+              {quote.minReceived} {quote.toAsset}
+            </strong>
+          </div>
+          {quote.minAmountOutAtoms !== undefined && (
+            <div className="edel-sw-fee-line">
+              <span>Min output (atoms)</span>
+              <strong>{quote.minAmountOutAtoms}</strong>
+            </div>
+          )}
+          {quote.estimatedSeconds !== undefined && (
+            <div className="edel-sw-fee-line">
+              <span>Estimated settlement</span>
+              <strong>~{quote.estimatedSeconds}s</strong>
+            </div>
+          )}
+          <div className="edel-sw-fee-line">
+            <span>{showFirmCountdown ? "Quote expires in" : "Price feed"}</span>
+            <strong>
+              {showFirmCountdown ? (firmQuoteExpired ? "Expired" : `${remainingSec}s`) : "Live"}
+            </strong>
+          </div>
+        </div>
+      )}
+
+      <div className="edel-sw-quote-totals" data-testid="quote-summary-totals">
+        <div className="edel-sw-total-row">
+          <span>Total fees</span>
+          <strong data-testid="quote-total-fees">{totalFeesLabel}</strong>
+        </div>
+        <div className="edel-sw-total-row" data-emphasis="true">
+          <span>Minimum received</span>
+          <strong data-testid="quote-min-received">
+            {quote.minReceived} {quote.toAsset}
+          </strong>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const {
     businessId,
@@ -1467,6 +1926,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     integratorFeeBps,
     ctaLabel,
     connectLabel,
+    connectWalletLabel,
+    spotPricesUrl,
     walletAdapter,
     walletAdapters,
     replaceBuiltInAdapters = false,
@@ -1474,6 +1935,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     supanovaGatewayUrl,
     connectedPartyId,
     balanceRefreshTrigger = 0,
+    onRequestConnect,
     onWalletConnect,
     onWalletDisconnect,
     client: providedClient,
@@ -1484,6 +1946,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     onSlippageChange,
     onSwapComplete,
     onOrderSubmitted,
+    onOrderRecorded,
+    onViewReceipt,
+    onPairReversed,
+    onSigningPrompt,
     onError,
     style,
   } = props;
@@ -1539,6 +2005,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     initialQuote?.ttlSeconds ?? DEFAULT_WIDGET_QUOTE_TTL_SECONDS,
   );
   const [openPicker, setOpenPicker] = useState<"from" | "to" | null>(null);
+  const [slippageOpen, setSlippageOpen] = useState<boolean>(false);
   const [flipCount, setFlipCount] = useState<number>(0);
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const [internalPartyId, setInternalPartyId] = useState<string | null>(null);
@@ -1549,6 +2016,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const [walletBalances, setWalletBalances] = useState<Record<string, string> | null>(null);
   const [balanceRefreshNonce, setBalanceRefreshNonce] = useState<number>(0);
   const [livePairMidRate, setLivePairMidRate] = useState<number | null>(null);
+  const [spotTickerUsdPrices, setSpotTickerUsdPrices] = useState<Record<string, number>>({});
   const [cachedUsdPrices, setCachedUsdPrices] = useState<Record<string, number>>({});
   const [copiedTx, setCopiedTx] = useState<boolean>(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1556,6 +2024,10 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const attemptedRestoreKeyRef = useRef<string | null>(null);
   const onWalletConnectRef = useRef(onWalletConnect);
   onWalletConnectRef.current = onWalletConnect;
+  const onOrderRecordedRef = useRef(onOrderRecorded);
+  onOrderRecordedRef.current = onOrderRecorded;
+  const slippagePopoverRef = useRef<HTMLDivElement | null>(null);
+  const slippageTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -1744,10 +2216,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   useEffect(() => {
     if (!openPicker) return;
     const handlePointerDown = (event: PointerEvent) => {
-      const container = pairRef.current;
-      if (!container) return;
-      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-      if (path.length > 0 ? !path.includes(container) : !container.contains(event.target as Node)) {
+      if (!isEventInsideElement(event, pairRef.current)) {
         setOpenPicker(null);
       }
     };
@@ -1763,6 +2232,30 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [openPicker]);
+
+  // Close slippage popover on outside click or Escape
+  useEffect(() => {
+    if (!slippageOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        !isEventInsideElement(event, slippagePopoverRef.current) &&
+        !isEventInsideElement(event, slippageTriggerRef.current)
+      ) {
+        setSlippageOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSlippageOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [slippageOpen]);
 
   const { assetSymbols, assetNames } = useMemo(() => {
     if (pairs.length === 0) {
@@ -1819,6 +2312,64 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       active = false;
     };
   }, [client]);
+
+  // Clear cached USD prices when switching client or network so stale prices never bleed across networks
+  useEffect(() => {
+    void client;
+    void network;
+    setCachedUsdPrices({});
+  }, [client, network]);
+
+  // One-shot spot ticker bootstrap for USDCx-based USD estimates (live ticks come via WebSocket)
+  useEffect(() => {
+    setSpotTickerUsdPrices({});
+    const trimmedUrl = spotPricesUrl?.trim();
+    const hasClientMethod = typeof client.getSpotTickers === "function";
+    if (!hasClientMethod && !trimmedUrl) {
+      return;
+    }
+
+    let active = true;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const loadSpotTickers = async () => {
+      try {
+        let raw: unknown;
+        if (hasClientMethod) {
+          raw = await client.getSpotTickers(trimmedUrl, { signal: controller?.signal });
+        } else if (trimmedUrl && typeof globalThis.fetch === "function") {
+          const validatedUrl = resolveSpotTickersUrl(
+            client.baseUrl || "https://mainnet.edel-api.xyz",
+            trimmedUrl,
+          );
+          const response = await globalThis.fetch(validatedUrl, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            credentials: "omit",
+            signal: controller?.signal,
+          });
+          if (!response.ok) {
+            if (active) setSpotTickerUsdPrices({});
+            return;
+          }
+          raw = await response.json();
+        }
+        if (!active) return;
+        const extracted = extractSpotUsdPrices(
+          raw as Readonly<Record<string, SpotTickerLike>> | readonly SpotTickerLike[],
+          { testnet: network === "testnet" },
+        );
+        setSpotTickerUsdPrices(extracted);
+      } catch {
+        // Gracefully clear stale spot prices and fall back to marketUsdPrices, cachedUsdPrices, and quote.rate
+        if (active) setSpotTickerUsdPrices({});
+      }
+    };
+    void loadSpotTickers();
+    return () => {
+      active = false;
+      controller?.abort();
+    };
+  }, [client, network, spotPricesUrl]);
 
   // Debounce amount input (~300ms) so typing smoothly triggers a fresh RFQ quote
   useEffect(() => {
@@ -2016,46 +2567,64 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     isCustomRecipient && quotePreapprovalStatus === "active",
   );
 
+  const isTestnet = network === "testnet";
+  const combinedUsdPrices = useMemo<Record<string, number>>(() => {
+    const merged: Record<string, number> = {
+      ...cachedUsdPrices,
+      ...marketUsdPrices,
+      ...spotTickerUsdPrices,
+    };
+    if (livePairMidRate !== null && livePairMidRate > 0) {
+      if (isUsdQuoteSymbol(toAsset, isTestnet)) {
+        merged[fromUpper] = livePairMidRate;
+      } else if (isUsdQuoteSymbol(fromAsset, isTestnet)) {
+        merged[toUpper] = 1 / livePairMidRate;
+      } else {
+        const toUsd = merged[toUpper];
+        if (typeof toUsd === "number" && Number.isFinite(toUsd) && toUsd > 0) {
+          merged[fromUpper] = livePairMidRate * toUsd;
+        }
+      }
+    }
+    return merged;
+  }, [
+    cachedUsdPrices,
+    marketUsdPrices,
+    spotTickerUsdPrices,
+    livePairMidRate,
+    fromAsset,
+    toAsset,
+    fromUpper,
+    toUpper,
+    isTestnet,
+  ]);
+
   const toAssetUsdPrice = useMemo<number | null>(() => {
-    if (isUsdStablecoin(toAsset)) return 1;
-    if (isUsdStablecoin(fromAsset)) {
+    if (isUsdQuoteSymbol(toAsset, isTestnet)) return 1;
+    if (isUsdQuoteSymbol(fromAsset, isTestnet)) {
       if (livePairMidRate !== null && livePairMidRate > 0) return 1 / livePairMidRate;
       if (activeQuoteRate !== null && activeQuoteRate > 0) return 1 / activeQuoteRate;
     }
-    return marketUsdPrices[toUpper] ?? cachedUsdPrices[toUpper] ?? null;
-  }, [
-    toAsset,
-    fromAsset,
-    toUpper,
-    livePairMidRate,
-    activeQuoteRate,
-    marketUsdPrices,
-    cachedUsdPrices,
-  ]);
+    return combinedUsdPrices[toUpper] ?? null;
+  }, [toAsset, fromAsset, toUpper, isTestnet, livePairMidRate, activeQuoteRate, combinedUsdPrices]);
 
   const fromAssetUsdPrice = useMemo<number | null>(() => {
-    if (isUsdStablecoin(fromAsset)) return 1;
-    if (isUsdStablecoin(toAsset)) {
-      return (
-        livePairMidRate ??
-        activeQuoteRate ??
-        marketUsdPrices[fromUpper] ??
-        cachedUsdPrices[fromUpper] ??
-        null
-      );
+    if (isUsdQuoteSymbol(fromAsset, isTestnet)) return 1;
+    if (isUsdQuoteSymbol(toAsset, isTestnet)) {
+      return livePairMidRate ?? combinedUsdPrices[fromUpper] ?? activeQuoteRate ?? null;
     }
     if (livePairMidRate !== null && toAssetUsdPrice !== null) {
       return livePairMidRate * toAssetUsdPrice;
     }
-    return marketUsdPrices[fromUpper] ?? cachedUsdPrices[fromUpper] ?? null;
+    return combinedUsdPrices[fromUpper] ?? null;
   }, [
     fromAsset,
     toAsset,
     fromUpper,
+    isTestnet,
     livePairMidRate,
     activeQuoteRate,
-    marketUsdPrices,
-    cachedUsdPrices,
+    combinedUsdPrices,
     toAssetUsdPrice,
   ]);
 
@@ -2394,6 +2963,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           settlementTxHash: event.settlementTxHash ?? prev.settlementTxHash,
           updatedAtEpochMs: event.updatedAtEpochMs,
         };
+        onOrderRecordedRef.current?.(next);
         if (next.status === "settled" && completedRef.current !== next.orderId) {
           completedRef.current = next.orderId;
           setBalanceRefreshNonce((n) => n + 1);
@@ -2416,10 +2986,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setToAsset(prevFrom);
     setFlipCount((c) => c + 1);
     setOpenPicker(null);
+    setSlippageOpen(false);
     setQuoteError(null);
     setPreapprovalRequiredAsset(null);
     setPreapprovalReady(false);
     setWalletError(null);
+    onPairReversed?.(prevTo, prevFrom);
   };
 
   const handleSelectFromAsset = (nextFrom: string) => {
@@ -2429,6 +3001,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     if (nextFrom === toAsset) {
       setToAsset(fromAsset);
+      onPairReversed?.(nextFrom, fromAsset);
     } else if (pairs.length > 0 && !hasSwapRoute(pairs, nextFrom, toAsset)) {
       const snappedTo = findValidCounterpartAsset(pairs, nextFrom, ["USDCx"]);
       if (snappedTo) {
@@ -2445,6 +3018,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     setWalletError(null);
     if (nextTo === fromAsset) {
       setFromAsset(toAsset);
+      onPairReversed?.(toAsset, nextTo);
     } else if (pairs.length > 0 && !hasSwapRoute(pairs, fromAsset, nextTo)) {
       const snappedFrom = findValidCounterpartAsset(pairs, nextTo, ["USDCx", "CC"]);
       if (snappedFrom) {
@@ -2474,7 +3048,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
 
   const handleOpenWalletSheet = () => {
     setOpenPicker(null);
+    setSlippageOpen(false);
     setWalletError(null);
+    if (onRequestConnect) {
+      onRequestConnect();
+      return;
+    }
     setWalletSheetOpen(true);
   };
 
@@ -2579,6 +3158,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           undefined;
         const allocationExpiresAtEpochMs =
           alloc?.lockExpiresAtEpochMs ?? targetOrder.expiresAtEpochMs;
+        onSigningPrompt?.();
         signedAllocation = await effectiveAdapter.signAllocation({
           swapId: targetSwapId,
           quoteId: targetOrder.quoteId,
@@ -2618,6 +3198,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           : {}),
       });
       setOrder(submitted);
+      onOrderRecordedRef.current?.(submitted);
       onOrderSubmitted?.(submitted);
       if (submitted.status === "settled" && completedRef.current !== submitted.orderId) {
         completedRef.current = submitted.orderId;
@@ -2638,6 +3219,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             const latest = await client.getSwapOrder(targetSwapId);
             if (latest && latest.status !== "awaiting_lock") {
               setOrder(latest);
+              onOrderRecordedRef.current?.(latest);
               if (latest.status === "settled") {
                 recoveredToSettled = true;
                 setQuoteError(null);
@@ -2842,6 +3424,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
       const secs = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
       setRemainingSec(secs || fallbackTtl);
       setOrder(created);
+      onOrderRecordedRef.current?.(created);
       if (created.status === "settled" && completedRef.current !== created.orderId) {
         completedRef.current = created.orderId;
         setBalanceRefreshNonce((n) => n + 1);
@@ -3034,19 +3617,16 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const isInsufficientBalance =
     hasWalletBalance && hasPositiveAmount && parsedFromAmount > numericFromBalance;
 
-  const formattedFromUsd =
-    hasPositiveAmount && fromAssetUsdPrice !== null
-      ? formatApproximateUsd(parsedFromAmount * fromAssetUsdPrice)
-      : null;
-  const parsedQuoteToAmount = quote && !loadingQuote ? Number(quote.toAmount) : Number.NaN;
-  const formattedToUsd =
-    quote !== null &&
-    !loadingQuote &&
-    Number.isFinite(parsedQuoteToAmount) &&
-    parsedQuoteToAmount > 0 &&
-    toAssetUsdPrice !== null
-      ? formatApproximateUsd(parsedQuoteToAmount * toAssetUsdPrice)
-      : null;
+  const { sendUsd: formattedFromUsd, receiveUsd: formattedToUsd } = useMemo(
+    () =>
+      estimateSwapUsdAmounts(
+        combinedUsdPrices,
+        { fromAsset, toAsset, fromAmount },
+        quote && !loadingQuote ? quote : null,
+        { testnet: network === "testnet" },
+      ),
+    [combinedUsdPrices, fromAsset, toAsset, fromAmount, quote, loadingQuote, network],
+  );
 
   const handleMaxAmount = () => {
     if (!hasWalletBalance || numericFromBalance <= 0) return;
@@ -3086,7 +3666,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
   const hasSignFailure = Boolean(quoteError || walletError);
   const rail = getSwapRailProgress(quote, order);
   const primaryCtaLabel = ctaLabel?.trim() || "Confirm Swap";
-  const connectCtaLabel = connectLabel?.trim() || "Connect Wallet";
+  const connectCtaLabel = connectWalletLabel?.trim() || connectLabel?.trim() || "Connect Wallet";
   const showConnectWalletCta = !isWalletConnected && !order;
 
   const orderRecipientPartyId =
@@ -3308,51 +3888,83 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               )}
             </span>
           )}
+          {!showInProgressView && !showSettledView && (
+            <button
+              ref={slippageTriggerRef}
+              type="button"
+              className="edel-sw-slippage-trigger"
+              aria-label="Slippage settings"
+              aria-expanded={slippageOpen}
+              data-testid="slippage-trigger"
+              onClick={() => {
+                setOpenPicker(null);
+                setSlippageOpen((open) => !open);
+              }}
+            >
+              <SlidersIcon />
+              <span>{formatCompactSlippagePercent(maxSlippageBps)} slippage</span>
+            </button>
+          )}
           <span className="edel-sw-badge">{network === "mainnet" ? "Mainnet" : "Testnet"}</span>
         </span>
       </div>
 
-      <ol className="edel-sw-rail" aria-label="Swap steps" data-testid="swap-step-rail">
-        {SWAP_RAIL_STEPS.map((label, idx) => {
-          const state =
-            rail.complete || idx < rail.index ? "done" : idx === rail.index ? "current" : "next";
-          return (
-            <li
-              key={label}
-              className="edel-sw-rail-step"
-              data-state={state}
-              aria-current={state === "current" ? "step" : undefined}
-            >
-              <span className="edel-sw-rail-inner">
-                <span className="edel-sw-rail-marker" aria-hidden="true">
-                  {state === "done" ? (
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path
-                        d="M5 13L9.5 17.5L19 7.5"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  ) : (
-                    idx + 1
-                  )}
+      {slippageOpen && !showInProgressView && !showSettledView && (
+        <SlippagePopover
+          maxSlippageBps={maxSlippageBps}
+          customMode={customMode}
+          customSlippageInput={customSlippageInput}
+          onSelectPreset={handleSelectPreset}
+          onCustomChange={handleCustomSlippageChange}
+          onFocusCustom={() => setCustomMode(true)}
+          onClose={() => setSlippageOpen(false)}
+          popoverRef={slippagePopoverRef}
+        />
+      )}
+
+      {order !== null && (
+        <ol className="edel-sw-rail" aria-label="Swap steps" data-testid="swap-step-rail">
+          {SWAP_RAIL_STEPS.map((label, idx) => {
+            const state =
+              rail.complete || idx < rail.index ? "done" : idx === rail.index ? "current" : "next";
+            return (
+              <li
+                key={label}
+                className="edel-sw-rail-step"
+                data-state={state}
+                aria-current={state === "current" ? "step" : undefined}
+              >
+                <span className="edel-sw-rail-inner">
+                  <span className="edel-sw-rail-marker" aria-hidden="true">
+                    {state === "done" ? (
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        xmlns="http://www.w3.org/2000/svg"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        <path
+                          d="M5 13L9.5 17.5L19 7.5"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : (
+                      idx + 1
+                    )}
+                  </span>
+                  <span className="edel-sw-rail-label">{label}</span>
                 </span>
-                <span className="edel-sw-rail-label">{label}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ol>
+              </li>
+            );
+          })}
+        </ol>
+      )}
 
       {showInProgressView && order ? (
         <div
@@ -3428,6 +4040,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               ))}
             </ol>
           )}
+
+          <ViewReceiptButton swapId={activeOrderId} onViewReceipt={onViewReceipt} />
         </div>
       ) : showSettledView && order ? (
         <div className="edel-sw-settled-view" data-testid="swap-settled-view">
@@ -3471,6 +4085,14 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 {orderReceivedAmount} {order.toAsset}
               </span>
             </div>
+            {order.fees && (
+              <div className="edel-sw-receipt-row">
+                <span>Total fees</span>
+                <span className="edel-sw-receipt-value" data-testid="swap-receipt-fees">
+                  {formatTotalSwapFees(order.fees, order.toAsset)}
+                </span>
+              </div>
+            )}
             {orderRecipientPartyId && (
               <div className="edel-sw-receipt-row">
                 <span>Recipient</span>
@@ -3517,20 +4139,27 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
           >
             Swap again
           </button>
+
+          <ViewReceiptButton swapId={activeOrderId} onViewReceipt={onViewReceipt} />
         </div>
       ) : (
         <>
           <div className="edel-sw-pair" ref={pairRef}>
             <div className="edel-sw-box-wrap">
-              <div className="edel-sw-box" data-pay="true">
+              <div
+                className="edel-sw-box"
+                data-pay="true"
+                data-invalid={isInsufficientBalance || quoteError ? "true" : undefined}
+              >
                 <div className="edel-sw-label">
                   <span>You send</span>
-                  <span className="edel-sw-label-meta">Canton Network</span>
                 </div>
                 <div className="edel-sw-row">
                   <input
                     aria-label="From amount"
                     className="edel-sw-input"
+                    data-long={fromAmount.length > 10 ? "true" : undefined}
+                    data-invalid={isInsufficientBalance || quoteError ? "true" : undefined}
                     inputMode="decimal"
                     value={fromAmount}
                     onChange={(e) => {
@@ -3545,22 +4174,27 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     value={fromAsset}
                     open={openPicker === "from"}
                     logoUrls={logoUrls}
-                    onToggle={() => setOpenPicker((prev) => (prev === "from" ? null : "from"))}
+                    onToggle={() => {
+                      setSlippageOpen(false);
+                      setOpenPicker((prev) => (prev === "from" ? null : "from"));
+                    }}
                   />
                 </div>
                 <div className="edel-sw-box-sub">
                   <span className="edel-sw-box-sub-left">
-                    <span>{getTokenDisplayName(fromAsset, assetNames[fromAsset])}</span>
                     {formattedFromUsd && (
                       <>
-                        <span className="edel-sw-box-sub-sep" aria-hidden="true">
-                          &middot;
-                        </span>
                         <span className="edel-sw-usd-value" data-testid="from-amount-usd">
                           {formattedFromUsd}
                         </span>
+                        <span className="edel-sw-box-sub-sep" aria-hidden="true">
+                          &middot;
+                        </span>
                       </>
                     )}
+                    <span className="edel-sw-token-name">
+                      {getTokenDisplayName(fromAsset, assetNames[fromAsset])}
+                    </span>
                   </span>
                   {hasWalletBalance && (
                     <span className="edel-sw-balance-wrap" data-testid="from-asset-balance-wrap">
@@ -3597,6 +4231,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                   logoUrls={logoUrls}
                   onSelect={handleSelectFromAsset}
                   onClose={() => setOpenPicker(null)}
+                  placement="down"
                 />
               )}
             </div>
@@ -3610,8 +4245,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               onClick={handleFlip}
             >
               <svg
-                width="15"
-                height="15"
+                width="16"
+                height="16"
                 viewBox="0 0 24 24"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
@@ -3633,8 +4268,26 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             <div className="edel-sw-box-wrap">
               <div className="edel-sw-box">
                 <div className="edel-sw-label">
-                  <span className="edel-sw-label-left">
-                    <span>You receive</span>
+                  <span>You receive</span>
+                  <span className="edel-sw-label-right">
+                    {isExternalRecipientPreapproved && (
+                      <span
+                        className="edel-sw-recipient-status"
+                        data-testid="recipient-preapproval-badge"
+                        data-status="active"
+                      >
+                        Pre-approved
+                      </span>
+                    )}
+                    {isExternalRecipientPreapprovalMissing && (
+                      <span
+                        className="edel-sw-recipient-status"
+                        data-testid="recipient-preapproval-badge"
+                        data-status="missing"
+                      >
+                        Pre-approval needed
+                      </span>
+                    )}
                     <span
                       className="edel-sw-recipient-pill"
                       data-testid="recipient-party-pill"
@@ -3673,28 +4326,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                         </svg>
                       </button>
                     </span>
-                    {isExternalRecipientPreapproved && (
-                      <span
-                        className="edel-sw-recipient-status"
-                        data-testid="recipient-preapproval-badge"
-                        data-status="active"
-                      >
-                        Pre-approved
-                      </span>
-                    )}
-                    {isExternalRecipientPreapprovalMissing && (
-                      <span
-                        className="edel-sw-recipient-status"
-                        data-testid="recipient-preapproval-badge"
-                        data-status="missing"
-                      >
-                        Pre-approval needed
-                      </span>
-                    )}
                   </span>
-                  {quote?.estimatedSeconds !== undefined && (
-                    <span className="edel-sw-label-meta">~{quote.estimatedSeconds}s</span>
-                  )}
                 </div>
                 {recipientEditorOpen && (
                   <div
@@ -3758,6 +4390,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     aria-label="To amount"
                     className="edel-sw-input"
                     data-empty={!quote && !loadingQuote ? "true" : undefined}
+                    data-long={(quote?.toAmount?.length ?? 0) > 10 ? "true" : undefined}
                     readOnly
                     value={loadingQuote ? "..." : (quote?.toAmount ?? "0")}
                   />
@@ -3767,23 +4400,31 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                     value={toAsset}
                     open={openPicker === "to"}
                     logoUrls={logoUrls}
-                    onToggle={() => setOpenPicker((prev) => (prev === "to" ? null : "to"))}
+                    onToggle={() => {
+                      setSlippageOpen(false);
+                      setOpenPicker((prev) => (prev === "to" ? null : "to"));
+                    }}
                   />
                 </div>
                 <div className="edel-sw-box-sub">
                   <span className="edel-sw-box-sub-left">
-                    <span>{getTokenDisplayName(toAsset, assetNames[toAsset])}</span>
                     {formattedToUsd && (
                       <>
-                        <span className="edel-sw-box-sub-sep" aria-hidden="true">
-                          &middot;
-                        </span>
                         <span className="edel-sw-usd-value" data-testid="to-amount-usd">
                           {formattedToUsd}
                         </span>
+                        <span className="edel-sw-box-sub-sep" aria-hidden="true">
+                          &middot;
+                        </span>
                       </>
                     )}
+                    <span className="edel-sw-token-name">
+                      {getTokenDisplayName(toAsset, assetNames[toAsset])}
+                    </span>
                   </span>
+                  {quote?.estimatedSeconds !== undefined && (
+                    <span className="edel-sw-label-meta">~{quote.estimatedSeconds}s</span>
+                  )}
                 </div>
               </div>
 
@@ -3797,236 +4438,28 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                   logoUrls={logoUrls}
                   onSelect={handleSelectToAsset}
                   onClose={() => setOpenPicker(null)}
+                  placement="up"
                 />
               )}
             </div>
           </div>
 
-          <div className="edel-sw-slippage" data-testid="slippage-selector">
-            <div className="edel-sw-slippage-header">
-              <span>Max slippage</span>
-              <strong>{formatBps(maxSlippageBps)}</strong>
-            </div>
-            <fieldset className="edel-sw-slippage-pills" aria-label="Max slippage presets">
-              {SLIPPAGE_PRESETS_BPS.map((bps) => {
-                const isActive = !customMode && maxSlippageBps === bps;
-                return (
-                  <button
-                    key={bps}
-                    type="button"
-                    className="edel-sw-pill"
-                    data-slippage-bps={bps}
-                    data-active={isActive ? "true" : "false"}
-                    aria-pressed={isActive}
-                    onClick={() => handleSelectPreset(bps)}
-                  >
-                    {formatPresetPercent(bps)}
-                  </button>
-                );
-              })}
-              <div className="edel-sw-custom-wrap" data-active={customMode ? "true" : "false"}>
-                <input
-                  aria-label="Custom slippage percent"
-                  className="edel-sw-custom-input"
-                  inputMode="decimal"
-                  placeholder="Custom"
-                  value={customSlippageInput}
-                  onFocus={() => setCustomMode(true)}
-                  onChange={(e) => handleCustomSlippageChange(e.target.value)}
-                />
-                <span className="edel-sw-custom-suffix">%</span>
-              </div>
-            </fieldset>
-          </div>
-
-          {quote && (
-            <div
-              className="edel-sw-quote"
-              data-testid="quote-fee-breakdown"
-              data-min-amount-out-atoms={quote.minAmountOutAtoms}
-            >
-              <button
-                type="button"
-                className="edel-sw-quote-toggle"
-                aria-expanded={detailsOpen}
-                data-testid="quote-details-toggle"
-                onClick={() => setDetailsOpen((open) => !open)}
-              >
-                <span className="edel-sw-quote-rate">
-                  1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
-                </span>
-                <span className="edel-sw-quote-meta">
-                  <span className="edel-sw-quote-gas" data-testid="quote-gas-fee">
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                      className="edel-sw-gas-icon"
-                      data-testid="quote-gas-icon"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path
-                        d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h15M7 7h5v4H7V7ZM15 11h1.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0v-6.5l-2.5-2.5"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>
-                      {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
-                    </span>
-                  </span>
-                  {showFirmCountdown ? (
-                    <span
-                      className="edel-sw-quote-ttl"
-                      data-testid="quote-ttl-countdown"
-                      data-expired={firmQuoteExpired ? "true" : undefined}
-                    >
-                      {firmQuoteExpired ? "Expired" : `${remainingSec}s`}
-                    </span>
-                  ) : (
-                    <span className="edel-sw-quote-live" data-testid="quote-live-badge">
-                      <span className="edel-sw-live-dot" aria-hidden="true" />
-                      <span>Live</span>
-                    </span>
-                  )}
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                    className="edel-sw-quote-chevron"
-                    aria-hidden="true"
-                    focusable="false"
-                  >
-                    <path
-                      d="M4 6L8 10L12 6"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </span>
-                {!orderTerminal && (
-                  <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
-                    <span className="edel-sw-ttl-fill" style={{ width: `${ttlPercent}%` }} />
-                  </span>
-                )}
-              </button>
-
-              {!detailsOpen && isSelfPreapprovalRequired && (
-                <div
-                  className="edel-sw-quote-preapproval-note"
-                  data-testid="quote-preapproval-fee-note"
-                >
-                  Includes one-time {toAsset} pre-approval
-                </div>
-              )}
-
-              {detailsOpen && (
-                <div className="edel-sw-fees" data-testid="quote-details-panel">
-                  <div className="edel-sw-fee-line">
-                    <span>Rate</span>
-                    <strong>
-                      1 {quote.fromAsset} = {quote.rate} {quote.toAsset}
-                    </strong>
-                  </div>
-                  {(() => {
-                    const qFromUpper = quote.fromAsset.trim().toUpperCase();
-                    const qToUpper = quote.toAsset.trim().toUpperCase();
-                    let routeToShow: string[] | null = null;
-                    if (Array.isArray(quote.route) && quote.route.length > 2) {
-                      routeToShow = quote.route;
-                    } else if (
-                      qFromUpper &&
-                      qToUpper &&
-                      qFromUpper !== "USDCX" &&
-                      qToUpper !== "USDCX"
-                    ) {
-                      if (pairs.length > 0) {
-                        const resolved = resolveSwapRoute(pairs, quote.fromAsset, quote.toAsset);
-                        if (resolved && resolved.length > 2) {
-                          routeToShow = resolved;
-                        } else if (!hasActivePair(pairs, quote.fromAsset, quote.toAsset)) {
-                          routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
-                        }
-                      } else {
-                        routeToShow = [quote.fromAsset, SWAP_HUB_ASSET, quote.toAsset];
-                      }
-                    }
-                    if (!routeToShow) return null;
-                    return (
-                      <div className="edel-sw-fee-line" data-testid="quote-route-row">
-                        <span>Route</span>
-                        <strong data-testid="quote-route-value">{routeToShow.join(" → ")}</strong>
-                      </div>
-                    );
-                  })()}
-                  <div className="edel-sw-fee-line">
-                    <span>Edel RFQ fee ({formatBps(quote.fees.edelRfqFeeBps)})</span>
-                    <strong>
-                      {quote.fees.edelRfqFeeAmount} {quote.toAsset}
-                    </strong>
-                  </div>
-                  <div className="edel-sw-fee-line">
-                    <span>Network fee</span>
-                    <strong>
-                      {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
-                    </strong>
-                  </div>
-                  {isSelfPreapprovalRequired && (
-                    <div className="edel-sw-fee-note" data-testid="quote-preapproval-fee-note">
-                      Includes one-time {toAsset} pre-approval
-                    </div>
-                  )}
-                  <div className="edel-sw-fee-line">
-                    <span>Integrator markup ({formatBps(quote.fees.integratorFeeBps)})</span>
-                    <strong>
-                      {quote.fees.integratorFeeAmount} {quote.toAsset}
-                    </strong>
-                  </div>
-                  <div className="edel-sw-fee-line">
-                    <span>Price impact</span>
-                    <strong>{formatBps(quote.priceImpactBps)}</strong>
-                  </div>
-                  <div className="edel-sw-fee-line">
-                    <span>Min received</span>
-                    <strong>
-                      {quote.minReceived} {quote.toAsset}
-                    </strong>
-                  </div>
-                  {quote.minAmountOutAtoms !== undefined && (
-                    <div className="edel-sw-fee-line">
-                      <span>Min output (atoms)</span>
-                      <strong>{quote.minAmountOutAtoms}</strong>
-                    </div>
-                  )}
-                  {quote.estimatedSeconds !== undefined && (
-                    <div className="edel-sw-fee-line">
-                      <span>Estimated settlement</span>
-                      <strong>~{quote.estimatedSeconds}s</strong>
-                    </div>
-                  )}
-                  <div className="edel-sw-fee-line">
-                    <span>{showFirmCountdown ? "Quote expires in" : "Price feed"}</span>
-                    <strong>
-                      {showFirmCountdown
-                        ? firmQuoteExpired
-                          ? "Expired"
-                          : `${remainingSec}s`
-                        : "Live"}
-                    </strong>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          <QuoteSummarySection
+            quote={quote}
+            loadingQuote={loadingQuote}
+            quoteError={quoteError}
+            detailsOpen={detailsOpen}
+            onToggleDetails={() => setDetailsOpen((open) => !open)}
+            countdown={{
+              showFirmCountdown,
+              firmQuoteExpired,
+              remainingSec,
+              orderTerminal,
+              ttlPercent,
+            }}
+            isSelfPreapprovalRequired={isSelfPreapprovalRequired}
+            toAsset={toAsset}
+          />
 
           {statusCaption && (
             <div

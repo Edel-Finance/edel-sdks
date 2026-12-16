@@ -330,6 +330,44 @@ export class EdelClient {
     });
   }
 
+  async getSpotTickers(
+    urlOverride?: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<Record<string, TickerSummary> | TickerSummary[]> {
+    const targetUrl = resolveSpotTickersUrl(this.baseUrl, urlOverride);
+    try {
+      const fetchFn = this.fetchImpl;
+      const response = await fetchFn(targetUrl, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "omit",
+        signal: options?.signal,
+      });
+      if (!response.ok) {
+        return {};
+      }
+      const text = await response.text();
+      if (!text) return {};
+      const parsed = safeJsonParse(text);
+      if (Array.isArray(parsed)) {
+        return parsed as TickerSummary[];
+      }
+      if (parsed && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>;
+        if (Array.isArray(record.tickers)) {
+          return record.tickers as TickerSummary[];
+        }
+        if (record.tickers && typeof record.tickers === "object") {
+          return record.tickers as Record<string, TickerSummary>;
+        }
+        return record as Record<string, TickerSummary>;
+      }
+      return {};
+    } catch {
+      return {};
+    }
+  }
+
   getOrderBook(
     symbol: string,
     params?: { limit?: number; type?: "spot" | "perps" },
@@ -1043,6 +1081,54 @@ function buildQueryString(query?: Record<string, string | number | boolean | und
   return encoded ? `?${encoded}` : "";
 }
 
+const RELATIVE_URL_SENTINEL_ORIGIN = "https://edel.invalid";
+
+export function resolveSpotTickersUrl(baseUrl: string, urlOverride?: string): string {
+  const trimmed = typeof urlOverride === "string" ? urlOverride.trim() : "";
+  if (!trimmed) {
+    return `${baseUrl}/v2/spot/tickers`;
+  }
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) {
+      throw new RangeError(`Invalid relative spot tickers URL override: ${urlOverride}`);
+    }
+    let relativeParsed: URL;
+    try {
+      relativeParsed = new URL(trimmed, RELATIVE_URL_SENTINEL_ORIGIN);
+    } catch {
+      throw new RangeError(`Invalid spot tickers URL override: ${urlOverride}`);
+    }
+    if (
+      relativeParsed.origin !== RELATIVE_URL_SENTINEL_ORIGIN ||
+      relativeParsed.username ||
+      relativeParsed.password
+    ) {
+      throw new RangeError(`Invalid relative spot tickers URL override: ${urlOverride}`);
+    }
+    return `${relativeParsed.pathname}${relativeParsed.search}`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new RangeError(`Invalid spot tickers URL override: ${urlOverride}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new RangeError("Spot tickers URL override must not include credentials.");
+  }
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "[::1]");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    throw new RangeError(
+      `Unsupported spot tickers URL protocol "${parsed.protocol}"; expected https or local http.`,
+    );
+  }
+  return parsed.toString();
+}
+
 function safeJsonParse(raw: string): unknown {
   try {
     return JSON.parse(raw);
@@ -1161,41 +1247,13 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
       ? Number((toNum / fromNum).toPrecision(6)).toString()
       : "0";
 
-  const fb = (
-    unwrapped.feeBreakdown && typeof unwrapped.feeBreakdown === "object"
-      ? unwrapped.feeBreakdown
-      : {}
-  ) as Record<string, unknown>;
-  const feeDecimals = resolveSwapDecimals(fb.feeDecimals ?? unwrapped.feeDecimals, toDecimals);
-
-  const spotTakerAtoms =
-    typeof fb.spotTakerFeeAtoms === "string" && /^\d+$/.test(fb.spotTakerFeeAtoms)
-      ? BigInt(fb.spotTakerFeeAtoms)
-      : 0n;
-  const rfqAtoms =
-    typeof fb.rfqFeeAtoms === "string" && /^\d+$/.test(fb.rfqFeeAtoms)
-      ? BigInt(fb.rfqFeeAtoms)
-      : 0n;
-  const edelRfqFeeAmount = atomsToDecimal((spotTakerAtoms + rfqAtoms).toString(), feeDecimals);
-  const edelRfqFeeBps =
-    (typeof fb.spotTakerFeeBps === "number" ? fb.spotTakerFeeBps : 0) +
-    (typeof fb.rfqFeeBps === "number" ? fb.rfqFeeBps : 0);
-  const networkFeeAmount =
-    typeof fb.networkFeeAtoms === "string" ? atomsToDecimal(fb.networkFeeAtoms, feeDecimals) : "0";
-  const preapprovalNetworkFeeAtoms =
-    typeof fb.preapprovalNetworkFeeAtoms === "string" && /^\d+$/.test(fb.preapprovalNetworkFeeAtoms)
-      ? fb.preapprovalNetworkFeeAtoms
-      : undefined;
-  const preapprovalNetworkFeeAmount =
-    preapprovalNetworkFeeAtoms !== undefined
-      ? atomsToDecimal(preapprovalNetworkFeeAtoms, feeDecimals)
-      : undefined;
-  const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : toAsset;
-  const integratorFeeAmount =
-    typeof fb.integratorFeeAtoms === "string"
-      ? atomsToDecimal(fb.integratorFeeAtoms, feeDecimals)
-      : "0";
-  const integratorFeeBps = typeof fb.integratorFeeBps === "number" ? fb.integratorFeeBps : 0;
+  const fees = normalizeSwapFeeBreakdown(unwrapped.feeBreakdown, {
+    fromAsset,
+    fromDecimals,
+    toAsset,
+    toDecimals,
+    quoteFeeDecimals: unwrapped.feeDecimals,
+  });
 
   const ttlMs = typeof unwrapped.ttlMs === "number" ? unwrapped.ttlMs : undefined;
   const ttlSeconds =
@@ -1243,17 +1301,7 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
     ...(recipientPreapprovalStatus !== undefined ? { recipientPreapprovalStatus } : {}),
     ...(preapprovalRequired !== undefined ? { preapprovalRequired } : {}),
     ...(toInstrumentId ? { toInstrumentId } : {}),
-    fees: {
-      edelRfqFeeAmount,
-      edelRfqFeeBps,
-      networkFeeAmount,
-      networkFeeAsset,
-      ...(preapprovalNetworkFeeAtoms !== undefined
-        ? { preapprovalNetworkFeeAtoms, preapprovalNetworkFeeAmount }
-        : {}),
-      integratorFeeAmount,
-      integratorFeeBps,
-    },
+    fees,
     quotedAtEpochMs:
       typeof unwrapped.quotedAtEpochMs === "number" ? unwrapped.quotedAtEpochMs : undefined,
     expiresAtEpochMs:
@@ -1264,13 +1312,49 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
   };
 }
 
+interface FeeAssetDecimalContext {
+  fromAsset: string;
+  fromDecimals: number;
+  toAsset: string;
+  toDecimals: number;
+}
+
+function inferFeeAssetDecimals(
+  feeAsset: string | undefined,
+  context: FeeAssetDecimalContext,
+): number {
+  if (!feeAsset) return context.toDecimals;
+  const feeUpper = feeAsset.toUpperCase();
+  if (feeUpper === context.fromAsset.trim().toUpperCase()) return context.fromDecimals;
+  if (feeUpper === context.toAsset.trim().toUpperCase()) return context.toDecimals;
+  return DEFAULT_SWAP_ATOM_DECIMALS;
+}
+
 function normalizeSwapFeeBreakdown(
   raw: unknown,
-  fallbackAsset: string,
-  fallbackDecimals = DEFAULT_SWAP_ATOM_DECIMALS,
+  options: FeeAssetDecimalContext & {
+    quoteFeeDecimals?: unknown;
+  },
 ): SwapFeeBreakdown {
   const fb = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const feeDecimals = resolveSwapDecimals(fb.feeDecimals, fallbackDecimals);
+  const explicitFeeAsset =
+    typeof fb.feeAsset === "string" && fb.feeAsset.trim().length > 0
+      ? fb.feeAsset.trim()
+      : undefined;
+  const explicitNetworkFeeAsset =
+    typeof fb.networkFeeAsset === "string" && fb.networkFeeAsset.trim().length > 0
+      ? fb.networkFeeAsset.trim()
+      : undefined;
+  const feeAsset = explicitFeeAsset ?? explicitNetworkFeeAsset ?? options.toAsset;
+  const networkFeeAsset = explicitNetworkFeeAsset ?? explicitFeeAsset ?? options.toAsset;
+  const inferredFeeDecimals = inferFeeAssetDecimals(
+    explicitFeeAsset ?? explicitNetworkFeeAsset,
+    options,
+  );
+  const feeDecimals = resolveSwapDecimals(
+    fb.feeDecimals ?? options.quoteFeeDecimals,
+    inferredFeeDecimals,
+  );
   const spotTakerAtoms =
     typeof fb.spotTakerFeeAtoms === "string" && /^\d+$/.test(fb.spotTakerFeeAtoms)
       ? BigInt(fb.spotTakerFeeAtoms)
@@ -1293,7 +1377,6 @@ function normalizeSwapFeeBreakdown(
     preapprovalNetworkFeeAtoms !== undefined
       ? atomsToDecimal(preapprovalNetworkFeeAtoms, feeDecimals)
       : undefined;
-  const networkFeeAsset = typeof fb.feeAsset === "string" ? fb.feeAsset : fallbackAsset;
   const integratorFeeAmount =
     typeof fb.integratorFeeAtoms === "string"
       ? atomsToDecimal(fb.integratorFeeAtoms, feeDecimals)
@@ -1301,6 +1384,7 @@ function normalizeSwapFeeBreakdown(
   const integratorFeeBps = typeof fb.integratorFeeBps === "number" ? fb.integratorFeeBps : 0;
 
   return {
+    feeAsset,
     edelRfqFeeAmount,
     edelRfqFeeBps,
     networkFeeAmount,
@@ -1492,7 +1576,13 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
     fees:
       unwrapped.fees && typeof unwrapped.fees === "object"
         ? (unwrapped.fees as SwapFeeBreakdown)
-        : normalizeSwapFeeBreakdown(unwrapped.feeBreakdown, toAsset, toDecimals),
+        : normalizeSwapFeeBreakdown(unwrapped.feeBreakdown, {
+            fromAsset,
+            fromDecimals,
+            toAsset,
+            toDecimals,
+            quoteFeeDecimals: unwrapped.feeDecimals,
+          }),
     createdAtEpochMs:
       typeof unwrapped.createdAtEpochMs === "number" ? unwrapped.createdAtEpochMs : now,
     updatedAtEpochMs:
