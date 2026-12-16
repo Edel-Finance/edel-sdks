@@ -578,7 +578,7 @@ test("concurrent prompts are blocked and session revocation cancels in-flight fu
 
 for (const outcome of ["executed", "unknown"]) {
   test(`guided Cove approval, funding and ${outcome} completion`, async () => {
-    const { root, container, adapter, state } = fixture();
+    const { root, container, adapter, state, win } = fixture();
     const quote = makeQuote({ toInstrumentId: output });
     const swap = makeOrder();
     const allocation = swap.allocationInstructions;
@@ -654,9 +654,32 @@ for (const outcome of ["executed", "unknown"]) {
     expect(container.querySelector('[aria-label="Copy recipient"]')?.getAttribute("title")).toBe(
       ALICE_PARTY,
     );
-    expect(container.querySelector('[aria-label="Copy escrow party"]')?.textContent).toContain(
-      BOB_PARTY,
-    );
+    const escrow = container.querySelector('[aria-label="Copy escrow party"]');
+    expect(escrow?.textContent).toBe("bob::122...bbbbbb");
+    expect(escrow?.getAttribute("title")).toBe(BOB_PARTY);
+    const toggle = container.querySelector('[aria-label="Full escrow ID"]');
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.textContent).not.toContain(BOB_PARTY);
+    await click("Escrow");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain(BOB_PARTY);
+    await click("Escrow");
+    expect(container.textContent).not.toContain(BOB_PARTY);
+    const prior = globalThis.navigator;
+    const clipboard = outcome === "executed" ? win.navigator.clipboard : undefined;
+    try {
+      Object.assign(globalThis, { navigator: { clipboard } });
+      await click("bob::122...bbbbbb");
+      if (clipboard) {
+        expect(await clipboard.readText()).toBe(BOB_PARTY);
+        expect(escrow?.textContent).toBe("Copied");
+      } else {
+        expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+        expect(container.textContent).toContain(BOB_PARTY);
+      }
+    } finally {
+      Object.assign(globalThis, { navigator: prior });
+    }
     state.result = outcome;
     await click("Sign swap");
     expect(state.submissions).toHaveLength(2);

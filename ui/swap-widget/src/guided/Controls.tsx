@@ -177,10 +177,12 @@ export function Reference({
   value,
   label,
   full = false,
+  onCopyError,
 }: {
   value: string;
   label: string;
   full?: boolean;
+  onCopyError?: () => void;
 }) {
   const [status, setStatus] = useState("");
   useEffect(() => {
@@ -200,7 +202,8 @@ export function Reference({
           await navigator.clipboard.writeText(value);
           setStatus("Copied");
         } catch {
-          setStatus(value);
+          if (onCopyError) onCopyError();
+          else setStatus(value);
         }
       }}
     >

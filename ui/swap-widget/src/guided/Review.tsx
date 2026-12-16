@@ -74,6 +74,33 @@ export function Legs({
   );
 }
 
+function EscrowRow({ partyId }: { partyId: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="data-row">
+      <dt>
+        <button
+          type="button"
+          className="escrow-toggle"
+          aria-label="Full escrow ID"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          Escrow <Icon name="down" />
+        </button>
+      </dt>
+      <dd>
+        <Reference label="escrow party" value={partyId} onCopyError={() => setExpanded(true)} />
+      </dd>
+      {expanded && (
+        <dd className="escrow-id">
+          <code dir="ltr">{partyId}</code>
+        </dd>
+      )}
+    </div>
+  );
+}
+
 function difference(a: SwapOrder | SwapQuote, b: SwapOrder | SwapQuote) {
   return (
     decimalToAtoms(a.toAmount) !== decimalToAtoms(b.toAmount) ||
@@ -367,11 +394,7 @@ export function Review({
           <Row label="Sender">
             <Reference label="sender" value={request.senderPartyId} />
           </Row>
-          {prepared && (
-            <Row label="Escrow">
-              <Reference label="escrow party" value={prepared.instructions.receiverPartyId} full />
-            </Row>
-          )}
+          {prepared && <EscrowRow partyId={prepared.instructions.receiverPartyId} />}
           <Row label="Recipient">
             <Reference label="recipient" value={request.recipientPartyId} full={external} />
           </Row>

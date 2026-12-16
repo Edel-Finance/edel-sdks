@@ -438,12 +438,31 @@ export const guidedStyles = `
   .facts {
     padding: 19px 18px;
   }
+  .escrow-toggle,
   .copy {
-    color: var(--edel-text-secondary);
-    font-size: inherit;
     min-height: 36px;
     margin: -8px 0;
     gap: 6px;
+  }
+  .escrow-toggle {
+    gap: 3px;
+  }
+  .escrow-id {
+    flex-basis: 100%;
+    padding: 10px 12px;
+    background: var(--edel-surface-raised);
+    border-radius: 10px;
+    text-align: left;
+    word-break: break-all;
+    text-wrap: balance;
+    user-select: all;
+  }
+  .escrow-id code {
+    font: 13px/1.5 ui-monospace, monospace;
+  }
+  .copy {
+    color: var(--edel-text-secondary);
+    font-size: inherit;
     max-width: 100%;
     overflow-wrap: anywhere;
   }
@@ -787,6 +806,7 @@ export const guidedStyles = `
     border-top: 1px solid var(--edel-border);
     padding-top: 14px;
   }
+  .escrow-toggle:hover,
   .copy:hover,
   .copy .icon {
     color: var(--edel-accent);
@@ -872,6 +892,7 @@ export const guidedStyles = `
   .swap-refresh span:first-child {
     animation: edel-guided-appear 220ms ease-out;
   }
+  .escrow-toggle[aria-expanded="true"] .icon,
   .rate[aria-expanded="true"] .icon {
     transform: rotate(180deg);
   }
