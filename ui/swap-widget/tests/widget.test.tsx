@@ -32,10 +32,12 @@ import {
   formatBps,
   formatPartyId,
   formatWalletBalance,
+  getBlobFallbackLogoUrl,
   getIsolatedWidgetCss,
   getStepState,
   getSwapRailProgress,
   getTokenDisplayName,
+  getTokenLogoCandidates,
   getTokenMonogram,
   getWalletAdapterFamilyKey,
   hasActivePair,
@@ -61,6 +63,7 @@ import {
   type SwapWidgetWalletAdapter,
   TokenLogo,
   TokenOnChainLogo,
+  VERCEL_BLOB_LOGO_FALLBACK_URLS,
   validateSwapAmountForPair,
 } from "../src/index.js";
 
@@ -376,10 +379,16 @@ describe("@edel-finance/swap-widget", () => {
     expect(brandHtml).toContain('data-edel-brand-mark="true"');
 
     for (const symbol of KNOWN_TOKEN_LOGO_SYMBOLS) {
-      const svgHtml = renderToStaticMarkup(<TokenLogo symbol={symbol} size={22} />);
-      expect(svgHtml).toContain("<svg");
-      expect(svgHtml).toContain(`data-token-logo="${symbol}"`);
-      expect(svgHtml).not.toContain("data-token-logo-fallback");
+      const logoHtml = renderToStaticMarkup(<TokenLogo symbol={symbol} size={22} />);
+      if (symbol in VERCEL_BLOB_LOGO_FALLBACK_URLS) {
+        expect(logoHtml).toContain("<img");
+        expect(logoHtml).toContain(`src="${VERCEL_BLOB_LOGO_FALLBACK_URLS[symbol]}"`);
+        expect(logoHtml).toContain('data-token-logo-src="blob-fallback"');
+      } else {
+        expect(logoHtml).toContain("<svg");
+      }
+      expect(logoHtml).toContain(`data-token-logo="${symbol}"`);
+      expect(logoHtml).not.toContain("data-token-logo-fallback");
     }
 
     const fallbackHtml = renderToStaticMarkup(<TokenLogo symbol="TSLAe" size={22} />);
@@ -490,6 +499,127 @@ describe("@edel-finance/swap-widget", () => {
     expect(insecureFallbackHtml).toContain("<svg");
     expect(insecureFallbackHtml).not.toContain("<img");
     expect(insecureFallbackHtml).toContain('data-token-logo="QQQe"');
+  });
+
+  test("falls back from failing primary logoUrl to verified Vercel Blob URLs for CC and EDELx before inline SVG or monogram", async () => {
+    expect(getBlobFallbackLogoUrl("CC")).toBe(VERCEL_BLOB_LOGO_FALLBACK_URLS.CC);
+    expect(getBlobFallbackLogoUrl("cc")).toBe(VERCEL_BLOB_LOGO_FALLBACK_URLS.CC);
+    expect(getBlobFallbackLogoUrl("EDELx")).toBe(VERCEL_BLOB_LOGO_FALLBACK_URLS.EDELx);
+    expect(getBlobFallbackLogoUrl("EDEL")).toBe(VERCEL_BLOB_LOGO_FALLBACK_URLS.EDELx);
+    expect(getBlobFallbackLogoUrl("NVDAe")).toBeNull();
+
+    expect(getTokenLogoCandidates("CC", "https://assets.edel.finance/tokens/CC.png")).toEqual([
+      "https://assets.edel.finance/tokens/CC.png",
+      VERCEL_BLOB_LOGO_FALLBACK_URLS.CC,
+    ]);
+    expect(getTokenLogoCandidates("CC", VERCEL_BLOB_LOGO_FALLBACK_URLS.CC)).toEqual([
+      VERCEL_BLOB_LOGO_FALLBACK_URLS.CC,
+    ]);
+    expect(getTokenLogoCandidates("EDELx", null)).toEqual([VERCEL_BLOB_LOGO_FALLBACK_URLS.EDELx]);
+    expect(getTokenLogoCandidates("TSLAe", "https://assets.edel.finance/tokens/TSLAe.png")).toEqual(
+      ["https://assets.edel.finance/tokens/TSLAe.png"],
+    );
+
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+    };
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    try {
+      // 1. CC: primary assets.edel.finance fails -> Vercel Blob fallback -> inline SVG
+      await act(async () => {
+        root.render(
+          <TokenLogo symbol="CC" size={24} logoUrl="https://assets.edel.finance/tokens/CC.png" />,
+        );
+      });
+      let img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toBe("https://assets.edel.finance/tokens/CC.png");
+      expect(img?.getAttribute("data-token-logo-src")).toBe("remote");
+
+      await act(async () => {
+        img?.dispatchEvent(new win.Event("error"));
+      });
+      img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toBe(VERCEL_BLOB_LOGO_FALLBACK_URLS.CC);
+      expect(img?.getAttribute("data-token-logo-src")).toBe("blob-fallback");
+
+      await act(async () => {
+        img?.dispatchEvent(new win.Event("error"));
+      });
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector('svg[data-token-logo="CC"]')).not.toBeNull();
+
+      // 2. Switching symbol to EDELx resets error state and follows the same 3-tier chain
+      await act(async () => {
+        root.render(
+          <TokenLogo
+            symbol="EDELx"
+            size={24}
+            logoUrl="https://assets.edel.finance/tokens/EDELx.png"
+          />,
+        );
+      });
+      img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toBe("https://assets.edel.finance/tokens/EDELx.png");
+      expect(img?.getAttribute("data-token-logo-src")).toBe("remote");
+
+      await act(async () => {
+        img?.dispatchEvent(new win.Event("error"));
+      });
+      img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toBe(VERCEL_BLOB_LOGO_FALLBACK_URLS.EDELx);
+      expect(img?.getAttribute("data-token-logo-src")).toBe("blob-fallback");
+
+      await act(async () => {
+        img?.dispatchEvent(new win.Event("error"));
+      });
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector('svg[data-token-logo="EDELx"]')).not.toBeNull();
+
+      // 3. Unknown token without blob fallback degrades directly to monogram badge on error
+      await act(async () => {
+        root.render(
+          <TokenLogo
+            symbol="TSLAe"
+            size={24}
+            logoUrl="https://assets.edel.finance/tokens/TSLAe.png"
+          />,
+        );
+      });
+      img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toBe("https://assets.edel.finance/tokens/TSLAe.png");
+
+      await act(async () => {
+        img?.dispatchEvent(new win.Event("error"));
+      });
+      expect(container.querySelector("img")).toBeNull();
+      expect(
+        container.querySelector('svg[data-token-logo="TSLAe"][data-token-logo-fallback="true"]'),
+      ).not.toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
   });
 
   test("renders 4-step Deposit Bridge rail, USDCx Canton mini-badge, center flip button, and searchable token filtering", () => {

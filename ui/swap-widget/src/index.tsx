@@ -37,7 +37,9 @@ export {
   CantonChainBadge,
   EdelBrandMark,
   type EdelBrandMarkProps,
+  getBlobFallbackLogoUrl,
   getTokenDisplayName,
+  getTokenLogoCandidates,
   getTokenMonogram,
   isValidHttpsLogoUrl,
   KNOWN_ASSET_NAMES,
@@ -48,6 +50,7 @@ export {
   type TokenLogoProps,
   TokenOnChainLogo,
   type TokenOnChainLogoProps,
+  VERCEL_BLOB_LOGO_FALLBACK_URLS,
 } from "./logos.js";
 export {
   ALPINE_FOREST_THEMES,
