@@ -898,6 +898,16 @@ class CcxtV2ErrorResponse(BaseModel):
         "spot_convert_below_min_notional",
         "spot_convert_sell_unfilled",
         "spot_convert_squid_failed_usdcx_kept",
+        "pre_ipo_campaign_not_found",
+        "pre_ipo_campaign_closed",
+        "pre_ipo_account_forbidden",
+        "pre_ipo_account_cap_exceeded",
+        "pre_ipo_hard_cap_exceeded",
+        "pre_ipo_idempotency_conflict",
+        "pre_ipo_transfer_refused",
+        "pre_ipo_invalid_amount",
+        "pre_ipo_invalid_request",
+        "pre_ipo_unavailable",
     ]
     retryable: bool
     timestamp: int
@@ -3681,6 +3691,67 @@ class WithdrawalPartyTransferV2Request(BaseModel):
     squidSwap: dict[str, Any] | None = None
 
 
+PreIpoCampaigns = list[dict[str, Any]]
+
+
+class PreIpoCampaign(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    preIpoCampaignId: str
+    totalCommittedAtoms: str
+    participantCount: int
+    oversubscriptionRatioBps: str
+    status: Literal[
+        "scheduled",
+        "open",
+        "closing",
+        "settling",
+        "settled_launched",
+        "cancelled_refunding",
+        "cancelled_refunded",
+    ]
+    baseAsset: str
+    quoteAsset: Literal["USDCx"]
+    baseDecimals: int
+    offeringPriceAtoms: str
+    totalTokensAtoms: str
+    raiseGoalAtoms: str
+    softCapAtoms: str
+    minDepositAtoms: str
+    maxDepositPerAccountAtoms: str | None
+    allocationMode: Literal["pro_rata_oversubscribed", "hard_cap_fcfs"]
+    purchaseFeeBps: int
+    startAt: str
+    endAt: str
+    launchedMarketId: str | None
+    launchMarketConfig: dict[str, Any]
+
+
+class PreIpoDepositRequest(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    accountId: str | None = None
+    amountAtoms: str
+
+
+class PreIpoDepositReceipt(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    preIpoCampaignId: str
+    subscriptionId: str
+    amountAtoms: str
+    status: Literal["committed", "pending"]
+    engineTransferId: str
+
+
+PreIpoAllocations = list[dict[str, Any]]
+
+
+class ReferralSummary(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    tradingFeeRewards: dict[str, Any]
+    preIpoInvestmentRewards: dict[str, Any]
+
+
+ReferralAccruals = list[dict[str, Any]]
+
 OPENAPI_OPERATIONS: dict[str, tuple[str, str]] = {
     "getServiceHealth": ("GET", "/health"),
     "getServiceReadiness": ("GET", "/ready"),
@@ -4450,4 +4521,13 @@ OPENAPI_OPERATIONS: dict[str, tuple[str, str]] = {
     "createAppSessionHandoffV2": ("POST", "/v2/auth/app-handoff"),
     "exchangeAppSessionHandoffV2": ("POST", "/v2/auth/app-handoff/exchange"),
     "renewAuthSessionV2": ("POST", "/v2/auth/session/renew"),
+    "listPreIpoCampaigns": ("GET", "/v2/pre-ipo/campaigns"),
+    "getPreIpoCampaign": ("GET", "/v2/pre-ipo/campaigns/{preIpoCampaignId}"),
+    "depositPreIpoCampaign": (
+        "POST",
+        "/v2/pre-ipo/campaigns/{preIpoCampaignId}/deposits",
+    ),
+    "getPreIpoAllocations": ("GET", "/v2/pre-ipo/allocations"),
+    "getReferralSummary": ("GET", "/v2/referrals/summary"),
+    "getReferralAccruals": ("GET", "/v2/referrals/accruals"),
 }

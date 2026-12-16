@@ -21,6 +21,22 @@ from typing import Any, Literal
 
 import httpx
 
+from edel_finance import pre_ipo
+from edel_finance.pre_ipo import (
+    PreIpoAllocation,
+    PreIpoCampaign,
+    PreIpoCampaignUpdate,
+    PreIpoDepositReceipt,
+    PreIpoInvestmentAccrual,
+    PreIpoLaunchMarketConfig,
+    ReferralAccrual,
+    ReferralRewards,
+    ReferralSummary,
+    TradingFeeAccrual,
+    parse_pre_ipo_allocation,
+    parse_pre_ipo_campaign,
+)
+
 from edel_finance.generated import (
     asyncapi_channels,
     proto_models,
@@ -397,6 +413,57 @@ class EdelClient:
 
     # ---- Typed Market Data & Trading Methods ----
 
+    async def list_pre_ipo_campaigns(self) -> list[PreIpoCampaign]:
+        data = await self.call_operation("listPreIpoCampaigns")
+        return pre_ipo.campaigns.validate_python(data)
+
+    async def get_pre_ipo_campaign(self, pre_ipo_campaign_id: str) -> PreIpoCampaign:
+        data = await self.call_operation(
+            "getPreIpoCampaign", path_params=pre_ipo.campaign_path(pre_ipo_campaign_id)
+        )
+        return PreIpoCampaign.model_validate(data)
+
+    async def deposit_pre_ipo_campaign(
+        self,
+        pre_ipo_campaign_id: str,
+        amount_atoms: str,
+        *,
+        idempotency_key: str,
+        account_id: str | None = None,
+    ) -> PreIpoDepositReceipt:
+        """Reuse the same persisted key and inputs when retrying one deposit."""
+        data = await self.call_operation(
+            "depositPreIpoCampaign",
+            path_params=pre_ipo.campaign_path(pre_ipo_campaign_id),
+            json_body=pre_ipo.deposit_body(amount_atoms, account_id, idempotency_key),
+            idempotency_key=idempotency_key,
+        )
+        return PreIpoDepositReceipt.model_validate(data, strict=True)
+
+    async def get_pre_ipo_allocations(
+        self, *, account_id: str | None = None
+    ) -> list[PreIpoAllocation]:
+        data = await self.call_operation(
+            "getPreIpoAllocations", params=pre_ipo.account_query(account_id)
+        )
+        return pre_ipo.allocations.validate_python(data)
+
+    async def get_referral_summary(
+        self, *, account_id: str | None = None
+    ) -> ReferralSummary:
+        data = await self.call_operation(
+            "getReferralSummary", params=pre_ipo.account_query(account_id)
+        )
+        return ReferralSummary.model_validate(data)
+
+    async def get_referral_accruals(
+        self, *, account_id: str | None = None
+    ) -> list[ReferralAccrual]:
+        data = await self.call_operation(
+            "getReferralAccruals", params=pre_ipo.account_query(account_id)
+        )
+        return pre_ipo.accruals.validate_python(data)
+
     async def get_markets(
         self, *, market_type: Literal["spot", "perps"] | None = None
     ) -> Any:
@@ -725,6 +792,55 @@ class SyncEdelClient:
         assert last_exc is not None
         raise last_exc
 
+    def list_pre_ipo_campaigns(self) -> list[PreIpoCampaign]:
+        data = self.call_operation("listPreIpoCampaigns")
+        return pre_ipo.campaigns.validate_python(data)
+
+    def get_pre_ipo_campaign(self, pre_ipo_campaign_id: str) -> PreIpoCampaign:
+        data = self.call_operation(
+            "getPreIpoCampaign", path_params=pre_ipo.campaign_path(pre_ipo_campaign_id)
+        )
+        return PreIpoCampaign.model_validate(data)
+
+    def deposit_pre_ipo_campaign(
+        self,
+        pre_ipo_campaign_id: str,
+        amount_atoms: str,
+        *,
+        idempotency_key: str,
+        account_id: str | None = None,
+    ) -> PreIpoDepositReceipt:
+        """Reuse the same persisted key and inputs when retrying one deposit."""
+        data = self.call_operation(
+            "depositPreIpoCampaign",
+            path_params=pre_ipo.campaign_path(pre_ipo_campaign_id),
+            json_body=pre_ipo.deposit_body(amount_atoms, account_id, idempotency_key),
+            idempotency_key=idempotency_key,
+        )
+        return PreIpoDepositReceipt.model_validate(data, strict=True)
+
+    def get_pre_ipo_allocations(
+        self, *, account_id: str | None = None
+    ) -> list[PreIpoAllocation]:
+        data = self.call_operation(
+            "getPreIpoAllocations", params=pre_ipo.account_query(account_id)
+        )
+        return pre_ipo.allocations.validate_python(data)
+
+    def get_referral_summary(self, *, account_id: str | None = None) -> ReferralSummary:
+        data = self.call_operation(
+            "getReferralSummary", params=pre_ipo.account_query(account_id)
+        )
+        return ReferralSummary.model_validate(data)
+
+    def get_referral_accruals(
+        self, *, account_id: str | None = None
+    ) -> list[ReferralAccrual]:
+        data = self.call_operation(
+            "getReferralAccruals", params=pre_ipo.account_query(account_id)
+        )
+        return pre_ipo.accruals.validate_python(data)
+
     def get_markets(
         self, *, market_type: Literal["spot", "perps"] | None = None
     ) -> Any:
@@ -906,6 +1022,7 @@ class EdelRealtimeClient:
         self.ticket = ticket
         self._connect_fn = connect_fn
         self._ws: Any = None
+        self._authenticated_account: str | None = None
         self.channels = RealtimeChannelsApi(self)
 
     @property
@@ -916,6 +1033,7 @@ class EdelRealtimeClient:
         return f"{self.url}{sep}ticket={urllib.parse.quote(self.ticket, safe='')}"
 
     async def connect(self) -> None:
+        self._authenticated_account = None
         if self._connect_fn is not None:
             self._ws = await self._connect_fn(self.target_url)
             return
@@ -929,11 +1047,17 @@ class EdelRealtimeClient:
         *,
         market_id: str | None = None,
         account_id: str | None = None,
+        from_sequence: int | None = None,
     ) -> None:
         if self._ws is None:
             raise RuntimeError("Realtime WebSocket is not connected")
         await self._ws.send(
-            build_subscribe_frame(channel, market_id=market_id, account_id=account_id)
+            build_subscribe_frame(
+                channel,
+                market_id=market_id,
+                account_id=account_id,
+                from_sequence=from_sequence,
+            )
         )
 
     async def subscribe_channel(
@@ -942,10 +1066,55 @@ class EdelRealtimeClient:
         *,
         market_id: str | None = None,
         account_id: str | None = None,
+        from_sequence: int | None = None,
     ) -> None:
         if channel not in ASYNCAPI_CHANNEL_SPECS:
             raise ValueError(f"Unknown AsyncAPI channel: {channel}")
-        await self.subscribe(channel, market_id=market_id, account_id=account_id)
+        await self.subscribe(
+            channel,
+            market_id=market_id,
+            account_id=account_id,
+            from_sequence=from_sequence,
+        )
+
+    async def authenticate(self, ticket: str) -> None:
+        """Send a fresh ticket, then read the stream until the matching auth_ok arrives."""
+        if self._ws is None:
+            raise RuntimeError("Realtime WebSocket is not connected")
+        if not ticket.strip():
+            raise ValueError("A realtime ticket is required")
+        await self._ws.send(json.dumps({"op": "auth", "ticket": ticket}))
+
+    async def subscribe_pre_ipo_campaign(
+        self, pre_ipo_campaign_id: str, *, from_sequence: int | None = None
+    ) -> None:
+        pre_ipo.campaign_path(pre_ipo_campaign_id)
+        await self.subscribe_channel(
+            "pre_ipo.campaign",
+            market_id=pre_ipo_campaign_id,
+            from_sequence=from_sequence,
+        )
+
+    async def subscribe_pre_ipo_allocation(
+        self, account_id: str, *, from_sequence: int | None = None
+    ) -> None:
+        if (
+            not pre_ipo.account_query(account_id)
+            or self._authenticated_account != account_id
+        ):
+            raise RuntimeError("Wait for auth_ok for this account before subscribing")
+        await self.subscribe_channel(
+            "pre_ipo.allocation", account_id=account_id, from_sequence=from_sequence
+        )
+
+    def _decode_frame(self, raw: Any) -> Any:
+        frame = _safe_json(raw) if isinstance(raw, str) else raw
+        if isinstance(frame, dict):
+            if frame.get("op") == "private_subscriptions_dropped":
+                self._authenticated_account = None
+            elif frame.get("op") == "auth_ok":
+                self._authenticated_account = frame.get("accountId")
+        return frame
 
     async def ping(self) -> None:
         if self._ws is None:
@@ -956,18 +1125,19 @@ class EdelRealtimeClient:
         if self._ws is None:
             raise RuntimeError("Realtime WebSocket is not connected")
         raw = await self._ws.recv()
-        return _safe_json(raw) if isinstance(raw, str) else raw
+        return self._decode_frame(raw)
 
     async def listen(self) -> AsyncIterator[Any]:
         if self._ws is None:
             raise RuntimeError("Realtime WebSocket is not connected")
         async for raw in self._ws:
-            yield _safe_json(raw) if isinstance(raw, str) else raw
+            yield self._decode_frame(raw)
 
     async def close(self) -> None:
         if self._ws is not None:
             await self._ws.close()
             self._ws = None
+            self._authenticated_account = None
 
 
 def build_subscribe_frame(
@@ -975,6 +1145,7 @@ def build_subscribe_frame(
     *,
     market_id: str | None = None,
     account_id: str | None = None,
+    from_sequence: int | None = None,
 ) -> str:
     """Build a realtime-subscribe/v1 WebSocket subscribe frame."""
     frame: dict[str, Any] = {
@@ -986,6 +1157,10 @@ def build_subscribe_frame(
         frame["marketId"] = market_id
     if account_id is not None:
         frame["accountId"] = account_id
+    if from_sequence is not None:
+        if not pre_ipo.valid_sequence(from_sequence):
+            raise ValueError("from_sequence must be a positive safe integer")
+        frame["fromSequence"] = from_sequence
     return json.dumps(frame)
 
 
@@ -1016,6 +1191,18 @@ __all__ = [
     "NETWORK_ENDPOINTS",
     "OPENAPI_OPERATION_SPECS",
     "OpenApiOperationSpec",
+    "PreIpoAllocation",
+    "PreIpoCampaign",
+    "PreIpoCampaignUpdate",
+    "PreIpoDepositReceipt",
+    "PreIpoInvestmentAccrual",
+    "PreIpoLaunchMarketConfig",
+    "ReferralAccrual",
+    "ReferralRewards",
+    "ReferralSummary",
+    "TradingFeeAccrual",
+    "parse_pre_ipo_allocation",
+    "parse_pre_ipo_campaign",
     "RealtimeChannelsApi",
     "SyncEdelClient",
     "SyncOperationsApi",

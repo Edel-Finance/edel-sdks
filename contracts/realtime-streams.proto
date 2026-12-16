@@ -189,6 +189,8 @@ message RealtimeStreamDataMessage {
     RealtimeXreserveBridgeStatePayload xreserve_bridge_state = 41;
     RealtimeAccountSettlementPayload account_settlement = 42;
     RealtimeMarketOrderbookPayload market_orderbook = 43;
+    RealtimePreIpoCampaignPayload pre_ipo_campaign = 48;
+    RealtimePreIpoAllocationPayload pre_ipo_allocation = 49;
   }
 }
 
@@ -881,3 +883,21 @@ message RealtimeMarketOrderbookPayload {
   RealtimeMarketOrderbookPayloadInfo info = 10;
 }
 
+message RealtimePreIpoCampaignPayload {
+  string pre_ipo_campaign_id = 1;
+  string total_committed_atoms = 2;
+  uint64 participant_count = 3;
+  string oversubscription_ratio_bps = 4;
+  string status = 5;
+}
+
+message RealtimePreIpoAllocationPayload {
+  string pre_ipo_campaign_id = 1;
+  string committed_usdcx_atoms = 2;
+  string accepted_usdcx_atoms = 3;
+  string allocated_token_atoms = 4;
+  string refund_usdcx_atoms = 5;
+  string purchase_fee_atoms = 6;
+  string status = 7;
+  bool final = 8;
+}

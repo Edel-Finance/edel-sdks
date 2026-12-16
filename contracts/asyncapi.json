@@ -466,6 +466,34 @@
       "x-edel-auth": "none",
       "x-edel-snapshot-source": "GET /v2/markets/{symbol}/book",
       "x-edel-source-status": "derived"
+    },
+    "pre_ipo.campaign": {
+      "address": "pre_ipo.campaign",
+      "title": "Pre-IPO Campaign",
+      "summary": "public market realtime updates.",
+      "description": "Payload schema: RealtimePreIpoCampaignPayload. Authentication: none. Source: Pre-IPO subscription and campaign commits. Subscribe with the preIpoCampaignId as marketId to receive totals and lifecycle changes for one campaign.",
+      "messages": {
+        "RealtimePreIpoCampaignPayload": {
+          "$ref": "#/components/messages/RealtimePreIpoCampaignPayload"
+        }
+      },
+      "x-edel-auth": "none",
+      "x-edel-snapshot-source": "GET /v2/pre-ipo/campaigns/{preIpoCampaignId}",
+      "x-edel-source-status": "projection"
+    },
+    "pre_ipo.allocation": {
+      "address": "pre_ipo.allocation",
+      "title": "Pre-IPO Allocation",
+      "summary": "private account realtime updates.",
+      "description": "Payload schema: RealtimePreIpoAllocationPayload. Authentication: realtime ticket, sent in an auth frame before subscribing. Source: Private estimates, refunds and final Pre-IPO allocations for the authenticated account.",
+      "messages": {
+        "RealtimePreIpoAllocationPayload": {
+          "$ref": "#/components/messages/RealtimePreIpoAllocationPayload"
+        }
+      },
+      "x-edel-auth": "realtime ticket, sent in an auth frame before subscribing",
+      "x-edel-snapshot-source": "GET /v2/pre-ipo/allocations",
+      "x-edel-source-status": "projection"
     }
   },
   "operations": {
@@ -852,6 +880,30 @@
           "$ref": "#/channels/market.orderbook/messages/RealtimeMarketOrderbookPayload"
         }
       ]
+    },
+    "receivePreIpoCampaign": {
+      "action": "receive",
+      "summary": "Receive pre_ipo.campaign data.",
+      "channel": {
+        "$ref": "#/channels/pre_ipo.campaign"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/pre_ipo.campaign/messages/RealtimePreIpoCampaignPayload"
+        }
+      ]
+    },
+    "receivePreIpoAllocation": {
+      "action": "receive",
+      "summary": "Receive pre_ipo.allocation data.",
+      "channel": {
+        "$ref": "#/channels/pre_ipo.allocation"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/pre_ipo.allocation/messages/RealtimePreIpoAllocationPayload"
+        }
+      ]
     }
   },
   "components": {
@@ -1143,6 +1195,24 @@
         "payload": {
           "$ref": "#/components/schemas/RealtimeMarketOrderbookPayloadMessage"
         }
+      },
+      "RealtimePreIpoCampaignPayload": {
+        "name": "RealtimePreIpoCampaignPayload",
+        "title": "Pre-IPO Campaign data",
+        "summary": "A data message for pre_ipo.campaign.",
+        "contentType": "application/json",
+        "payload": {
+          "$ref": "#/components/schemas/RealtimePreIpoCampaignPayloadMessage"
+        }
+      },
+      "RealtimePreIpoAllocationPayload": {
+        "name": "RealtimePreIpoAllocationPayload",
+        "title": "Pre-IPO Allocation data",
+        "summary": "A data message for pre_ipo.allocation.",
+        "contentType": "application/json",
+        "payload": {
+          "$ref": "#/components/schemas/RealtimePreIpoAllocationPayloadMessage"
+        }
       }
     },
     "schemas": {
@@ -1226,7 +1296,9 @@
                     "account.squid-transfers",
                     "account.xreserve-bridge",
                     "account.settlement",
-                    "market.orderbook"
+                    "market.orderbook",
+                    "pre_ipo.campaign",
+                    "pre_ipo.allocation"
                   ]
                 },
                 "visibility": {
@@ -1380,7 +1452,9 @@
               "account.squid-transfers",
               "account.xreserve-bridge",
               "account.settlement",
-              "market.orderbook"
+              "market.orderbook",
+              "pre_ipo.campaign",
+              "pre_ipo.allocation"
             ]
           },
           "series": {
@@ -1478,7 +1552,9 @@
               "account.squid-transfers",
               "account.xreserve-bridge",
               "account.settlement",
-              "market.orderbook"
+              "market.orderbook",
+              "pre_ipo.campaign",
+              "pre_ipo.allocation"
             ]
           },
           "series": {
@@ -1853,7 +1929,9 @@
                         "account.squid-transfers",
                         "account.xreserve-bridge",
                         "account.settlement",
-                        "market.orderbook"
+                        "market.orderbook",
+                        "pre_ipo.campaign",
+                        "pre_ipo.allocation"
                       ]
                     },
                     "sequence": {
@@ -2096,7 +2174,9 @@
               "account.squid-transfers",
               "account.xreserve-bridge",
               "account.settlement",
-              "market.orderbook"
+              "market.orderbook",
+              "pre_ipo.campaign",
+              "pre_ipo.allocation"
             ]
           },
           "sequence": {
@@ -2253,7 +2333,9 @@
                     "account.squid-transfers",
                     "account.xreserve-bridge",
                     "account.settlement",
-                    "market.orderbook"
+                    "market.orderbook",
+                    "pre_ipo.campaign",
+                    "pre_ipo.allocation"
                   ]
                 },
                 "series": {
@@ -2405,7 +2487,9 @@
               "account.squid-transfers",
               "account.xreserve-bridge",
               "account.settlement",
-              "market.orderbook"
+              "market.orderbook",
+              "pre_ipo.campaign",
+              "pre_ipo.allocation"
             ]
           },
           "safeMessage": {
@@ -11139,6 +11223,308 @@
           },
           "payload": {
             "$ref": "#/components/schemas/RealtimeMarketOrderbookPayload"
+          }
+        },
+        "required": [
+          "version",
+          "messageId",
+          "type",
+          "channel",
+          "sequence",
+          "occurredAtEpochMs",
+          "visibility",
+          "checkpoint",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimePreIpoCampaignPayload": {
+        "type": "object",
+        "properties": {
+          "preIpoCampaignId": {
+            "type": "string",
+            "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "totalCommittedAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "participantCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "oversubscriptionRatioBps": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "open",
+              "closing",
+              "settling",
+              "settled_launched",
+              "cancelled_refunding",
+              "cancelled_refunded"
+            ]
+          }
+        },
+        "required": [
+          "preIpoCampaignId",
+          "totalCommittedAtoms",
+          "participantCount",
+          "oversubscriptionRatioBps",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimePreIpoCampaignPayloadMessage": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "realtime-stream/v1"
+          },
+          "messageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "const": "data"
+          },
+          "channel": {
+            "type": "string",
+            "const": "pre_ipo.campaign"
+          },
+          "sequence": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "occurredAtEpochMs": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "visibility": {
+            "type": "string",
+            "const": "public"
+          },
+          "marketId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "local",
+              "development",
+              "staging",
+              "production"
+            ]
+          },
+          "checkpoint": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "journal",
+                  "projection",
+                  "system"
+                ]
+              },
+              "journalSequence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "journalRecordHash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "readModelSequence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "readModelDigest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "description": "Identifies the projection state this frame was derived from, paired with `readModelSequence`; required together when `kind` is `projection`. WHAT IT COVERS IS THE PRODUCER'S CHOICE and is not uniform across channels — some producers hash the payload, others hash only the durable rows behind it, and others hash a projection checkpoint rather than any content. Use it to detect CHANGE between frames on the same channel; do not assume it can be recomputed from this payload."
+              },
+              "sourceEventId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "payload": {
+            "$ref": "#/components/schemas/RealtimePreIpoCampaignPayload"
+          }
+        },
+        "required": [
+          "version",
+          "messageId",
+          "type",
+          "channel",
+          "sequence",
+          "occurredAtEpochMs",
+          "visibility",
+          "checkpoint",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimePreIpoAllocationPayload": {
+        "type": "object",
+        "properties": {
+          "preIpoCampaignId": {
+            "type": "string",
+            "pattern": "^pic_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "committedUsdcxAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "acceptedUsdcxAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "allocatedTokenAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "refundUsdcxAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "purchaseFeeAtoms": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "open",
+              "closing",
+              "settling",
+              "settled_launched",
+              "cancelled_refunding",
+              "cancelled_refunded"
+            ]
+          },
+          "final": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "preIpoCampaignId",
+          "committedUsdcxAtoms",
+          "acceptedUsdcxAtoms",
+          "allocatedTokenAtoms",
+          "refundUsdcxAtoms",
+          "purchaseFeeAtoms",
+          "status",
+          "final"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimePreIpoAllocationPayloadMessage": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "realtime-stream/v1"
+          },
+          "messageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "const": "data"
+          },
+          "channel": {
+            "type": "string",
+            "const": "pre_ipo.allocation"
+          },
+          "sequence": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "occurredAtEpochMs": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "visibility": {
+            "type": "string",
+            "const": "private"
+          },
+          "marketId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "local",
+              "development",
+              "staging",
+              "production"
+            ]
+          },
+          "checkpoint": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "journal",
+                  "projection",
+                  "system"
+                ]
+              },
+              "journalSequence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "journalRecordHash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "readModelSequence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "readModelDigest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "description": "Identifies the projection state this frame was derived from, paired with `readModelSequence`; required together when `kind` is `projection`. WHAT IT COVERS IS THE PRODUCER'S CHOICE and is not uniform across channels — some producers hash the payload, others hash only the durable rows behind it, and others hash a projection checkpoint rather than any content. Use it to detect CHANGE between frames on the same channel; do not assume it can be recomputed from this payload."
+              },
+              "sourceEventId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "payload": {
+            "$ref": "#/components/schemas/RealtimePreIpoAllocationPayload"
           }
         },
         "required": [

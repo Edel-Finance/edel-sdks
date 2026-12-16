@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
+import sample from "../../fixtures/pre-ipo.json" with { type: "json" };
 import {
   atomsToDecimal,
   DEFAULT_MAX_SLIPPAGE_BPS,
@@ -85,6 +86,243 @@ class FakeWebSocket {
     }
   }
 }
+
+describe("Pre-IPO campaigns and referrals", () => {
+  const { preIpoCampaignId: id } = sample.campaign;
+  const { amountAtoms } = sample.receipt;
+  const base = "/v2/pre-ipo/campaigns";
+  const key = "persisted-deposit-key";
+
+  for (const persona of ["app", "trader", "organization"]) {
+    test(`${persona} uses exact atoms, stable retries and scoped referral reads`, async () => {
+      const accountId = persona === "organization" ? "sub/investor+1" : undefined;
+      const responses = [
+        mockJsonResponse([sample.campaign]),
+        mockJsonResponse(sample.campaign),
+        mockJsonResponse({ code: "pre_ipo_unavailable" }, 503),
+        mockJsonResponse(sample.receipt, 201),
+        mockJsonResponse([sample.allocation]),
+        mockJsonResponse(sample.summary),
+        mockJsonResponse(sample.accruals),
+      ];
+      const requests: Request[] = [];
+      const client = new EdelClient({
+        network: "testnet",
+        ...(persona === "app" ? { bearerToken: persona } : { apiKey: persona }),
+        retryBaseDelayMs: 0,
+        maxRetries: 1,
+        fetchImpl: (async (input, init) => {
+          requests.push(new Request(input, init));
+          return responses.shift();
+        }) as typeof fetch,
+      });
+      expect(await client.listPreIpoCampaigns()).toEqual([sample.campaign]);
+      expect(await client.getPreIpoCampaign(id)).toEqual(sample.campaign);
+      expect(await client.depositPreIpoCampaign(id, { amountAtoms, accountId }, key)).toEqual(
+        sample.receipt,
+      );
+      expect(await client.getPreIpoAllocations(accountId)).toEqual([sample.allocation]);
+      expect(await client.getReferralSummary(accountId)).toEqual(sample.summary);
+      expect(await client.getReferralAccruals(accountId)).toEqual(sample.accruals);
+      const detail = `${base}/${id}`;
+      expect(requests.map((req) => new URL(req.url).pathname)).toEqual([
+        base,
+        detail,
+        `${detail}/deposits`,
+        `${detail}/deposits`,
+        "/v2/pre-ipo/allocations",
+        "/v2/referrals/summary",
+        "/v2/referrals/accruals",
+      ]);
+      for (const [index, req] of requests.entries()) {
+        expect(req.headers.get("Authorization")).toBe(`Bearer ${persona}`);
+        expect(new URL(req.url).searchParams.get("accountId")).toBe(
+          index >= 4 ? (accountId ?? null) : null,
+        );
+        if (index === 2 || index === 3) {
+          expect(req.method).toBe("POST");
+          expect(req.headers.get("Idempotency-Key")).toBe(key);
+          expect(await req.json()).toStrictEqual(
+            accountId ? { amountAtoms, accountId } : { amountAtoms },
+          );
+        } else {
+          expect(req.method).toBe("GET");
+        }
+      }
+    });
+  }
+
+  test("keeps a pending receipt and a definitive refusal distinct", async () => {
+    let attempts = 0;
+    const client = new EdelClient({
+      fetchImpl: (async () => {
+        if (++attempts === 1)
+          return mockJsonResponse({ ...sample.receipt, status: "pending" }, 201);
+        return mockJsonResponse({ code: "pre_ipo_idempotency_conflict", message: "Conflict" }, 409);
+      }) as typeof fetch,
+    });
+    expect((await client.depositPreIpoCampaign(id, { amountAtoms }, key)).status).toBe("pending");
+    await expect(client.depositPreIpoCampaign(id, { amountAtoms: "1" }, key)).rejects.toMatchObject(
+      {
+        status: 409,
+        code: "pre_ipo_idempotency_conflict",
+      },
+    );
+    expect(attempts).toBe(2);
+  });
+
+  test("invalid inputs never reach the network", () => {
+    let attempts = 0;
+    const client = new EdelClient({
+      fetchImpl: (async () => {
+        attempts++;
+        return mockJsonResponse({});
+      }) as typeof fetch,
+    });
+    for (const invalid of [
+      "0",
+      "00",
+      "-1",
+      "1.1",
+      "10e2",
+      "1".repeat(39),
+      1 as unknown as string,
+    ]) {
+      expect(() => client.depositPreIpoCampaign(id, { amountAtoms: invalid }, key)).toThrow(
+        "amountAtoms",
+      );
+    }
+    for (const invalid of ["", " ", "line\nbreak", "α", "a".repeat(129)]) {
+      expect(() => client.depositPreIpoCampaign(id, { amountAtoms }, invalid)).toThrow(
+        "idempotencyKey",
+      );
+      expect(() =>
+        client.depositPreIpoCampaign(id, { amountAtoms, accountId: invalid }, key),
+      ).toThrow("accountId");
+      expect(() => client.getPreIpoAllocations(invalid)).toThrow("accountId");
+      expect(() => client.getReferralAccruals(invalid)).toThrow("accountId");
+      expect(() => client.getReferralSummary(invalid)).toThrow("accountId");
+    }
+    expect(() => client.getPreIpoCampaign("..")).toThrow("preIpoCampaignId");
+    expect(attempts).toBe(0);
+  });
+
+  test("only delivers matching WS data and waits for each account binding", () => {
+    const realtime = new EdelRealtimeClient({
+      url: "wss://example.test/streams/v1/ws",
+      webSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+    });
+    const campaigns: unknown[] = [];
+    const allocations: unknown[] = [];
+    const stopPublic = realtime.subscribePreIpoCampaign(id, (event, sequence) =>
+      campaigns.push([sequence, event]),
+    );
+    const stopPrivate = realtime.subscribePreIpoAllocation(
+      "mine",
+      (event, sequence) => allocations.push([sequence, event]),
+      41,
+    );
+    for (const cursor of [-1, 0, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => realtime.subscribePreIpoCampaign(id, () => {}, cursor)).toThrow("fromSequence");
+    }
+    expect(() => realtime.subscribePreIpoAllocation("mine", () => {}, 23)).toThrow("cursor");
+    expect(() => realtime.authenticate("ticket")).toThrow("connected");
+    expect(() => realtime.subscribePreIpoCampaign("*", () => {})).toThrow("preIpoCampaignId");
+    realtime.connect();
+    const socket = FakeWebSocket.instances.at(-1) as FakeWebSocket;
+    socket.triggerOpen();
+    expect(socket.sent).toHaveLength(1);
+    expect(JSON.parse(socket.sent[0])).toMatchObject({
+      version: "realtime-subscribe/v1",
+      channel: "pre_ipo.campaign",
+      marketId: id,
+    });
+    expect(() => realtime.authenticate(" ")).toThrow("ticket");
+    realtime.authenticate("fresh");
+    expect(JSON.parse(socket.sent[1])).toEqual({ op: "auth", ticket: "fresh" });
+    const data = { version: "realtime-stream/v1", type: "data", sequence: 41 };
+    const campaign = {
+      ...data,
+      channel: "pre_ipo.campaign",
+      marketId: id,
+      visibility: "public",
+      payload: sample.campaignUpdate,
+    };
+    const allocation = {
+      ...data,
+      channel: "pre_ipo.allocation",
+      accountId: "mine",
+      visibility: "private",
+      payload: sample.allocation,
+    };
+    const ready = { op: "auth_ok", accountId: "mine" };
+    socket.triggerMessage({ op: "auth_ok", accountId: "other" });
+    socket.triggerMessage(allocation);
+    expect(socket.sent).toHaveLength(2);
+    socket.triggerMessage(ready);
+    socket.triggerMessage(ready);
+    expect(socket.sent).toHaveLength(3);
+    expect(JSON.parse(socket.sent[2])).toMatchObject({
+      version: "realtime-subscribe/v1",
+      channel: "pre_ipo.allocation",
+      accountId: "mine",
+      fromSequence: 41,
+    });
+    for (const frame of [
+      null,
+      "ping",
+      { ...campaign, sequence: 0 },
+      { ...campaign, sequence: "41" },
+      { ...campaign, payload: { ...sample.campaignUpdate, status: "draft" } },
+      { ...campaign, marketId: "other" },
+      { ...campaign, payload: null },
+      { ...campaign, payload: { ...sample.campaignUpdate, participantCount: -1 } },
+      {
+        ...campaign,
+        payload: { ...sample.campaignUpdate, preIpoCampaignId: id.replace("1111", "2222") },
+      },
+      { ...allocation, accountId: "other" },
+      { ...allocation, visibility: "public" },
+      { ...allocation, type: "subscribed" },
+      { ...allocation, payload: { ...sample.allocation, status: "bogus" } },
+      { ...allocation, payload: { ...sample.allocation, purchaseFeeAtoms: 0 } },
+    ])
+      socket.triggerMessage(frame);
+    const observed: number[] = [];
+    const releaseSecond = realtime.subscribePreIpoCampaign(id, (_, seq) => observed.push(seq));
+    socket.triggerMessage(campaign);
+    releaseSecond();
+    releaseSecond();
+    expect(observed).toEqual([41]);
+    expect(socket.sent).toHaveLength(3);
+    socket.triggerMessage(allocation);
+    socket.triggerMessage({ op: "private_subscriptions_dropped" });
+    socket.triggerMessage(allocation);
+    expect(campaigns).toEqual([[41, sample.campaignUpdate]]);
+    expect(allocations).toEqual([[41, sample.allocation]]);
+    socket.triggerMessage({ ...campaign, sequence: 44 });
+    expect(observed).toEqual([41]);
+    socket.triggerMessage(ready);
+    expect(socket.sent).toHaveLength(4);
+    socket.close();
+    realtime.connect();
+    const next = FakeWebSocket.instances.at(-1) as FakeWebSocket;
+    next.triggerOpen();
+    socket.triggerMessage(ready);
+    expect(next.sent).toHaveLength(1);
+    next.triggerMessage(ready);
+    expect(next.sent).toHaveLength(2);
+    expect(next.sent.map((raw) => JSON.parse(raw).fromSequence)).toEqual([42, 42]);
+    stopPublic();
+    stopPrivate();
+    expect(next.sent).toHaveLength(2);
+    next.triggerMessage(campaign);
+    next.triggerMessage(allocation);
+    expect(allocations).toHaveLength(1);
+    expect(campaigns).toHaveLength(2);
+    realtime.close();
+  });
+});
 
 describe("EdelClient core & typed REST methods", () => {
   test("routes MainNet and TestNet endpoints with zero DevNet presets", () => {
@@ -597,6 +835,21 @@ describe("EdelRealtimeClient", () => {
 });
 
 describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () => {
+  test("Pre-IPO oneof fields 48 and 49 round-trip exact amounts and preserve finality", () => {
+    const schema = proto.RealtimeStreamDataMessageSchema;
+    for (const [field, payload, tag] of [
+      ["preIpoCampaign", { ...sample.campaignUpdate, participantCount: "2" }, 0x82],
+      ["preIpoAllocation", sample.allocation, 0x8a],
+    ] as const) {
+      const frame = fromJson(schema, { [field]: payload });
+      const wire = toBinary(schema, frame);
+      expect([...wire.slice(0, 2)]).toEqual([tag, 0x03]);
+      const decoded = fromBinary(schema, wire);
+      expect(decoded.payload.case).toBe(field);
+      expect(toJson(schema, decoded)).toEqual({ [field]: payload });
+    }
+  });
+
   test("binary and canonical JSON round-trip for RealtimeStreamServerMessage", () => {
     const msg = create(proto.RealtimeStreamServerMessageSchema, {
       message: {

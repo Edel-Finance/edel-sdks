@@ -214,6 +214,10 @@ describe("100% OpenAPI and AsyncAPI contract coverage (TypeScript SDK)", () => {
     for (const cb of listeners.open ?? []) {
       cb({});
     }
+    for (const cb of listeners.message ?? []) {
+      cb({ data: JSON.stringify({ op: "auth_ok", accountId: "acc_test" }) });
+    }
+    receivedByChannel.clear();
 
     const subscribedChannels = new Set(
       sentFrames

@@ -628,7 +628,7 @@ export type CcxtV2ErrorResponse = {
     /**
      * For sub-account funding, partner_organization_required identifies a trader credential, sub_account_transfer_pair_refused identifies an invalid pair, sub_account_not_found identifies a missing or foreign sub-account, and sub_account_external_transfer_refused identifies external funding. Only the organization's mother account can fund a sub-account. Available to partner organizations only.
      */
-    code: 'promo_code_unknown' | 'promo_code_expired' | 'promo_code_exhausted' | 'account_not_eligible' | 'promo_code_already_redeemed' | 'invalid_request' | 'unauthorized' | 'forbidden' | 'not_found' | 'idempotency_key_required' | 'rate_limited' | 'operation_not_available' | 'feature_disabled' | 'kyc_required' | 'command_rejected' | 'xreserve_bridge_not_ready' | 'snapshot_unavailable' | 'service_degraded' | 'order_intake_stopped' | 'account_intake_stopped' | 'withdrawal_intake_stopped' | 'deposit_intake_stopped' | 'channel_disabled' | 'access_blocked' | 'access_not_allowlisted' | 'canton_offline' | 'dependency_unavailable' | 'account_legacy_excluded' | 'bot_fence_stale' | 'api_key_already_rotated' | 'passkey_registration_required' | 'passkey_rejected' | 'account_exists_sign_in' | 'registration_in_progress_recover' | 'malformed_command' | 'malformed_order_command' | 'unsupported_order_command' | 'duplicate_order_command' | 'idempotency_key_conflict' | 'unknown_market' | 'unknown_order' | 'invalid_account' | 'invalid_side' | 'invalid_order_id' | 'invalid_order_type' | 'market_order_unavailable' | 'invalid_price' | 'invalid_quantity' | 'invalid_leverage' | 'invalid_slippage' | 'market_halted' | 'duplicate_order_id' | 'market_not_open' | 'market_session_closed' | 'market_pre_close_cutoff' | 'reduce_only_required' | 'reduce_only_position_unavailable' | 'self_trade_prevented' | 'post_only_would_cross' | 'max_matches_exceeded' | 'insufficient_balance' | 'reduce_only_not_supported' | 'spot_disabled' | 'iceberg_not_supported' | 'invalid_iceberg_quantity' | 'risk_reserve_unavailable' | 'invalid_status_transition' | 'sequencer_rejected' | 'unknown_margin_account' | 'invalid_order_size' | 'withdrawals_blocked' | 'liquidation_candidate' | 'bad_debt' | 'insufficient_margin' | 'leverage_exceeds_market_max' | 'reserve_id_conflict' | 'unknown_reserve' | 'mark_unavailable' | 'insufficient_liquidity' | 'invalid_preview_request' | 'agents_spot_disabled' | 'agents_perps_disabled' | 'order_rejected_unmapped' | 'order_notional_below_minimum' | 'gtd_expire_time_in_past' | 'listing_request_requester_not_owned' | 'listing_request_requester_kind_unsupported' | 'listing_request_pending_exists' | 'listing_request_market_exists' | 'listing_request_issuer_unknown' | 'spot_quote_not_venue_settlement_asset' | 'listing_request_asset_exists' | 'listing_request_limits_out_of_range' | 'listing_request_market_shape_invalid' | 'listing_request_account_pending_limit' | 'listing_requests_not_accepted' | 'listing_request_logo_missing' | 'listing_request_deposit_not_confirmed' | 'listing_request_deposit_accept_pending' | 'listing_request_deposit_closed' | 'listing_request_logo_closed' | 'organization_not_found' | 'organization_permission_required' | 'organization_role_required' | 'partner_organization_required' | 'organization_key_required' | 'organization_key_malformed' | 'organization_key_unknown' | 'organization_key_revoked' | 'organization_key_store_unavailable' | 'organization_member_not_found' | 'organization_member_role_fixed' | 'organization_member_changed' | 'organization_owner_protected' | 'organization_last_owner' | 'sub_account_key_scope_refused' | 'sub_account_mother_not_configured' | 'sub_account_mother_ambiguous' | 'sub_account_parent_mismatch' | 'sub_account_parent_not_linked' | 'sub_account_parent_conflict' | 'sub_account_parent_without_party' | 'sub_account_limit_reached' | 'sub_account_name_taken' | 'sub_account_parent_linked_elsewhere' | 'sub_account_not_found' | 'sub_account_not_empty' | 'sub_account_holds_positions' | 'sub_account_holds_tokens' | 'sub_account_exposure_unavailable' | 'sub_account_external_transfer_refused' | 'engine_account_capacity_exceeded' | 'sub_account_transfer_pair_refused' | 'sub_account_transfer_asset_refused' | 'transfer_eligibility_insufficient' | 'transfer_blocked' | 'venue_halted' | 'account_unavailable' | 'recipient_not_found' | 'self_transfer_not_allowed' | 'recipient_closed' | 'sender_restricted' | 'internal_transfer_asset_refused' | 'organization_funding_decimals_conflict' | 'organization_funding_currency_reserved' | 'organization_funding_currency_ambiguous' | 'twap_duration_out_of_range' | 'twap_size_below_minimum' | 'twap_slice_below_lot' | 'parent_order_limit_reached' | 'market_product_mismatch' | 'product_history_scan_bound' | 'ioc_post_only_conflict' | 'ioc_iceberg_conflict' | 'limit_ioc_not_served_on_perps' | 'fok_post_only_conflict' | 'fok_iceberg_conflict' | 'limit_fok_not_served_on_perps' | 'gtd_expire_time_required' | 'expire_time_not_allowed' | 'limit_gtd_not_served_on_perps' | 'insufficient_orderbook_liquidity' | 'withdrawal_amount_below_fee' | 'spot_convert_market_unavailable' | 'spot_convert_invalid_lot_size' | 'spot_convert_below_min_notional' | 'spot_convert_sell_unfilled' | 'spot_convert_squid_failed_usdcx_kept';
+    code: 'promo_code_unknown' | 'promo_code_expired' | 'promo_code_exhausted' | 'account_not_eligible' | 'promo_code_already_redeemed' | 'invalid_request' | 'unauthorized' | 'forbidden' | 'not_found' | 'idempotency_key_required' | 'rate_limited' | 'operation_not_available' | 'feature_disabled' | 'kyc_required' | 'command_rejected' | 'xreserve_bridge_not_ready' | 'snapshot_unavailable' | 'service_degraded' | 'order_intake_stopped' | 'account_intake_stopped' | 'withdrawal_intake_stopped' | 'deposit_intake_stopped' | 'channel_disabled' | 'access_blocked' | 'access_not_allowlisted' | 'canton_offline' | 'dependency_unavailable' | 'account_legacy_excluded' | 'bot_fence_stale' | 'api_key_already_rotated' | 'passkey_registration_required' | 'passkey_rejected' | 'account_exists_sign_in' | 'registration_in_progress_recover' | 'malformed_command' | 'malformed_order_command' | 'unsupported_order_command' | 'duplicate_order_command' | 'idempotency_key_conflict' | 'unknown_market' | 'unknown_order' | 'invalid_account' | 'invalid_side' | 'invalid_order_id' | 'invalid_order_type' | 'market_order_unavailable' | 'invalid_price' | 'invalid_quantity' | 'invalid_leverage' | 'invalid_slippage' | 'market_halted' | 'duplicate_order_id' | 'market_not_open' | 'market_session_closed' | 'market_pre_close_cutoff' | 'reduce_only_required' | 'reduce_only_position_unavailable' | 'self_trade_prevented' | 'post_only_would_cross' | 'max_matches_exceeded' | 'insufficient_balance' | 'reduce_only_not_supported' | 'spot_disabled' | 'iceberg_not_supported' | 'invalid_iceberg_quantity' | 'risk_reserve_unavailable' | 'invalid_status_transition' | 'sequencer_rejected' | 'unknown_margin_account' | 'invalid_order_size' | 'withdrawals_blocked' | 'liquidation_candidate' | 'bad_debt' | 'insufficient_margin' | 'leverage_exceeds_market_max' | 'reserve_id_conflict' | 'unknown_reserve' | 'mark_unavailable' | 'insufficient_liquidity' | 'invalid_preview_request' | 'agents_spot_disabled' | 'agents_perps_disabled' | 'order_rejected_unmapped' | 'order_notional_below_minimum' | 'gtd_expire_time_in_past' | 'listing_request_requester_not_owned' | 'listing_request_requester_kind_unsupported' | 'listing_request_pending_exists' | 'listing_request_market_exists' | 'listing_request_issuer_unknown' | 'spot_quote_not_venue_settlement_asset' | 'listing_request_asset_exists' | 'listing_request_limits_out_of_range' | 'listing_request_market_shape_invalid' | 'listing_request_account_pending_limit' | 'listing_requests_not_accepted' | 'listing_request_logo_missing' | 'listing_request_deposit_not_confirmed' | 'listing_request_deposit_accept_pending' | 'listing_request_deposit_closed' | 'listing_request_logo_closed' | 'organization_not_found' | 'organization_permission_required' | 'organization_role_required' | 'partner_organization_required' | 'organization_key_required' | 'organization_key_malformed' | 'organization_key_unknown' | 'organization_key_revoked' | 'organization_key_store_unavailable' | 'organization_member_not_found' | 'organization_member_role_fixed' | 'organization_member_changed' | 'organization_owner_protected' | 'organization_last_owner' | 'sub_account_key_scope_refused' | 'sub_account_mother_not_configured' | 'sub_account_mother_ambiguous' | 'sub_account_parent_mismatch' | 'sub_account_parent_not_linked' | 'sub_account_parent_conflict' | 'sub_account_parent_without_party' | 'sub_account_limit_reached' | 'sub_account_name_taken' | 'sub_account_parent_linked_elsewhere' | 'sub_account_not_found' | 'sub_account_not_empty' | 'sub_account_holds_positions' | 'sub_account_holds_tokens' | 'sub_account_exposure_unavailable' | 'sub_account_external_transfer_refused' | 'engine_account_capacity_exceeded' | 'sub_account_transfer_pair_refused' | 'sub_account_transfer_asset_refused' | 'transfer_eligibility_insufficient' | 'transfer_blocked' | 'venue_halted' | 'account_unavailable' | 'recipient_not_found' | 'self_transfer_not_allowed' | 'recipient_closed' | 'sender_restricted' | 'internal_transfer_asset_refused' | 'organization_funding_decimals_conflict' | 'organization_funding_currency_reserved' | 'organization_funding_currency_ambiguous' | 'twap_duration_out_of_range' | 'twap_size_below_minimum' | 'twap_slice_below_lot' | 'parent_order_limit_reached' | 'market_product_mismatch' | 'product_history_scan_bound' | 'ioc_post_only_conflict' | 'ioc_iceberg_conflict' | 'limit_ioc_not_served_on_perps' | 'fok_post_only_conflict' | 'fok_iceberg_conflict' | 'limit_fok_not_served_on_perps' | 'gtd_expire_time_required' | 'expire_time_not_allowed' | 'limit_gtd_not_served_on_perps' | 'insufficient_orderbook_liquidity' | 'withdrawal_amount_below_fee' | 'spot_convert_market_unavailable' | 'spot_convert_invalid_lot_size' | 'spot_convert_below_min_notional' | 'spot_convert_sell_unfilled' | 'spot_convert_squid_failed_usdcx_kept' | 'pre_ipo_campaign_not_found' | 'pre_ipo_campaign_closed' | 'pre_ipo_account_forbidden' | 'pre_ipo_account_cap_exceeded' | 'pre_ipo_hard_cap_exceeded' | 'pre_ipo_idempotency_conflict' | 'pre_ipo_transfer_refused' | 'pre_ipo_invalid_amount' | 'pre_ipo_invalid_request' | 'pre_ipo_unavailable';
     retryable: boolean;
     timestamp: number;
     datetime: string;
@@ -651,7 +651,7 @@ export type CcxtV2ErrorResponse = {
         reconciliation?: string;
         version: 'external-rest-error/v1';
         requestId: string;
-        code: 'promo_code_unknown' | 'promo_code_expired' | 'promo_code_exhausted' | 'account_not_eligible' | 'promo_code_already_redeemed' | 'invalid_request' | 'unauthorized' | 'forbidden' | 'not_found' | 'idempotency_key_required' | 'rate_limited' | 'operation_not_available' | 'feature_disabled' | 'kyc_required' | 'command_rejected' | 'xreserve_bridge_not_ready' | 'snapshot_unavailable' | 'service_degraded' | 'order_intake_stopped' | 'account_intake_stopped' | 'withdrawal_intake_stopped' | 'deposit_intake_stopped' | 'channel_disabled' | 'access_blocked' | 'access_not_allowlisted' | 'canton_offline' | 'dependency_unavailable' | 'account_legacy_excluded' | 'bot_fence_stale' | 'api_key_already_rotated' | 'passkey_registration_required' | 'passkey_rejected' | 'account_exists_sign_in' | 'registration_in_progress_recover' | 'malformed_command' | 'malformed_order_command' | 'unsupported_order_command' | 'duplicate_order_command' | 'idempotency_key_conflict' | 'unknown_market' | 'unknown_order' | 'invalid_account' | 'invalid_side' | 'invalid_order_id' | 'invalid_order_type' | 'market_order_unavailable' | 'invalid_price' | 'invalid_quantity' | 'invalid_leverage' | 'invalid_slippage' | 'market_halted' | 'duplicate_order_id' | 'market_not_open' | 'market_session_closed' | 'market_pre_close_cutoff' | 'reduce_only_required' | 'reduce_only_position_unavailable' | 'self_trade_prevented' | 'post_only_would_cross' | 'max_matches_exceeded' | 'insufficient_balance' | 'reduce_only_not_supported' | 'spot_disabled' | 'iceberg_not_supported' | 'invalid_iceberg_quantity' | 'risk_reserve_unavailable' | 'invalid_status_transition' | 'sequencer_rejected' | 'unknown_margin_account' | 'invalid_order_size' | 'withdrawals_blocked' | 'liquidation_candidate' | 'bad_debt' | 'insufficient_margin' | 'leverage_exceeds_market_max' | 'reserve_id_conflict' | 'unknown_reserve' | 'mark_unavailable' | 'insufficient_liquidity' | 'invalid_preview_request' | 'agents_spot_disabled' | 'agents_perps_disabled' | 'order_rejected_unmapped' | 'order_notional_below_minimum' | 'gtd_expire_time_in_past' | 'listing_request_requester_not_owned' | 'listing_request_requester_kind_unsupported' | 'listing_request_pending_exists' | 'listing_request_market_exists' | 'listing_request_issuer_unknown' | 'spot_quote_not_venue_settlement_asset' | 'listing_request_asset_exists' | 'listing_request_limits_out_of_range' | 'listing_request_market_shape_invalid' | 'listing_request_account_pending_limit' | 'listing_requests_not_accepted' | 'listing_request_logo_missing' | 'listing_request_deposit_not_confirmed' | 'listing_request_deposit_accept_pending' | 'listing_request_deposit_closed' | 'listing_request_logo_closed' | 'organization_not_found' | 'organization_permission_required' | 'organization_role_required' | 'partner_organization_required' | 'organization_key_required' | 'organization_key_malformed' | 'organization_key_unknown' | 'organization_key_revoked' | 'organization_key_store_unavailable' | 'organization_member_not_found' | 'organization_member_role_fixed' | 'organization_member_changed' | 'organization_owner_protected' | 'organization_last_owner' | 'sub_account_key_scope_refused' | 'sub_account_mother_not_configured' | 'sub_account_mother_ambiguous' | 'sub_account_parent_mismatch' | 'sub_account_parent_not_linked' | 'sub_account_parent_conflict' | 'sub_account_parent_without_party' | 'sub_account_limit_reached' | 'sub_account_name_taken' | 'sub_account_parent_linked_elsewhere' | 'sub_account_not_found' | 'sub_account_not_empty' | 'sub_account_holds_positions' | 'sub_account_holds_tokens' | 'sub_account_exposure_unavailable' | 'sub_account_external_transfer_refused' | 'engine_account_capacity_exceeded' | 'sub_account_transfer_pair_refused' | 'sub_account_transfer_asset_refused' | 'transfer_eligibility_insufficient' | 'transfer_blocked' | 'venue_halted' | 'account_unavailable' | 'recipient_not_found' | 'self_transfer_not_allowed' | 'recipient_closed' | 'sender_restricted' | 'internal_transfer_asset_refused' | 'organization_funding_decimals_conflict' | 'organization_funding_currency_reserved' | 'organization_funding_currency_ambiguous' | 'twap_duration_out_of_range' | 'twap_size_below_minimum' | 'twap_slice_below_lot' | 'parent_order_limit_reached' | 'market_product_mismatch' | 'product_history_scan_bound' | 'ioc_post_only_conflict' | 'ioc_iceberg_conflict' | 'limit_ioc_not_served_on_perps' | 'fok_post_only_conflict' | 'fok_iceberg_conflict' | 'limit_fok_not_served_on_perps' | 'gtd_expire_time_required' | 'expire_time_not_allowed' | 'limit_gtd_not_served_on_perps' | 'insufficient_orderbook_liquidity' | 'withdrawal_amount_below_fee' | 'spot_convert_market_unavailable' | 'spot_convert_invalid_lot_size' | 'spot_convert_below_min_notional' | 'spot_convert_sell_unfilled' | 'spot_convert_squid_failed_usdcx_kept';
+        code: 'promo_code_unknown' | 'promo_code_expired' | 'promo_code_exhausted' | 'account_not_eligible' | 'promo_code_already_redeemed' | 'invalid_request' | 'unauthorized' | 'forbidden' | 'not_found' | 'idempotency_key_required' | 'rate_limited' | 'operation_not_available' | 'feature_disabled' | 'kyc_required' | 'command_rejected' | 'xreserve_bridge_not_ready' | 'snapshot_unavailable' | 'service_degraded' | 'order_intake_stopped' | 'account_intake_stopped' | 'withdrawal_intake_stopped' | 'deposit_intake_stopped' | 'channel_disabled' | 'access_blocked' | 'access_not_allowlisted' | 'canton_offline' | 'dependency_unavailable' | 'account_legacy_excluded' | 'bot_fence_stale' | 'api_key_already_rotated' | 'passkey_registration_required' | 'passkey_rejected' | 'account_exists_sign_in' | 'registration_in_progress_recover' | 'malformed_command' | 'malformed_order_command' | 'unsupported_order_command' | 'duplicate_order_command' | 'idempotency_key_conflict' | 'unknown_market' | 'unknown_order' | 'invalid_account' | 'invalid_side' | 'invalid_order_id' | 'invalid_order_type' | 'market_order_unavailable' | 'invalid_price' | 'invalid_quantity' | 'invalid_leverage' | 'invalid_slippage' | 'market_halted' | 'duplicate_order_id' | 'market_not_open' | 'market_session_closed' | 'market_pre_close_cutoff' | 'reduce_only_required' | 'reduce_only_position_unavailable' | 'self_trade_prevented' | 'post_only_would_cross' | 'max_matches_exceeded' | 'insufficient_balance' | 'reduce_only_not_supported' | 'spot_disabled' | 'iceberg_not_supported' | 'invalid_iceberg_quantity' | 'risk_reserve_unavailable' | 'invalid_status_transition' | 'sequencer_rejected' | 'unknown_margin_account' | 'invalid_order_size' | 'withdrawals_blocked' | 'liquidation_candidate' | 'bad_debt' | 'insufficient_margin' | 'leverage_exceeds_market_max' | 'reserve_id_conflict' | 'unknown_reserve' | 'mark_unavailable' | 'insufficient_liquidity' | 'invalid_preview_request' | 'agents_spot_disabled' | 'agents_perps_disabled' | 'order_rejected_unmapped' | 'order_notional_below_minimum' | 'gtd_expire_time_in_past' | 'listing_request_requester_not_owned' | 'listing_request_requester_kind_unsupported' | 'listing_request_pending_exists' | 'listing_request_market_exists' | 'listing_request_issuer_unknown' | 'spot_quote_not_venue_settlement_asset' | 'listing_request_asset_exists' | 'listing_request_limits_out_of_range' | 'listing_request_market_shape_invalid' | 'listing_request_account_pending_limit' | 'listing_requests_not_accepted' | 'listing_request_logo_missing' | 'listing_request_deposit_not_confirmed' | 'listing_request_deposit_accept_pending' | 'listing_request_deposit_closed' | 'listing_request_logo_closed' | 'organization_not_found' | 'organization_permission_required' | 'organization_role_required' | 'partner_organization_required' | 'organization_key_required' | 'organization_key_malformed' | 'organization_key_unknown' | 'organization_key_revoked' | 'organization_key_store_unavailable' | 'organization_member_not_found' | 'organization_member_role_fixed' | 'organization_member_changed' | 'organization_owner_protected' | 'organization_last_owner' | 'sub_account_key_scope_refused' | 'sub_account_mother_not_configured' | 'sub_account_mother_ambiguous' | 'sub_account_parent_mismatch' | 'sub_account_parent_not_linked' | 'sub_account_parent_conflict' | 'sub_account_parent_without_party' | 'sub_account_limit_reached' | 'sub_account_name_taken' | 'sub_account_parent_linked_elsewhere' | 'sub_account_not_found' | 'sub_account_not_empty' | 'sub_account_holds_positions' | 'sub_account_holds_tokens' | 'sub_account_exposure_unavailable' | 'sub_account_external_transfer_refused' | 'engine_account_capacity_exceeded' | 'sub_account_transfer_pair_refused' | 'sub_account_transfer_asset_refused' | 'transfer_eligibility_insufficient' | 'transfer_blocked' | 'venue_halted' | 'account_unavailable' | 'recipient_not_found' | 'self_transfer_not_allowed' | 'recipient_closed' | 'sender_restricted' | 'internal_transfer_asset_refused' | 'organization_funding_decimals_conflict' | 'organization_funding_currency_reserved' | 'organization_funding_currency_ambiguous' | 'twap_duration_out_of_range' | 'twap_size_below_minimum' | 'twap_slice_below_lot' | 'parent_order_limit_reached' | 'market_product_mismatch' | 'product_history_scan_bound' | 'ioc_post_only_conflict' | 'ioc_iceberg_conflict' | 'limit_ioc_not_served_on_perps' | 'fok_post_only_conflict' | 'fok_iceberg_conflict' | 'limit_fok_not_served_on_perps' | 'gtd_expire_time_required' | 'expire_time_not_allowed' | 'limit_gtd_not_served_on_perps' | 'insufficient_orderbook_liquidity' | 'withdrawal_amount_below_fee' | 'spot_convert_market_unavailable' | 'spot_convert_invalid_lot_size' | 'spot_convert_below_min_notional' | 'spot_convert_sell_unfilled' | 'spot_convert_squid_failed_usdcx_kept' | 'pre_ipo_campaign_not_found' | 'pre_ipo_campaign_closed' | 'pre_ipo_account_forbidden' | 'pre_ipo_account_cap_exceeded' | 'pre_ipo_hard_cap_exceeded' | 'pre_ipo_idempotency_conflict' | 'pre_ipo_transfer_refused' | 'pre_ipo_invalid_amount' | 'pre_ipo_invalid_request' | 'pre_ipo_unavailable';
         safeMessage: string;
         retryable: boolean;
         recoveryActions: Array<'none' | 'retry_after' | 'observe_status' | 'refresh_snapshot' | 'resubscribe_stream' | 'wait_for_projector' | 'wait_for_operator_recovery' | 'contact_support' | 'request_approval' | 'rerun_dry_run' | 'do_not_retry'>;
@@ -13202,6 +13202,129 @@ export type WithdrawalPartyTransferV2Request = {
         slippage?: number;
     };
 };
+
+export type PreIpoCampaigns = Array<{
+    preIpoCampaignId: string;
+    totalCommittedAtoms: string;
+    participantCount: number;
+    oversubscriptionRatioBps: string;
+    status: 'scheduled' | 'open' | 'closing' | 'settling' | 'settled_launched' | 'cancelled_refunding' | 'cancelled_refunded';
+    baseAsset: string;
+    quoteAsset: 'USDCx';
+    baseDecimals: number;
+    offeringPriceAtoms: string;
+    totalTokensAtoms: string;
+    raiseGoalAtoms: string;
+    softCapAtoms: string;
+    minDepositAtoms: string;
+    maxDepositPerAccountAtoms: string | null;
+    allocationMode: 'pro_rata_oversubscribed' | 'hard_cap_fcfs';
+    purchaseFeeBps: number;
+    startAt: string;
+    endAt: string;
+    launchedMarketId: string | null;
+    launchMarketConfig: {
+        tickSizeAtoms: string;
+        lotSizeAtoms: string;
+        minPrice: string;
+        maxPrice: string;
+        minQuantity: string;
+        maxQuantity: string;
+        minNotionalAtoms: string;
+        marketOrderPriceBandBps: number;
+        makerFeeRateHundredthsBps: number;
+        takerFeeRateHundredthsBps: number;
+        category: 'crypto' | 'equities' | 'commodities' | 'fx' | 'indices' | 'memes';
+    };
+}>;
+
+export type PreIpoCampaign = {
+    preIpoCampaignId: string;
+    totalCommittedAtoms: string;
+    participantCount: number;
+    oversubscriptionRatioBps: string;
+    status: 'scheduled' | 'open' | 'closing' | 'settling' | 'settled_launched' | 'cancelled_refunding' | 'cancelled_refunded';
+    baseAsset: string;
+    quoteAsset: 'USDCx';
+    baseDecimals: number;
+    offeringPriceAtoms: string;
+    totalTokensAtoms: string;
+    raiseGoalAtoms: string;
+    softCapAtoms: string;
+    minDepositAtoms: string;
+    maxDepositPerAccountAtoms: string | null;
+    allocationMode: 'pro_rata_oversubscribed' | 'hard_cap_fcfs';
+    purchaseFeeBps: number;
+    startAt: string;
+    endAt: string;
+    launchedMarketId: string | null;
+    launchMarketConfig: {
+        tickSizeAtoms: string;
+        lotSizeAtoms: string;
+        minPrice: string;
+        maxPrice: string;
+        minQuantity: string;
+        maxQuantity: string;
+        minNotionalAtoms: string;
+        marketOrderPriceBandBps: number;
+        makerFeeRateHundredthsBps: number;
+        takerFeeRateHundredthsBps: number;
+        category: 'crypto' | 'equities' | 'commodities' | 'fx' | 'indices' | 'memes';
+    };
+};
+
+export type PreIpoDepositRequest = {
+    accountId?: string;
+    amountAtoms: string;
+};
+
+export type PreIpoDepositReceipt = {
+    preIpoCampaignId: string;
+    subscriptionId: string;
+    amountAtoms: string;
+    status: 'committed' | 'pending';
+    engineTransferId: string;
+};
+
+export type PreIpoAllocations = Array<{
+    preIpoCampaignId: string;
+    committedUsdcxAtoms: string;
+    acceptedUsdcxAtoms: string;
+    allocatedTokenAtoms: string;
+    refundUsdcxAtoms: string;
+    purchaseFeeAtoms: string;
+    status: 'scheduled' | 'open' | 'closing' | 'settling' | 'settled_launched' | 'cancelled_refunding' | 'cancelled_refunded';
+    final: boolean;
+}>;
+
+export type ReferralSummary = {
+    tradingFeeRewards: {
+        accruedAtoms: string;
+        paidAtoms: string;
+    };
+    preIpoInvestmentRewards: {
+        accruedAtoms: string;
+        paidAtoms: string;
+    };
+};
+
+export type ReferralAccruals = Array<{
+    baseAtoms: string;
+    shareBps: number;
+    payableAtoms: string;
+    paid: boolean;
+    settledAtEpochMs: number;
+    source: 'trading_fee';
+    preIpoCampaignId: null;
+} | {
+    baseAtoms: string;
+    shareBps: number;
+    payableAtoms: string;
+    paid: boolean;
+    settledAtEpochMs: number;
+    source: 'pre_ipo_investment';
+    preIpoCampaignId: string;
+}>;
 
 export type GetServiceHealthData = {
     body?: never;
@@ -32335,3 +32458,283 @@ export type RenewAuthSessionV2Responses = {
 };
 
 export type RenewAuthSessionV2Response = RenewAuthSessionV2Responses[keyof RenewAuthSessionV2Responses];
+
+export type ListPreIpoCampaignsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v2/pre-ipo/campaigns';
+};
+
+export type ListPreIpoCampaignsErrors = {
+    /**
+     * Invalid request
+     */
+    400: CcxtV2ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: CcxtV2ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: CcxtV2ErrorResponse;
+    /**
+     * Rate limit exceeded
+     */
+    429: CcxtV2ErrorResponse;
+    /**
+     * Dependency unavailable or handler not configured
+     */
+    503: CcxtV2ErrorResponse;
+};
+
+export type ListPreIpoCampaignsError = ListPreIpoCampaignsErrors[keyof ListPreIpoCampaignsErrors];
+
+export type ListPreIpoCampaignsResponses = {
+    /**
+     * Success
+     */
+    200: PreIpoCampaigns;
+};
+
+export type ListPreIpoCampaignsResponse = ListPreIpoCampaignsResponses[keyof ListPreIpoCampaignsResponses];
+
+export type GetPreIpoCampaignData = {
+    body?: never;
+    path: {
+        preIpoCampaignId: string;
+    };
+    query?: never;
+    url: '/v2/pre-ipo/campaigns/{preIpoCampaignId}';
+};
+
+export type GetPreIpoCampaignErrors = {
+    /**
+     * Invalid request
+     */
+    400: CcxtV2ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: CcxtV2ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: CcxtV2ErrorResponse;
+    /**
+     * Resource not found
+     */
+    404: CcxtV2ErrorResponse;
+    /**
+     * Rate limit exceeded
+     */
+    429: CcxtV2ErrorResponse;
+    /**
+     * Dependency unavailable or handler not configured
+     */
+    503: CcxtV2ErrorResponse;
+};
+
+export type GetPreIpoCampaignError = GetPreIpoCampaignErrors[keyof GetPreIpoCampaignErrors];
+
+export type GetPreIpoCampaignResponses = {
+    /**
+     * Success
+     */
+    200: PreIpoCampaign;
+};
+
+export type GetPreIpoCampaignResponse = GetPreIpoCampaignResponses[keyof GetPreIpoCampaignResponses];
+
+export type DepositPreIpoCampaignData = {
+    body: PreIpoDepositRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        preIpoCampaignId: string;
+    };
+    query?: never;
+    url: '/v2/pre-ipo/campaigns/{preIpoCampaignId}/deposits';
+};
+
+export type DepositPreIpoCampaignErrors = {
+    /**
+     * Invalid request
+     */
+    400: CcxtV2ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: CcxtV2ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: CcxtV2ErrorResponse;
+    /**
+     * Resource not found
+     */
+    404: CcxtV2ErrorResponse;
+    /**
+     * Request rejected by the existing venue contract
+     */
+    409: CcxtV2ErrorResponse;
+    /**
+     * Rate limit exceeded
+     */
+    429: CcxtV2ErrorResponse;
+    /**
+     * Dependency unavailable or handler not configured
+     */
+    503: CcxtV2ErrorResponse;
+};
+
+export type DepositPreIpoCampaignError = DepositPreIpoCampaignErrors[keyof DepositPreIpoCampaignErrors];
+
+export type DepositPreIpoCampaignResponses = {
+    /**
+     * Created
+     */
+    201: PreIpoDepositReceipt;
+};
+
+export type DepositPreIpoCampaignResponse = DepositPreIpoCampaignResponses[keyof DepositPreIpoCampaignResponses];
+
+export type GetPreIpoAllocationsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Use your own account, or name the linked account when using an organization key. A key scoped to one sub-account defaults to that account.
+         */
+        accountId?: string;
+    };
+    url: '/v2/pre-ipo/allocations';
+};
+
+export type GetPreIpoAllocationsErrors = {
+    /**
+     * Invalid request
+     */
+    400: CcxtV2ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: CcxtV2ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: CcxtV2ErrorResponse;
+    /**
+     * Rate limit exceeded
+     */
+    429: CcxtV2ErrorResponse;
+    /**
+     * Dependency unavailable or handler not configured
+     */
+    503: CcxtV2ErrorResponse;
+};
+
+export type GetPreIpoAllocationsError = GetPreIpoAllocationsErrors[keyof GetPreIpoAllocationsErrors];
+
+export type GetPreIpoAllocationsResponses = {
+    /**
+     * Success
+     */
+    200: PreIpoAllocations;
+};
+
+export type GetPreIpoAllocationsResponse = GetPreIpoAllocationsResponses[keyof GetPreIpoAllocationsResponses];
+
+export type GetReferralSummaryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Use your own account, or name the linked account when using an organization key. A key scoped to one sub-account defaults to that account.
+         */
+        accountId?: string;
+    };
+    url: '/v2/referrals/summary';
+};
+
+export type GetReferralSummaryErrors = {
+    /**
+     * Invalid request
+     */
+    400: CcxtV2ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: CcxtV2ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: CcxtV2ErrorResponse;
+    /**
+     * Rate limit exceeded
+     */
+    429: CcxtV2ErrorResponse;
+    /**
+     * Dependency unavailable or handler not configured
+     */
+    503: CcxtV2ErrorResponse;
+};
+
+export type GetReferralSummaryError = GetReferralSummaryErrors[keyof GetReferralSummaryErrors];
+
+export type GetReferralSummaryResponses = {
+    /**
+     * Success
+     */
+    200: ReferralSummary;
+};
+
+export type GetReferralSummaryResponse = GetReferralSummaryResponses[keyof GetReferralSummaryResponses];
+
+export type GetReferralAccrualsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Use your own account, or name the linked account when using an organization key. A key scoped to one sub-account defaults to that account.
+         */
+        accountId?: string;
+    };
+    url: '/v2/referrals/accruals';
+};
+
+export type GetReferralAccrualsErrors = {
+    /**
+     * Invalid request
+     */
+    400: CcxtV2ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: CcxtV2ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: CcxtV2ErrorResponse;
+    /**
+     * Rate limit exceeded
+     */
+    429: CcxtV2ErrorResponse;
+    /**
+     * Dependency unavailable or handler not configured
+     */
+    503: CcxtV2ErrorResponse;
+};
+
+export type GetReferralAccrualsError = GetReferralAccrualsErrors[keyof GetReferralAccrualsErrors];
+
+export type GetReferralAccrualsResponses = {
+    /**
+     * Success
+     */
+    200: ReferralAccruals;
+};
+
+export type GetReferralAccrualsResponse = GetReferralAccrualsResponses[keyof GetReferralAccrualsResponses];

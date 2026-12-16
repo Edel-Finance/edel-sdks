@@ -1,0 +1,84 @@
+{
+  "campaign": {
+    "preIpoCampaignId": "pic_11111111-2222-4333-8444-555555555555",
+    "baseAsset": "EXAMPLE",
+    "quoteAsset": "USDCx",
+    "baseDecimals": 8,
+    "offeringPriceAtoms": "100000000000",
+    "totalTokensAtoms": "10000000000000",
+    "raiseGoalAtoms": "10000000000000000",
+    "softCapAtoms": "0",
+    "minDepositAtoms": "10000000000",
+    "maxDepositPerAccountAtoms": null,
+    "allocationMode": "pro_rata_oversubscribed",
+    "purchaseFeeBps": 0,
+    "startAt": "2026-12-01T00:00:00Z",
+    "endAt": "2026-12-02T00:00:00Z",
+    "status": "open",
+    "totalCommittedAtoms": "20000000000000000",
+    "participantCount": 2,
+    "oversubscriptionRatioBps": "20000",
+    "launchedMarketId": null,
+    "launchMarketConfig": {
+      "tickSizeAtoms": "100000000",
+      "lotSizeAtoms": "1000000",
+      "minPrice": "0.01",
+      "maxPrice": "1000",
+      "minQuantity": "0.01",
+      "maxQuantity": "100000",
+      "minNotionalAtoms": "10000000000",
+      "marketOrderPriceBandBps": 500,
+      "makerFeeRateHundredthsBps": 0,
+      "takerFeeRateHundredthsBps": 250,
+      "category": "equities"
+    }
+  },
+  "receipt": {
+    "preIpoCampaignId": "pic_11111111-2222-4333-8444-555555555555",
+    "amountAtoms": "10000000000000001",
+    "subscriptionId": "subscription-example",
+    "status": "committed",
+    "engineTransferId": "transfer-example"
+  },
+  "allocation": {
+    "preIpoCampaignId": "pic_11111111-2222-4333-8444-555555555555",
+    "committedUsdcxAtoms": "10000000000000001",
+    "acceptedUsdcxAtoms": "5000000000000000",
+    "allocatedTokenAtoms": "5000000000000",
+    "refundUsdcxAtoms": "5000000000000001",
+    "purchaseFeeAtoms": "0",
+    "status": "settled_launched",
+    "final": true
+  },
+  "campaignUpdate": {
+    "preIpoCampaignId": "pic_11111111-2222-4333-8444-555555555555",
+    "totalCommittedAtoms": "20000000000000000",
+    "participantCount": 2,
+    "oversubscriptionRatioBps": "20000",
+    "status": "open"
+  },
+  "summary": {
+    "tradingFeeRewards": { "accruedAtoms": "100", "paidAtoms": "100" },
+    "preIpoInvestmentRewards": { "accruedAtoms": "500000000000000", "paidAtoms": "0" }
+  },
+  "accruals": [
+    {
+      "source": "trading_fee",
+      "preIpoCampaignId": null,
+      "baseAtoms": "1000",
+      "shareBps": 1000,
+      "payableAtoms": "100",
+      "paid": true,
+      "settledAtEpochMs": 1796169600000
+    },
+    {
+      "source": "pre_ipo_investment",
+      "preIpoCampaignId": "pic_11111111-2222-4333-8444-555555555555",
+      "baseAtoms": "5000000000000000",
+      "shareBps": 1000,
+      "payableAtoms": "500000000000000",
+      "paid": false,
+      "settledAtEpochMs": 1796169600000
+    }
+  ]
+}

@@ -2,15 +2,17 @@
 
 # Edel SDKs
 
-Official multi-language SDKs and embeddable Swap Widget for **Edel Markets** (MainNet and TestNet), generated with 100% open-source local tooling directly from production backend contracts.
+Official multi-language SDKs and embeddable Swap Widget for **Edel Markets** (MainNet and TestNet). Bindings are generated locally from pinned API contracts.
 
 ## Architecture
 
 `edel-perps-backend` publishes canonical API contracts on every production release (`external-rest.openapi.json`, `asyncapi.json`, `realtime-streams.proto`, and `realtime-stream-contract.json`). On every successful production deploy, `sync-contracts.yml` pulls the tagged contracts into `contracts/`, verifies SHA-256 digests and release boundaries, and regenerates all language clients locally with zero external SaaS dependencies.
 
-Each SDK follows a 2-layer architecture:
+The manifest records the base release and any additional contract sources. Pre-IPO and referral operations are pinned separately until they ship in a release. Check the selected network for availability before using these methods.
 
-1. **Thin handwritten core (~150 lines)**: MainNet/TestNet routing, bearer authentication, automatic `Idempotency-Key` UUID injection on mutating calls, bounded exponential backoff retries, and resilient WebSocket heartbeats/reconnects.
+Each SDK follows a 2-layer architecture.
+
+1. **Handwritten clients** handle network selection, bearer authentication, idempotency, retries and WebSockets. Pre-IPO deposits require a key supplied by the caller.
 2. **100% auto-generated bindings**: REST operations and types from OpenAPI 3.1 (`@hey-api/openapi-ts`, `openapi-python-client`, `progenitor`), plus realtime schemas from Protobuf (`buf generate` with local `protoc-gen-es`, `betterproto`, and `prost`).
 
 ```mermaid
@@ -85,6 +87,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+### Pre-IPO campaigns and referral rewards
+
+Start with a published campaign ID. It starts with `pic_`. Check the network, account, price, deadline, limits and fee before committing USDCx. A committed deposit stays locked until settlement or cancellation.
+
+| Action                  | TypeScript                  | Python and Rust                |
+| ----------------------- | --------------------------- | ------------------------------ |
+| List campaigns          | `listPreIpoCampaigns`       | `list_pre_ipo_campaigns`       |
+| Read terms              | `getPreIpoCampaign`         | `get_pre_ipo_campaign`         |
+| Commit USDCx            | `depositPreIpoCampaign`     | `deposit_pre_ipo_campaign`     |
+| Read allocations        | `getPreIpoAllocations`      | `get_pre_ipo_allocations`      |
+| Read referral totals    | `getReferralSummary`        | `get_referral_summary`         |
+| Read individual rewards | `getReferralAccruals`       | `get_referral_accruals`        |
+| Watch demand            | `subscribePreIpoCampaign`   | `subscribe_pre_ipo_campaign`   |
+| Watch allocations       | `subscribePreIpoAllocation` | `subscribe_pre_ipo_allocation` |
+
+Pass amounts as exact integer strings in USDCx atoms. One USDCx is `"10000000000"` atoms. Save a unique key for each authorized deposit **before** sending it. Reuse that key and identical inputs on a retry. If the receipt says `pending`, reconcile the original request before submitting another deposit. For an organization, select its linked account explicitly. The following calls are alternatives for the same approved intent.
+
+```ts
+const receipt = await client.depositPreIpoCampaign(campaignId, { amountAtoms, accountId }, key);
+```
+
+```python
+receipt = await client.deposit_pre_ipo_campaign(
+    campaign_id, amount_atoms, account_id=account_id, idempotency_key=key
+)
+```
+
+```rust
+let receipt = client.deposit_pre_ipo_campaign(campaign_id, amount_atoms, key, Some(account_id)).await?;
+```
+
+Subscribe to `pre_ipo.campaign` with the campaign ID. For `pre_ipo.allocation`, mint a ticket with `POST /v2/realtime/ticket`, send it with `authenticate(ticket)` on a connected socket and wait for `auth_ok` for the requested account. Refresh the ticket after reconnecting.
+
+Buffer stream updates during the initial REST read. Apply them in sequence. Resume at the last applied sequence plus one. If the stream returns `resync_required`, start a fresh subscription without a cursor and load the snapshot again. Only a final allocation determines the accepted amount, tokens and refund. [Read the integration guide](https://docs.edel.finance/developers/pre-ipos).
 
 ### Embeddable Swap Widget (`@edel-finance/swap-widget`)
 

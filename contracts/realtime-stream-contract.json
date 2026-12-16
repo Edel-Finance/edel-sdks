@@ -1910,6 +1910,94 @@
         "spot",
         "swap"
       ]
+    },
+    {
+      "channel": "pre_ipo.campaign",
+      "visibility": "public",
+      "auth": "none",
+      "snapshotSource": "GET /v2/pre-ipo/campaigns/{preIpoCampaignId}",
+      "payloadSchemaRef": "RealtimePreIpoCampaignPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per market channel",
+      "checkpoint": "journal or projection checkpoint required",
+      "replay": "Subscribe without fromSequence, buffer new frames during one REST bootstrap, then apply them in sequence. Resume from the last sequence plus one. On resync_required, subscribe fresh and repeat the bootstrap.",
+      "payloadSchemaName": "RealtimePreIpoCampaignPayload",
+      "payloadFields": [
+        {
+          "name": "preIpoCampaignId",
+          "optional": false
+        },
+        {
+          "name": "totalCommittedAtoms",
+          "optional": false
+        },
+        {
+          "name": "participantCount",
+          "optional": false
+        },
+        {
+          "name": "oversubscriptionRatioBps",
+          "optional": false
+        },
+        {
+          "name": "status",
+          "optional": false
+        }
+      ],
+      "source": "Pre-IPO subscription and campaign commits. Subscribe with the preIpoCampaignId as marketId to receive totals and lifecycle changes for one campaign",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot"
+      ]
+    },
+    {
+      "channel": "pre_ipo.allocation",
+      "visibility": "private",
+      "auth": "realtime ticket, sent in an auth frame before subscribing",
+      "snapshotSource": "GET /v2/pre-ipo/allocations",
+      "payloadSchemaRef": "RealtimePreIpoAllocationPayload (@edel/perps-dtos)",
+      "sequence": "monotonic per account channel",
+      "checkpoint": "projection checkpoint required; journal refs included when available",
+      "replay": "Subscribe without fromSequence, buffer new frames during one REST bootstrap, then apply them in sequence. Resume from the last sequence plus one. On resync_required, subscribe fresh and repeat the bootstrap.",
+      "payloadSchemaName": "RealtimePreIpoAllocationPayload",
+      "payloadFields": [
+        {
+          "name": "preIpoCampaignId",
+          "optional": false
+        },
+        {
+          "name": "committedUsdcxAtoms",
+          "optional": false
+        },
+        {
+          "name": "acceptedUsdcxAtoms",
+          "optional": false
+        },
+        {
+          "name": "allocatedTokenAtoms",
+          "optional": false
+        },
+        {
+          "name": "refundUsdcxAtoms",
+          "optional": false
+        },
+        {
+          "name": "purchaseFeeAtoms",
+          "optional": false
+        },
+        {
+          "name": "status",
+          "optional": false
+        },
+        {
+          "name": "final",
+          "optional": false
+        }
+      ],
+      "source": "Private estimates, refunds and final Pre-IPO allocations for the authenticated account",
+      "sourceStatus": "projection",
+      "marketTypes": [
+        "spot"
+      ]
     }
   ]
 }

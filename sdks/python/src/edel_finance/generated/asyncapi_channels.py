@@ -40,6 +40,8 @@ ASYNCAPI_CHANNELS: tuple[str, ...] = (
     "account.xreserve-bridge",
     "account.settlement",
     "market.orderbook",
+    "pre_ipo.campaign",
+    "pre_ipo.allocation",
 )
 
 ASYNCAPI_CHANNEL_SPECS: dict[str, dict[str, Any]] = {
@@ -167,6 +169,14 @@ ASYNCAPI_CHANNEL_SPECS: dict[str, dict[str, Any]] = {
     "market.orderbook": {
         "address": "market.orderbook",
         "messages": ["RealtimeMarketOrderbookPayload"],
+    },
+    "pre_ipo.campaign": {
+        "address": "pre_ipo.campaign",
+        "messages": ["RealtimePreIpoCampaignPayload"],
+    },
+    "pre_ipo.allocation": {
+        "address": "pre_ipo.allocation",
+        "messages": ["RealtimePreIpoAllocationPayload"],
     },
 }
 
@@ -495,4 +505,24 @@ class RealtimeChannelsApi:
     ) -> None:
         await self._realtime.subscribe(
             "market.orderbook", market_id=market_id, account_id=account_id
+        )
+
+    async def subscribe_pre_ipo_campaign(
+        self,
+        *,
+        market_id: str | None = None,
+        account_id: str | None = None,
+    ) -> None:
+        await self._realtime.subscribe(
+            "pre_ipo.campaign", market_id=market_id, account_id=account_id
+        )
+
+    async def subscribe_pre_ipo_allocation(
+        self,
+        *,
+        market_id: str | None = None,
+        account_id: str | None = None,
+    ) -> None:
+        await self._realtime.subscribe(
+            "pre_ipo.allocation", market_id=market_id, account_id=account_id
         )
