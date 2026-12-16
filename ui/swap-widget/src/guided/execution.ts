@@ -3,6 +3,7 @@ import {
   swapOrderId as orderId,
   type SwapReviewIntent as ReviewIntent,
   type SwapOrder,
+  swapOrderDeadline,
   validateSwapAllocation,
 } from "@edel-finance/sdk";
 import { resolvePreapprovalInstrument, type SwapWidgetAllocationInstructions } from "../wallet.js";
@@ -62,7 +63,7 @@ export function allocation(
     minReceived: order.minReceived,
     recipientAddress: request.recipientPartyId,
     receiverPartyId: receiver,
-    expiresAtEpochMs: Math.min(a?.lockExpiresAtEpochMs ?? Infinity, order.expiresAtEpochMs),
+    expiresAtEpochMs: swapOrderDeadline(order),
     memo: a?.memo,
     instrumentId: a?.instrumentId,
     decimals: a?.decimals,

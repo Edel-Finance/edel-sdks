@@ -259,6 +259,16 @@ test("pins the popup origin and source, scopes storage and restores without a pr
   expect(state.closed).toBe(2);
   expect(await adapter.restoreSession?.()).toBeNull();
 });
+test("navigating away closes a pending event stream without revoking the next page’s session", async () => {
+  const { adapter, state, win } = fixture();
+  await adapter.connect();
+  win.dispatchEvent(new win.Event("pagehide"));
+  expect(state.closed).toBe(1);
+  await expect(adapter.getBalances?.()).rejects.toThrow("Connect");
+  expect(await adapter.restoreSession?.(ALICE_PARTY)).toMatchObject({ partyId: ALICE_PARTY });
+  expect(state.opens).toBe(1);
+});
+
 test("supports a second provider without sharing a Cove grant", async () => {
   const { adapter, state } = fixture();
   await adapter.connect();

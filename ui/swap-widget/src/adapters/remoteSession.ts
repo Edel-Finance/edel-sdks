@@ -83,10 +83,18 @@ export function remoteSession(options: RemoteWalletOptions) {
   let current: Session | undefined;
   let pending: AbortController | undefined;
   let generation = 0;
+  // Chromium can report a closed stream during reload. Keep the grant for the new page.
+  function pageHidden(event: PageTransitionEvent) {
+    if (!event.persisted) dispose();
+  }
   function dispose() {
     generation++;
-    current?.events.close();
+    const session = current;
     current = undefined;
+    if (session) {
+      window.removeEventListener("pagehide", pageHidden);
+      session.events.close();
+    }
     pending?.abort();
   }
   function clear() {
@@ -126,6 +134,7 @@ export function remoteSession(options: RemoteWalletOptions) {
     current?.events.close();
     const session = { account, rpc, events };
     current = session;
+    window.addEventListener("pagehide", pageHidden);
     const watch = (event: MessageEvent) => {
       if (current !== session) return;
       try {
