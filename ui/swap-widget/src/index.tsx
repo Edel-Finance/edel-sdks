@@ -52,6 +52,10 @@ export {
 export {
   ALPINE_FOREST_THEMES,
   type AlpineThemeTokens,
+  EDEL_MARKETS_FONT_STACK,
+  EDEL_MARKETS_SHAPE,
+  EDEL_MARKETS_THEMES,
+  type EdelMarketsThemeTokens,
   getIsolatedWidgetCss,
   type SwapWidgetTheme,
 } from "./theme.js";

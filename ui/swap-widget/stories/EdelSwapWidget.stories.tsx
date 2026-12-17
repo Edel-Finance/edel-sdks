@@ -543,7 +543,7 @@ export const ReactDark: Story = {
 
 export const ReactLight: Story = {
   globals: {
-    backgrounds: { value: "alpineLight" },
+    backgrounds: { value: "marketsLight" },
   },
   args: {
     theme: "light",

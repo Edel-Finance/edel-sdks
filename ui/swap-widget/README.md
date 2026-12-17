@@ -1,6 +1,6 @@
 # `@edel-finance/swap-widget`
 
-Embeddable React Swap Widget and hosted iframe embed for **Edel Markets** (MainNet and TestNet), powered by `@edel-finance/sdk` with Alpine Forest II dark/light theming, RFQ slippage presets (`1.0%` / `2.0%` / `3.0%` + Custom), Supa Wallet (`@edel-finance/swap-widget/supa`), Loop Wallet (`@edel-finance/swap-widget/loop`), and live 5-step WebSocket settlement tracking.
+Embeddable React Swap Widget and hosted iframe embed for **Edel Markets** (MainNet and TestNet), powered by `@edel-finance/sdk` in Edel Markets' dark and light design, RFQ slippage presets (`1.0%` / `2.0%` / `3.0%` + Custom), Supa Wallet (`@edel-finance/swap-widget/supa`), Loop Wallet (`@edel-finance/swap-widget/loop`), and live 5-step WebSocket settlement tracking.
 
 ## Install
 
@@ -100,6 +100,15 @@ Dispatched bubbling, composed `CustomEvent`s:
 - `edel-swap-complete`: `SwapOrder`
 - `edel-swap-error`: `{ message: string; error: Error }`
 - `edel-swap-slippage-change`: `{ maxSlippageBps: number }`
+
+## Design
+
+The widget wears Edel Markets' design, the same as the swap page on swaps.edel.finance. There is no box around the swap: the send and receive amounts are the boxes (`#081a15` at night, `#f6f8f7` by day), and everything else stands on the host's ground. Nothing has an outline. Corners are soft and nothing is a pill: boxes 26px, menus 18px, fields 14px, keys 12px, tags 8px. The chosen slippage is in ink and the one action in Edel's mint (`#8bfbd5` at night, `#3ae0b1` by day). Every icon is Lucide's drawing at stroke 2, and the face is Alcyone.
+
+- `EDEL_MARKETS_THEMES` holds the colours for `dark` and `light`, `EDEL_MARKETS_SHAPE` the corners and `EDEL_MARKETS_FONT_STACK` the face. `ALPINE_FOREST_THEMES` is kept as a deprecated name for the same tokens.
+- Every rule stays scoped to `.edel-sw-root` with `all: initial`, so the widget neither inherits nor leaks styles.
+- The widget paints no background, so pick the `theme` that matches your page: `dark` on a dark page, `light` on a light one. The flip key is cut out of the two boxes by a ring of ground (`#020c0a` or `#ffffff`). On another background, set `--edel-sw-ground` to your page colour, for example through the widget's `style` prop: `style={{ "--edel-sw-ground": "#0b0b0b" } as React.CSSProperties}`.
+- The face is Alcyone. The hosted embed on swaps.edel.finance loads it; a React or web-component host that does not load Alcyone shows Arial or Helvetica instead.
 
 ## Interactive Storybook
 

@@ -33,12 +33,14 @@ export {
 
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { LUCIDE_PATHS, LucideIcon } from "./icons.js";
 import {
   EdelBrandMark,
   getTokenDisplayName,
   isValidHttpsLogoUrl,
   TokenOnChainLogo,
 } from "./logos.js";
+import { turnFlipKey } from "./motion.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 import {
   createLoopWalletAdapter,
@@ -1052,24 +1054,7 @@ function TokenPickerButton({
           logoUrl={logoUrls?.[value]}
         />
         <span className="edel-sw-token-symbol">{value}</span>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 16 16"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="edel-sw-token-chevron"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path
-            d="M4 6L8 10L12 6"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <LucideIcon name="chevronDown" size={16} className="edel-sw-token-chevron" />
       </button>
     </div>
   );
@@ -1111,23 +1096,7 @@ function TokenDropdown({
   return (
     <div className="edel-sw-token-menu" role="listbox" aria-label={ariaLabel} data-testid={testId}>
       <div className="edel-sw-token-search">
-        <svg
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
-          <path
-            d="M20 20L16.65 16.65"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-        </svg>
+        <LucideIcon name="search" size={16} />
         <input
           ref={inputRef}
           type="search"
@@ -1176,25 +1145,7 @@ function TokenDropdown({
                 </span>
                 <span className="edel-sw-token-option-aside">Canton</span>
                 <span className="edel-sw-token-check" aria-hidden="true">
-                  {selected ? (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path
-                        d="M5 13L9.5 17.5L19 7.5"
-                        stroke="currentColor"
-                        strokeWidth="2.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  ) : null}
+                  {selected ? <LucideIcon name="check" size={16} /> : null}
                 </span>
               </button>
             );
@@ -1421,33 +1372,7 @@ function WalletIcon({
   className?: string;
   testId?: string;
 }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      data-testid={testId}
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d="M3.5 7.5C3.5 5.84315 4.84315 4.5 6.5 4.5H18C19.1046 4.5 20 5.39543 20 6.5V8.5H16.5C14.8431 8.5 13.5 9.84315 13.5 11.5V12.5C13.5 14.1569 14.8431 15.5 16.5 15.5H20V17.5C20 18.6046 19.1046 19.5 18 19.5H6.5C4.84315 19.5 3.5 18.1569 3.5 16.5V7.5Z"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M16.5 8.5H20.5V15.5H16.5C14.8431 15.5 13.5 14.1569 13.5 12.5V11.5C13.5 9.84315 14.8431 8.5 16.5 8.5Z"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <circle cx="16.75" cy="12" r="1.15" fill="currentColor" />
-    </svg>
-  );
+  return <LucideIcon name="wallet" size={size} className={className} testId={testId} />;
 }
 
 export function EdelSwapWidget(props: EdelSwapWidgetProps) {
@@ -2409,7 +2334,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, [client, activeOrderId, activeOrderStatus, onSwapComplete]);
 
-  const handleFlip = () => {
+  const handleFlip = (event?: { currentTarget: Element | null }) => {
+    turnFlipKey(event?.currentTarget);
     const prevFrom = fromAsset;
     const prevTo = toAsset;
     setFromAsset(prevTo);
@@ -3303,7 +3229,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                   data-testid="wallet-disconnect-btn"
                   onClick={handleDisconnectWallet}
                 >
-                  &times;
+                  <LucideIcon name="x" size={12} />
                 </button>
               )}
             </span>
@@ -3325,27 +3251,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             >
               <span className="edel-sw-rail-inner">
                 <span className="edel-sw-rail-marker" aria-hidden="true">
-                  {state === "done" ? (
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path
-                        d="M5 13L9.5 17.5L19 7.5"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  ) : (
-                    idx + 1
-                  )}
+                  {state === "done" ? <LucideIcon name="check" size={14} /> : idx + 1}
                 </span>
                 <span className="edel-sw-rail-label">{label}</span>
               </span>
@@ -3402,23 +3308,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 >
                   <span className="edel-sw-check-indicator" aria-hidden="true">
                     {step.state === "done" ? (
-                      <svg
-                        width="11"
-                        height="11"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        xmlns="http://www.w3.org/2000/svg"
-                        aria-hidden="true"
-                        focusable="false"
-                      >
-                        <path
-                          d="M5 13L9.5 17.5L19 7.5"
-                          stroke="currentColor"
-                          strokeWidth="3"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <LucideIcon name="check" size={12} />
                     ) : step.state === "active" ? (
                       <span className="edel-sw-check-pulse" />
                     ) : null}
@@ -3439,14 +3329,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             <span className="edel-sw-success-glow" />
             <svg
               className="edel-sw-success-svg"
-              viewBox="0 0 64 64"
+              viewBox="0 0 24 24"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
               aria-hidden="true"
               focusable="false"
             >
-              <circle className="edel-sw-success-circle" cx="32" cy="32" r="28" />
-              <path className="edel-sw-success-check" d="M20 33.5L28 41.5L44.5 24" />
+              <path className="edel-sw-success-check" d={LUCIDE_PATHS.check} />
             </svg>
           </div>
 
@@ -3609,25 +3498,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               data-flip-count={flipCount}
               onClick={handleFlip}
             >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                className="edel-sw-flip-icon"
-                style={{ transform: `rotate(${flipCount * 180}deg)` }}
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path
-                  d="M7 4V20M7 4L3.5 7.5M7 4L10.5 7.5M17 20V4M17 20L13.5 16.5M17 20L20.5 16.5"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <LucideIcon name="arrowDownUp" size={20} className="edel-sw-flip-icon" />
             </button>
 
             <div className="edel-sw-box-wrap">
@@ -3654,23 +3525,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                         data-testid="edit-recipient-btn"
                         onClick={handleToggleRecipientEditor}
                       >
-                        <svg
-                          width="11"
-                          height="11"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                          aria-hidden="true"
-                          focusable="false"
-                        >
-                          <path
-                            d="M16.862 3.487a2.25 2.25 0 1 1 3.182 3.182L8.25 18.463 4 19.5l1.037-4.25L16.862 3.487Z"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
+                        <LucideIcon name="pencil" size={12} />
                       </button>
                     </span>
                     {isExternalRecipientPreapproved && (
@@ -3857,25 +3712,12 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 </span>
                 <span className="edel-sw-quote-meta">
                   <span className="edel-sw-quote-gas" data-testid="quote-gas-fee">
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
+                    <LucideIcon
+                      name="fuel"
+                      size={14}
                       className="edel-sw-gas-icon"
-                      data-testid="quote-gas-icon"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path
-                        d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h15M7 7h5v4H7V7ZM15 11h1.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0v-6.5l-2.5-2.5"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
+                      testId="quote-gas-icon"
+                    />
                     <span>
                       {quote.fees.networkFeeAmount} {quote.fees.networkFeeAsset}
                     </span>
@@ -3894,24 +3736,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                       <span>Live</span>
                     </span>
                   )}
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                    className="edel-sw-quote-chevron"
-                    aria-hidden="true"
-                    focusable="false"
-                  >
-                    <path
-                      d="M4 6L8 10L12 6"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <LucideIcon name="chevronDown" size={16} className="edel-sw-quote-chevron" />
                 </span>
                 {!orderTerminal && (
                   <span className="edel-sw-ttl-bar" data-testid="quote-ttl-bar">
@@ -4158,7 +3983,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                 data-testid="wallet-sheet-close"
                 onClick={handleCloseWalletSheet}
               >
-                &times;
+                <LucideIcon name="x" size={16} />
               </button>
             </div>
             <div className="edel-sw-wallet-sheet-desc">Select a wallet to sign Canton swaps</div>
@@ -4196,23 +4021,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
                       {isConnectingThis ? (
                         "Connecting..."
                       ) : (
-                        <svg
-                          width="15"
-                          height="15"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                          aria-hidden="true"
-                          focusable="false"
-                        >
-                          <path
-                            d="M6 4L10 8L6 12"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
+                        <LucideIcon name="chevronRight" size={16} />
                       )}
                     </span>
                   </button>
