@@ -78,6 +78,7 @@ export interface EdelMarketsThemeTokens extends AlpineThemeTokens {
   scrim: string;
   textQuieter: string;
   accentSoft: string;
+  successRgb: string;
   successSoft: string;
   warningSoft: string;
   /** The colour of the Edel mark. */
@@ -145,6 +146,7 @@ export const EDEL_MARKETS_THEMES: Record<SwapWidgetTheme, EdelMarketsThemeTokens
     buttonDisabledBg: "rgba(139, 251, 213, 0.06)",
     buttonDisabledText: "#9ba8a2",
     success: "#62e0b2",
+    successRgb: "98, 224, 178",
     successSoft: "rgba(98, 224, 178, 0.12)",
     warning: "#f0be6d",
     warningSoft: "rgba(240, 190, 109, 0.12)",
@@ -191,6 +193,7 @@ export const EDEL_MARKETS_THEMES: Record<SwapWidgetTheme, EdelMarketsThemeTokens
     buttonDisabledBg: "rgba(12, 13, 14, 0.045)",
     buttonDisabledText: "#45484c",
     success: "#0a734f",
+    successRgb: "10, 115, 79",
     successSoft: "rgba(10, 115, 79, 0.08)",
     warning: "#a2650a",
     warningSoft: "rgba(162, 101, 10, 0.1)",
@@ -432,6 +435,14 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-box:focus-within,
 .edel-sw-box:focus-within:hover {
   background: ${t.boxFocus};
+}
+/* The turn reaches 27px into each box (half its height and its ring): what sits at the edge the
+   boxes share keeps clear of it. */
+.edel-sw-box[data-pay="true"] {
+  padding-bottom: 32px;
+}
+.edel-sw-flip + .edel-sw-box-wrap > .edel-sw-box {
+  padding-top: 30px;
 }
 .edel-sw-box[data-invalid] {
   box-shadow: inset 0 0 0 1.5px ${t.danger};
@@ -692,7 +703,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 
 /* The turn between the two boxes: a small box of their tone, cut out of them by a ring of ground.
-   It turns over under the pointer. */
+   The pointer only steps its tone up; it turns over once on each click (turnFlipKey). */
 .edel-sw-flip {
   position: absolute;
   top: 50%;
@@ -712,15 +723,14 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   box-sizing: border-box;
   transform: translate(-50%, -50%);
   transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease,
-    transform 420ms ${ease};
+    transform 160ms ease;
 }
 .edel-sw-flip:hover {
   background: ${t.boxFocus};
   color: ${t.textStrong};
-  transform: translate(-50%, -50%) rotate(180deg);
 }
 .edel-sw-flip:active {
-  transform: translate(-50%, -50%) rotate(180deg) scale(0.94);
+  transform: translate(-50%, -50%) scale(0.94);
 }
 .edel-sw-root .edel-sw-flip:focus-visible {
   outline: 5px solid var(--edel-sw-ground);
@@ -729,7 +739,6 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 }
 .edel-sw-flip-icon {
   display: block;
-  transition: transform 220ms ${ease};
 }
 
 /* The asset: a chip on the field in the ground's own tone, as Markets' unit */
@@ -796,7 +805,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   transform: rotate(180deg);
 }
 
-/* Searchable Token Menu: one calm sheet raised above the box, no outline */
+/* Searchable Token Menu: one calm sheet raised above the boxes, no outline. It keeps one height
+   while the list filters, so its search never moves; the list scrolls inside it. */
 @keyframes edel-sw-select-in {
   from {
     opacity: 0;
@@ -812,7 +822,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 340px;
+  height: 340px;
   overflow: hidden;
   padding: 6px;
   border-radius: ${r.inner}px;
@@ -854,7 +864,6 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   flex-direction: column;
   gap: 2px;
   min-height: 0;
-  max-height: 264px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1541,30 +1550,6 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
     box-shadow: 0 0 0 5px rgba(${t.accentRgb}, 0);
   }
 }
-@keyframes edel-sw-circle-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-@keyframes edel-sw-check-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-@keyframes edel-sw-success-glow {
-  0% {
-    opacity: 0;
-    transform: scale(0.82);
-  }
-  60% {
-    opacity: 0.85;
-    transform: scale(1.05);
-  }
-  100% {
-    opacity: 0.55;
-    transform: scale(1);
-  }
-}
 
 .edel-sw-progress-view,
 .edel-sw-settled-view {
@@ -1711,47 +1696,39 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   white-space: nowrap;
 }
 
+/* Settled: a soft green circle with Lucide's check and a faint halo. The swell, the check drawing
+   itself and the one ring going out run only where motion is welcome (see the end of the sheet). */
 .edel-sw-success-badge {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
+  margin: 8px 0 4px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
+  border-radius: 50%;
+  background: ${t.successSoft};
+  color: ${t.success};
+  box-shadow: 0 0 0 8px rgba(${t.successRgb}, 0.06);
 }
 .edel-sw-success-glow {
   position: absolute;
-  inset: -8px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(${t.accentRgb}, 0.28) 0%, rgba(${t.accentRgb}, 0) 70%);
-  animation: edel-sw-success-glow 600ms ${ease} forwards;
+  inset: 0;
+  border-radius: inherit;
   pointer-events: none;
 }
 .edel-sw-success-svg {
   position: relative;
-  z-index: 1;
-  width: 64px;
-  height: 64px;
+  width: 30px;
+  height: 30px;
   display: block;
-}
-.edel-sw-success-circle {
-  fill: ${t.accentSoft};
-  stroke: ${t.accent};
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-dasharray: 176;
-  stroke-dashoffset: 176;
-  animation: edel-sw-circle-draw 480ms ${ease} forwards;
 }
 .edel-sw-success-check {
   fill: none;
-  stroke: ${t.accent};
-  stroke-width: 2;
+  stroke: currentColor;
+  stroke-width: 2.4;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 23;
-  stroke-dashoffset: 23;
-  animation: edel-sw-check-draw 340ms ${ease} 240ms forwards;
 }
 .edel-sw-receipt {
   width: 100%;
@@ -1836,22 +1813,55 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   .edel-sw-orbital-ring,
   .edel-sw-orbital-ring-inner,
   .edel-sw-check-pulse,
-  .edel-sw-success-glow,
   .edel-sw-live-dot {
     animation: none;
-  }
-  .edel-sw-success-circle,
-  .edel-sw-success-check {
-    animation: none;
-    stroke-dashoffset: 0;
   }
   .edel-sw-cta:active:not(:disabled) {
     transform: none;
   }
-  .edel-sw-flip,
-  .edel-sw-flip:hover,
   .edel-sw-flip:active {
     transform: translate(-50%, -50%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes edel-sw-orb-in {
+    from {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+    60% {
+      opacity: 1;
+      transform: scale(1.06);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes edel-sw-check-draw {
+    from {
+      stroke-dashoffset: 26;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes edel-sw-ring {
+    from {
+      box-shadow: 0 0 0 0 rgba(${t.successRgb}, 0.38);
+    }
+    to {
+      box-shadow: 0 0 0 24px rgba(${t.successRgb}, 0);
+    }
+  }
+  .edel-sw-success-badge {
+    animation: edel-sw-orb-in 720ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  .edel-sw-success-check {
+    stroke-dasharray: 26;
+    animation: edel-sw-check-draw 560ms cubic-bezier(0.16, 1, 0.3, 1) 300ms backwards;
+  }
+  .edel-sw-success-glow {
+    animation: edel-sw-ring 1400ms ease-out 420ms;
   }
 }
 `.trim();

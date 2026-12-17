@@ -40,6 +40,7 @@ import {
   isValidHttpsLogoUrl,
   TokenOnChainLogo,
 } from "./logos.js";
+import { turnFlipKey } from "./motion.js";
 import { getIsolatedWidgetCss, type SwapWidgetTheme } from "./theme.js";
 import {
   createLoopWalletAdapter,
@@ -2333,7 +2334,8 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
     };
   }, [client, activeOrderId, activeOrderStatus, onSwapComplete]);
 
-  const handleFlip = () => {
+  const handleFlip = (event?: { currentTarget: Element | null }) => {
+    turnFlipKey(event?.currentTarget);
     const prevFrom = fromAsset;
     const prevTo = toAsset;
     setFromAsset(prevTo);
@@ -3327,16 +3329,13 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
             <span className="edel-sw-success-glow" />
             <svg
               className="edel-sw-success-svg"
-              viewBox="0 0 64 64"
+              viewBox="0 0 24 24"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
               aria-hidden="true"
               focusable="false"
             >
-              <circle className="edel-sw-success-circle" cx="32" cy="32" r="28" />
-              <svg x="17" y="17" width="30" height="30" viewBox="0 0 24 24" aria-hidden="true">
-                <path className="edel-sw-success-check" d={LUCIDE_PATHS.check} />
-              </svg>
+              <path className="edel-sw-success-check" d={LUCIDE_PATHS.check} />
             </svg>
           </div>
 
@@ -3499,12 +3498,7 @@ export function EdelSwapWidget(props: EdelSwapWidgetProps) {
               data-flip-count={flipCount}
               onClick={handleFlip}
             >
-              <LucideIcon
-                name="arrowDownUp"
-                size={20}
-                className="edel-sw-flip-icon"
-                style={{ transform: `rotate(${flipCount * 180}deg)` }}
-              />
+              <LucideIcon name="arrowDownUp" size={20} className="edel-sw-flip-icon" />
             </button>
 
             <div className="edel-sw-box-wrap">

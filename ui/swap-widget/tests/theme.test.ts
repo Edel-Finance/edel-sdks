@@ -124,13 +124,13 @@ describe("Edel Markets theme", () => {
         expect(root).toContain(`font-family: ${EDEL_MARKETS_FONT_STACK};`);
       });
 
-      test("the turn: a 44px key of the boxes' tone, 14px corners, cut out by a ring of ground", () => {
+      test("the turn: a 44px key of the boxes' tone, 14px corners, cut out by a ring of ground, a tone up under the pointer", () => {
         const flip = ruleBody(css, ".edel-sw-flip");
         expect(flip).toContain("width: 44px;");
         expect(flip).toContain("border-radius: 14px;");
         expect(flip).toContain(`background: ${t.cardBg};`);
         expect(flip).toContain("outline: 5px solid var(--edel-sw-ground);");
-        expect(ruleBody(css, ".edel-sw-flip:hover")).toContain("rotate(180deg)");
+        expect(ruleBody(css, ".edel-sw-flip:hover")).toContain(`background: ${t.boxFocus};`);
       });
 
       test("nothing is drawn with an outline ring or a pill radius", () => {
