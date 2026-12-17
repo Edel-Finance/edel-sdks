@@ -103,12 +103,12 @@ Dispatched bubbling, composed `CustomEvent`s:
 
 ## Design
 
-The widget wears Edel Markets' design, the same as the swap page on swaps.edel.finance: one ground, the widget's box and its fields told apart by tone instead of outlines, rectangles with soft corners instead of pills (box 26px, fields 18px and 14px, keys 12px, tags 8px), ink for the chosen slippage and Edel's mint for the one action (`#8bfbd5` at night, `#3ae0b1` by day).
+The widget wears Edel Markets' design, the same as the swap page on swaps.edel.finance. There is no box around the swap: the send and receive amounts are the boxes (`#081a15` at night, `#f6f8f7` by day), and everything else stands on the host's ground. Nothing has an outline. Corners are soft and nothing is a pill: boxes 26px, menus 18px, fields 14px, keys 12px, tags 8px. The chosen slippage is in ink and the one action in Edel's mint (`#8bfbd5` at night, `#3ae0b1` by day). Every icon is Lucide's drawing at stroke 2, and the face is Alcyone.
 
 - `EDEL_MARKETS_THEMES` holds the colours for `dark` and `light`, `EDEL_MARKETS_SHAPE` the corners and `EDEL_MARKETS_FONT_STACK` the face. `ALPINE_FOREST_THEMES` is kept as a deprecated name for the same tokens.
 - Every rule stays scoped to `.edel-sw-root` with `all: initial`, so the widget neither inherits nor leaks styles.
+- The widget paints no background, so pick the `theme` that matches your page: `dark` on a dark page, `light` on a light one. The flip key is cut out of the two boxes by a ring of ground (`#020c0a` or `#ffffff`). On another background, set `--edel-sw-ground` to your page colour, for example through the widget's `style` prop: `style={{ "--edel-sw-ground": "#0b0b0b" } as React.CSSProperties}`.
 - The face is Alcyone. The hosted embed on swaps.edel.finance loads it; a React or web-component host that does not load Alcyone shows Arial or Helvetica instead.
-- The box carries no shadow and no outline: on a host page it stands out by its tone (`#081a15` on `#020c0a` at night, `#f6f8f7` on white by day).
 
 ## Interactive Storybook
 

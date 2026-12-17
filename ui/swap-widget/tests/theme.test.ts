@@ -48,6 +48,8 @@ describe("Edel Markets theme", () => {
     const t = EDEL_MARKETS_THEMES.dark;
     expect(t.bg).toBe("#020c0a");
     expect(t.cardBg).toBe("#081a15");
+    expect(t.boxHover).toBe("#0a1e18");
+    expect(t.boxFocus).toBe("#0c231c");
     expect(t.fill).toBe("rgba(139, 251, 213, 0.06)");
     expect(t.fillStrong).toBe("rgba(139, 251, 213, 0.11)");
     expect(t.surfaceBg).toBe(t.fill);
@@ -63,6 +65,8 @@ describe("Edel Markets theme", () => {
     const t = EDEL_MARKETS_THEMES.light;
     expect(t.bg).toBe("#ffffff");
     expect(t.cardBg).toBe("#f6f8f7");
+    expect(t.boxHover).toBe("#f2f5f4");
+    expect(t.boxFocus).toBe("#edf1ef");
     expect(t.fill).toBe("rgba(12, 13, 14, 0.045)");
     expect(t.fillStrong).toBe("rgba(12, 13, 14, 0.085)");
     expect(t.surfaceBg).toBe(t.fill);
@@ -79,11 +83,12 @@ describe("Edel Markets theme", () => {
     expect(ALPINE_FOREST_THEMES).toBe(EDEL_MARKETS_THEMES);
   });
 
-  test("shapes follow Markets: box 26, fields 18 and 14, action 16, keys 12, tags 8", () => {
+  test("shapes follow Markets: boxes 26, menus 18, fields 14, the turn 14, action 16, keys 12, tags 8", () => {
     expect(EDEL_MARKETS_SHAPE).toEqual({
       card: 26,
       inner: 18,
       field: 14,
+      turn: 14,
       action: 16,
       key: 12,
       tag: 8,
@@ -108,13 +113,24 @@ describe("Edel Markets theme", () => {
         }
       });
 
-      test("the box: its own tone, 26px corners, no outline, no shadow, Alcyone", () => {
+      test("no box around the swap: the root paints nothing and sets the ground for the ring", () => {
         const root = ruleBody(css, ".edel-sw-root");
-        expect(root).toContain(`background: ${t.cardBg};`);
+        expect(root).toContain("background: transparent;");
+        expect(root).toContain("padding: 0;");
         expect(root).toContain("border: 0;");
-        expect(root).toContain("border-radius: 26px;");
+        expect(root).toContain("border-radius: 0;");
         expect(root).toContain("box-shadow: none;");
+        expect(root).toContain(`--edel-sw-ground: ${t.bg};`);
         expect(root).toContain(`font-family: ${EDEL_MARKETS_FONT_STACK};`);
+      });
+
+      test("the turn: a 44px key of the boxes' tone, 14px corners, cut out by a ring of ground", () => {
+        const flip = ruleBody(css, ".edel-sw-flip");
+        expect(flip).toContain("width: 44px;");
+        expect(flip).toContain("border-radius: 14px;");
+        expect(flip).toContain(`background: ${t.cardBg};`);
+        expect(flip).toContain("outline: 5px solid var(--edel-sw-ground);");
+        expect(ruleBody(css, ".edel-sw-flip:hover")).toContain("rotate(180deg)");
       });
 
       test("nothing is drawn with an outline ring or a pill radius", () => {
@@ -124,13 +140,15 @@ describe("Edel Markets theme", () => {
         expect(css).not.toContain("monospace");
       });
 
-      test("fields are soft boxes whose tone deepens with the focus", () => {
+      test("the send and receive boxes: the panel tone, 26px corners, a step up with the pointer and the focus", () => {
         const box = ruleBody(css, ".edel-sw-box");
-        expect(box).toContain("border-radius: 18px;");
-        expect(box).toContain(`background: ${t.fill};`);
-        expect(ruleBody(css, ".edel-sw-box:focus-within")).toContain(
-          `background: ${t.fillStrong};`,
-        );
+        expect(box).toContain("border-radius: 26px;");
+        expect(box).toContain(`background: ${t.cardBg};`);
+        expect(box).toContain("padding: 20px 22px 18px;");
+        expect(ruleBody(css, ".edel-sw-box:hover")).toContain(`background: ${t.boxHover};`);
+        expect(
+          ruleBody(css, ".edel-sw-box:focus-within,\n.edel-sw-box:focus-within:hover"),
+        ).toContain(`background: ${t.boxFocus};`);
         expect(ruleBody(css, ".edel-sw-recipient-editor")).toContain("border-radius: 14px;");
         expect(ruleBody(css, ".edel-sw-error")).toContain("border-radius: 14px;");
       });
@@ -148,7 +166,6 @@ describe("Edel Markets theme", () => {
         const token = ruleBody(css, ".edel-sw-token-trigger");
         expect(token).toContain("border-radius: 12px;");
         expect(token).toContain(`background: ${t.surfaceRaised};`);
-        expect(ruleBody(css, ".edel-sw-flip")).toContain("border-radius: 12px;");
       });
 
       test("tags are 8px filled rectangles", () => {

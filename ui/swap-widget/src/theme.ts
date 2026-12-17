@@ -2,10 +2,12 @@
  * Edel Markets theme tokens and CSS-isolated style sheet for @edel-finance/swap-widget.
  *
  * The widget wears Edel Markets' design (Light, "the Favorite" on markets.edel.finance), the same
- * dress swaps.edel.finance gives its standalone swap page: one ground, boxes and fields told apart
- * by tone instead of outlines, rectangles with soft corners instead of pills, ink for what is
- * chosen, Edel's mint for the one action, and Alcyone throughout. Colour values mirror the tokens
- * at the top of edel-swaps' `src/styles.css`; shapes mirror its section "The swap".
+ * dress swaps.edel.finance gives its standalone swap page: no box around the swap (never a box in a
+ * box), the send and receive amounts as the boxes on the ground, everything else standing on the
+ * ground, told apart by tone instead of outlines, rectangles with soft corners instead of pills,
+ * ink for what is chosen, Edel's mint for the one action, Lucide's icons and Alcyone throughout.
+ * Colour values mirror the tokens at the top of edel-swaps' `src/styles.css`; shapes mirror its
+ * section "The swap".
  *
  * All rules are scoped to `.edel-sw-root` with an explicit reset so the widget never inherits or
  * leaks styles when embedded in SuperNova, Loop, or partner dApps.
@@ -18,9 +20,9 @@ export type SwapWidgetTheme = "dark" | "light";
  * Every value now comes from Edel Markets; see {@link EdelMarketsThemeTokens}.
  */
 export interface AlpineThemeTokens {
-  /** The ground the widget stands on. */
+  /** The ground the widget stands on: the host's page. The widget does not paint it. */
   bg: string;
-  /** The widget's own box. */
+  /** The tone of the boxes on the ground: the send and receive amounts, the receipt. */
   cardBg: string;
   /** Menus and sheets raised above the box. */
   panel2: string;
@@ -59,6 +61,10 @@ export interface AlpineThemeTokens {
 
 /** Edel Markets tokens: the first theme's names plus the tones Markets adds. */
 export interface EdelMarketsThemeTokens extends AlpineThemeTokens {
+  /** A box under the pointer: one step of tone up from `cardBg`. */
+  boxHover: string;
+  /** A box holding the focus: a second step up. */
+  boxFocus: string;
   /** The ground's own tone, worn by chips that sit on a field (the asset, the flip). */
   surfaceRaised: string;
   surfaceRaisedHover: string;
@@ -80,12 +86,14 @@ export interface EdelMarketsThemeTokens extends AlpineThemeTokens {
 
 /** Markets' corners, in pixels. Nothing is a pill. */
 export const EDEL_MARKETS_SHAPE = {
-  /** The widget's box. */
+  /** A box on the ground: the send and receive amounts, the receipt, a sheet. */
   card: 26,
-  /** A field holding an amount, a list or a receipt. */
+  /** A menu raised above the boxes. */
   inner: 18,
   /** A single-line field, a notice, a row in a list. */
   field: 14,
+  /** The turn between the two boxes. */
+  turn: 14,
   /** The one action. */
   action: 16,
   /** A key. */
@@ -100,11 +108,13 @@ export const EDEL_MARKETS_SHAPE = {
 export const EDEL_MARKETS_FONT_STACK = "Alcyone, Arial, Helvetica, sans-serif";
 
 export const EDEL_MARKETS_THEMES: Record<SwapWidgetTheme, EdelMarketsThemeTokens> = {
-  /* Night: Edel's near-black ground, its dark green box one clear step up, and what lies on the
-     box a trace of mint lighter again. */
+  /* Night: Edel's near-black ground, its dark green boxes one clear step up, and what lies on the
+     ground a trace of mint lighter. */
   dark: {
     bg: "#020c0a",
     cardBg: "#081a15",
+    boxHover: "#0a1e18",
+    boxFocus: "#0c231c",
     panel2: "#0b2019",
     surfaceBg: "rgba(139, 251, 213, 0.06)",
     surfaceHover: "rgba(139, 251, 213, 0.11)",
@@ -144,11 +154,13 @@ export const EDEL_MARKETS_THEMES: Record<SwapWidgetTheme, EdelMarketsThemeTokens
     shadow: "none",
     shadowPop: "0 32px 80px -24px rgba(0, 0, 0, 0.6)",
   },
-  /* Day: a white ground, the box in one very light tone, neutral ink in three steps, and the mint
-     deepened where it is a word, kept bright where it is the action. */
+  /* Day: a white ground, the boxes in one very light tone, neutral ink in three steps, and the
+     mint deepened where it is a word, kept bright where it is the action. */
   light: {
     bg: "#ffffff",
     cardBg: "#f6f8f7",
+    boxHover: "#f2f5f4",
+    boxFocus: "#edf1ef",
     panel2: "#ffffff",
     surfaceBg: "rgba(12, 13, 14, 0.045)",
     surfaceHover: "rgba(12, 13, 14, 0.085)",
@@ -201,9 +213,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   const r = EDEL_MARKETS_SHAPE;
   const ease = "cubic-bezier(0.2, 0.9, 0.3, 1)";
   return `
+/* No box around the swap: the widget stands on the host's ground; its boxes are its parts. */
 .edel-sw-root {
   all: initial;
   --edel-sw-card-bg: ${t.cardBg};
+  --edel-sw-ground: ${t.bg};
   position: relative;
   display: grid;
   gap: 8px;
@@ -211,10 +225,10 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-family: ${EDEL_MARKETS_FONT_STACK};
   font-variant-numeric: tabular-nums lining-nums;
   color: ${t.text};
-  background: ${t.cardBg};
+  background: transparent;
   border: 0;
-  border-radius: ${r.card}px;
-  padding: 8px;
+  border-radius: 0;
+  padding: 0;
   width: min(452px, 100%);
   max-width: 452px;
   box-shadow: ${t.shadow};
@@ -238,7 +252,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 12px 4px 20px;
+  padding: 0 0 4px 4px;
 }
 .edel-sw-brand {
   display: inline-flex;
@@ -326,7 +340,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
-  padding: 2px 4px 6px;
+  padding: 2px 0 8px;
   list-style: none;
 }
 .edel-sw-rail-step {
@@ -393,11 +407,12 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   font-weight: 500;
 }
 
-/* Send / Receive Pair: each a soft box, its tone deepening while it has the focus */
+/* Send / Receive: the two boxes on the ground; a box answers the pointer and the focus with a
+   step of tone, no ring */
 .edel-sw-pair {
   position: relative;
   display: grid;
-  gap: 6px;
+  gap: 5px;
 }
 .edel-sw-box-wrap {
   position: relative;
@@ -406,13 +421,17 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-box {
   display: grid;
   gap: 8px;
-  padding: 18px 20px 16px;
-  border-radius: ${r.inner}px;
-  background: ${t.fill};
-  transition: background-color 160ms ease, box-shadow 160ms ease;
+  padding: 20px 22px 18px;
+  border-radius: ${r.card}px;
+  background: ${t.cardBg};
+  transition: background-color 200ms ease, box-shadow 200ms ease;
 }
-.edel-sw-box:focus-within {
-  background: ${t.fillStrong};
+.edel-sw-box:hover {
+  background: ${t.boxHover};
+}
+.edel-sw-box:focus-within,
+.edel-sw-box:focus-within:hover {
+  background: ${t.boxFocus};
 }
 .edel-sw-box[data-invalid] {
   box-shadow: inset 0 0 0 1.5px ${t.danger};
@@ -672,7 +691,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   text-decoration: underline;
 }
 
-/* Center Flip Key: the ground's tone, cut out of the box by a ring of the box's own tone */
+/* The turn between the two boxes: a small box of their tone, cut out of them by a ring of ground.
+   It turns over under the pointer. */
 .edel-sw-flip {
   position: absolute;
   top: 50%;
@@ -680,25 +700,30 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   z-index: 3;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
-  border-radius: ${r.key}px;
-  background: ${t.surfaceRaised};
+  border-radius: ${r.turn}px;
+  background: ${t.cardBg};
   color: ${t.text};
   cursor: pointer;
-  outline: 5px solid ${t.cardBg};
+  outline: 5px solid var(--edel-sw-ground);
   box-sizing: border-box;
   transform: translate(-50%, -50%);
-  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease,
+    transform 420ms ${ease};
 }
 .edel-sw-flip:hover {
-  background: ${t.surfaceRaisedHover};
+  background: ${t.boxFocus};
   color: ${t.textStrong};
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+.edel-sw-flip:active {
+  transform: translate(-50%, -50%) rotate(180deg) scale(0.94);
 }
 .edel-sw-root .edel-sw-flip:focus-visible {
-  outline: 5px solid ${t.cardBg};
+  outline: 5px solid var(--edel-sw-ground);
   outline-offset: 0;
   box-shadow: 0 0 0 7px ${t.textStrong};
 }
@@ -908,7 +933,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
+  padding: 0 22px;
   font-size: 13.5px;
   color: ${t.textMuted};
 }
@@ -996,7 +1021,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   margin-left: 3px;
 }
 
-/* Quote Summary and Details: rows of data, a near-invisible line between them */
+/* Quote Summary and Details: rows on the ground, aligned with the words in the boxes above, a
+   near-invisible line between them */
 .edel-sw-quote {
   display: grid;
   border-radius: ${r.inner}px;
@@ -1011,7 +1037,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   gap: 10px;
   width: 100%;
   min-height: 48px;
-  padding: 12px 20px 14px;
+  padding: 12px 22px 14px;
   border: 0;
   border-radius: ${r.inner}px;
   background: transparent;
@@ -1023,8 +1049,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   outline: 0;
   transition: background-color 160ms ease;
 }
-.edel-sw-quote-toggle:hover {
-  background: ${t.fill};
+.edel-sw-quote-toggle:hover .edel-sw-quote-chevron {
+  color: ${t.textStrong};
 }
 .edel-sw-root .edel-sw-quote-toggle:focus-visible {
   outline-offset: -2px;
@@ -1117,8 +1143,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 /* The quote's life: the line under the rate, emptying as the quote ages. */
 .edel-sw-ttl-bar {
   position: absolute;
-  left: 20px;
-  right: 20px;
+  left: 22px;
+  right: 22px;
   bottom: 0;
   display: block;
   height: 1.5px;
@@ -1136,7 +1162,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-fees {
   display: grid;
   gap: 0;
-  padding: 10px 20px 12px;
+  padding: 10px 22px 12px;
   border-top: 0;
   background: transparent;
   font-size: 13.5px;
@@ -1172,7 +1198,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   line-height: 16px;
 }
 .edel-sw-quote-preapproval-note {
-  padding: 8px 20px 10px;
+  padding: 8px 22px 10px;
   border-top: 1px solid ${t.border};
   background: transparent;
   color: ${t.accent};
@@ -1227,6 +1253,7 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   gap: 8px;
   width: 100%;
   min-height: 56px;
+  margin-top: 6px;
   padding: 1px 18px 0;
   border-radius: ${r.action}px;
   border: 0;
@@ -1291,8 +1318,8 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   width: 100%;
   display: grid;
   gap: 12px;
-  padding: 20px;
-  border-radius: ${r.inner}px;
+  padding: 22px;
+  border-radius: ${r.card}px;
   background: ${t.panel2};
   box-shadow: ${t.shadowPop};
   animation: edel-sw-sheet-in 180ms ${ease} both;
@@ -1630,12 +1657,12 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-checklist {
   width: 100%;
   margin: 0;
-  padding: 14px 16px;
+  padding: 18px 22px;
   list-style: none;
   display: grid;
   gap: 10px;
-  border-radius: ${r.inner}px;
-  background: ${t.fill};
+  border-radius: ${r.card}px;
+  background: ${t.cardBg};
   text-align: left;
 }
 .edel-sw-check-item {
@@ -1719,20 +1746,20 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
 .edel-sw-success-check {
   fill: none;
   stroke: ${t.accent};
-  stroke-width: 3.2;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 48;
-  stroke-dashoffset: 48;
+  stroke-dasharray: 23;
+  stroke-dashoffset: 23;
   animation: edel-sw-check-draw 340ms ${ease} 240ms forwards;
 }
 .edel-sw-receipt {
   width: 100%;
   display: grid;
   gap: 0;
-  padding: 14px 16px;
-  border-radius: ${r.inner}px;
-  background: ${t.fill};
+  padding: 18px 22px;
+  border-radius: ${r.card}px;
+  background: ${t.cardBg};
   font-size: 13px;
   text-align: left;
 }
@@ -1820,6 +1847,11 @@ export function getIsolatedWidgetCss(theme: SwapWidgetTheme): string {
   }
   .edel-sw-cta:active:not(:disabled) {
     transform: none;
+  }
+  .edel-sw-flip,
+  .edel-sw-flip:hover,
+  .edel-sw-flip:active {
+    transform: translate(-50%, -50%);
   }
 }
 `.trim();
