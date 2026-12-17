@@ -5,13 +5,13 @@ const preview: Preview = {
     layout: "fullscreen",
     backgrounds: {
       options: {
-        alpineDark: { name: "Alpine Forest Dark", value: "#020c0a" },
-        alpineLight: { name: "Alpine Forest Light", value: "#e7eeec" },
+        marketsDark: { name: "Edel Markets Dark", value: "#020c0a" },
+        marketsLight: { name: "Edel Markets Light", value: "#ffffff" },
       },
     },
   },
   initialGlobals: {
-    backgrounds: { value: "alpineDark" },
+    backgrounds: { value: "marketsDark" },
   },
 };
 

@@ -395,7 +395,7 @@ describe("@edel-finance/swap-widget", () => {
     expect(css).toContain(".edel-sw-token-search");
     expect(css).toContain(".edel-sw-rail");
     expect(css).toContain("#8bfbd5");
-    expect(css).toContain("#0e1312");
+    expect(css).toContain("#081a15");
   });
 
   test("dynamically resolves HTTPS logoUrl from client.getMarkets() and falls back to inline SVG when missing or unavailable", async () => {
@@ -2397,7 +2397,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(container.querySelector('[data-testid="quote-fee-breakdown"]')).not.toBeNull();
       expect(getBalanceEl()?.getAttribute("data-insufficient")).toBe("true");
       expect(getIsolatedWidgetCss("dark")).toContain(
-        '.edel-sw-balance[data-insufficient="true"] {\n  color: #ff6b7a;',
+        `.edel-sw-balance[data-insufficient="true"] {\n  color: ${ALPINE_FOREST_THEMES.dark.danger};`,
       );
       expect(getPrimaryCta()?.disabled).toBe(true);
       expect(getPrimaryCta()?.textContent).toBe("Insufficient CC balance");

@@ -1,6 +1,6 @@
 # `@edel-finance/swap-widget`
 
-Embeddable React Swap Widget and hosted iframe embed for **Edel Markets** (MainNet and TestNet), powered by `@edel-finance/sdk` with Alpine Forest II dark/light theming, RFQ slippage presets (`1.0%` / `2.0%` / `3.0%` + Custom), Supa Wallet (`@edel-finance/swap-widget/supa`), Loop Wallet (`@edel-finance/swap-widget/loop`), and live 5-step WebSocket settlement tracking.
+Embeddable React Swap Widget and hosted iframe embed for **Edel Markets** (MainNet and TestNet), powered by `@edel-finance/sdk` in Edel Markets' dark and light design, RFQ slippage presets (`1.0%` / `2.0%` / `3.0%` + Custom), Supa Wallet (`@edel-finance/swap-widget/supa`), Loop Wallet (`@edel-finance/swap-widget/loop`), and live 5-step WebSocket settlement tracking.
 
 ## Install
 
@@ -100,6 +100,15 @@ Dispatched bubbling, composed `CustomEvent`s:
 - `edel-swap-complete`: `SwapOrder`
 - `edel-swap-error`: `{ message: string; error: Error }`
 - `edel-swap-slippage-change`: `{ maxSlippageBps: number }`
+
+## Design
+
+The widget wears Edel Markets' design, the same as the swap page on swaps.edel.finance: one ground, the widget's box and its fields told apart by tone instead of outlines, rectangles with soft corners instead of pills (box 26px, fields 18px and 14px, keys 12px, tags 8px), ink for the chosen slippage and Edel's mint for the one action (`#8bfbd5` at night, `#3ae0b1` by day).
+
+- `EDEL_MARKETS_THEMES` holds the colours for `dark` and `light`, `EDEL_MARKETS_SHAPE` the corners and `EDEL_MARKETS_FONT_STACK` the face. `ALPINE_FOREST_THEMES` is kept as a deprecated name for the same tokens.
+- Every rule stays scoped to `.edel-sw-root` with `all: initial`, so the widget neither inherits nor leaks styles.
+- The face is Alcyone. The hosted embed on swaps.edel.finance loads it; a React or web-component host that does not load Alcyone shows Arial or Helvetica instead.
+- The box carries no shadow and no outline: on a host page it stands out by its tone (`#081a15` on `#020c0a` at night, `#f6f8f7` on white by day).
 
 ## Interactive Storybook
 
