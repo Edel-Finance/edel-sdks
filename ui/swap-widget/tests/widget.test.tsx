@@ -24,13 +24,16 @@ import {
   DEFAULT_WIDGET_SLIPPAGE_BPS,
   EdelBrandMark,
   EdelSwapWidget,
+  estimateSwapUsdAmounts,
   extractLiveBookQuoteFromFrame,
   extractLivePriceFromFrame,
   extractMarketLogoUrls,
+  extractSpotUsdPrices,
   filterTokenOptions,
   findValidCounterpartAsset,
   formatBps,
   formatPartyId,
+  formatTotalSwapFees,
   formatWalletBalance,
   getIsolatedWidgetCss,
   getStepState,
@@ -51,6 +54,7 @@ import {
   recalculateQuoteWithLiveRate,
   resolveAvailableWalletAdapters,
   resolveInitialSlippageBps,
+  resolveQuoteFeeAsset,
   resolveSpotMarketForPair,
   resolveSwapRoute,
   SLIPPAGE_PRESETS_BPS,
@@ -59,6 +63,7 @@ import {
   SWAP_RAIL_STEPS,
   SWAP_STATUS_STEPS,
   type SwapWidgetWalletAdapter,
+  summarizeSwapFees,
   TokenLogo,
   TokenOnChainLogo,
   validateSwapAmountForPair,
@@ -124,19 +129,18 @@ describe("@edel-finance/swap-widget", () => {
     expect(htmlDark).toContain('data-edel-theme="dark"');
     expect(htmlDark).toContain('data-edel-network="mainnet"');
     expect(htmlDark).toContain('data-max-slippage-bps="100"');
-    expect(htmlDark).toContain('data-testid="slippage-selector"');
-    expect(htmlDark).toContain('data-slippage-bps="100" data-active="true"');
-    expect(htmlDark).toContain('data-slippage-bps="200" data-active="false"');
-    expect(htmlDark).toContain('data-slippage-bps="300" data-active="false"');
-    expect(htmlDark).toContain("1.0%");
-    expect(htmlDark).toContain("2.0%");
-    expect(htmlDark).toContain("3.0%");
-    expect(htmlDark).toContain('placeholder="Custom"');
+    expect(htmlDark).toContain('data-testid="slippage-trigger"');
+    expect(htmlDark).toContain("1% slippage");
+    expect(htmlDark).not.toContain('data-testid="slippage-selector"');
+    expect(htmlDark).not.toContain('data-testid="swap-step-rail"');
     expect(htmlDark).toContain("Edel Swap");
     expect(htmlDark).toContain('data-testid="quote-details-toggle"');
     expect(htmlDark).toContain('aria-expanded="false"');
     expect(htmlDark).toContain('data-testid="quote-gas-icon"');
     expect(htmlDark).toContain('data-testid="quote-live-badge"');
+    expect(htmlDark).toContain('data-testid="quote-summary-totals"');
+    expect(htmlDark).toContain('data-testid="quote-total-fees"');
+    expect(htmlDark).toContain('data-testid="quote-min-received"');
     expect(htmlDark).toContain("1 CC = 0.418 USDCx");
     expect(htmlDark).toContain("0.02 CC");
     expect(htmlDark).toContain('data-min-amount-out-atoms="41382000"');
@@ -156,6 +160,7 @@ describe("@edel-finance/swap-widget", () => {
         initialOrder={SAMPLE_ORDER}
       />,
     );
+    expect(htmlSettling).toContain('data-testid="swap-step-rail"');
     expect(htmlSettling).toContain('data-testid="swap-progress-view"');
     expect(htmlSettling).toContain('data-testid="swap-orbital-spinner"');
     expect(htmlSettling).toContain("Swapping 100 CC to USDCx");
@@ -197,13 +202,13 @@ describe("@edel-finance/swap-widget", () => {
     expect(parseCustomSlippagePercent("50.01")).toBeNull();
     expect(parseCustomSlippagePercent("abc")).toBeNull();
 
-    // Renders custom preset active when defaultMaxSlippageBps is non-preset
+    // Renders custom slippage in compact top-bar trigger when defaultMaxSlippageBps is non-preset
     const htmlCustom = renderToStaticMarkup(
       <EdelSwapWidget defaultMaxSlippageBps={175} initialQuote={SAMPLE_QUOTE} />,
     );
     expect(htmlCustom).toContain('data-max-slippage-bps="175"');
-    expect(htmlCustom).toContain("1.75%");
-    expect(htmlCustom).toContain('data-slippage-bps="100" data-active="false"');
+    expect(htmlCustom).toContain('data-testid="slippage-trigger"');
+    expect(htmlCustom).toContain("1.75% slippage");
   });
 
   test("renders single Sign in Supanova CTA for awaiting_lock orders and wires submitSwapOrder via EdelClient", async () => {
@@ -516,7 +521,19 @@ describe("@edel-finance/swap-widget", () => {
       />,
     );
 
-    expect(html).toContain('data-testid="swap-step-rail"');
+    // Idle input screen keeps the card clean by hiding the 4-step rail until an order is active
+    expect(html).not.toContain('data-testid="swap-step-rail"');
+    const activeHtml = renderToStaticMarkup(
+      <EdelSwapWidget
+        theme="dark"
+        defaultFrom="NVDAe"
+        defaultTo="USDCx"
+        initialLogoUrls={MAINNET_SPOT_LOGO_URLS}
+        initialQuote={SAMPLE_QUOTE}
+        initialOrder={SAMPLE_ORDER}
+      />,
+    );
+    expect(activeHtml).toContain('data-testid="swap-step-rail"');
     expect(html).toContain("You send");
     expect(html).toContain("You receive");
     expect(html).toContain('data-testid="flip-pair-btn"');
@@ -2544,13 +2561,13 @@ describe("@edel-finance/swap-widget", () => {
         root.render(<EdelSwapWidget client={mockClient} defaultFrom="CC" defaultTo="USDCx" />);
       });
 
-      // Default 100 CC -> valid quote: You send ~$7.10, You receive ~$5.60
+      // Default 100 CC -> valid quote: You send ≈ $7.10, You receive ≈ $5.60
       expect(quoteCalls).toBe(1);
-      expect(getFromUsd()?.textContent).toBe("~$7.10");
-      expect(getToUsd()?.textContent).toBe("~$5.60");
+      expect(getFromUsd()?.textContent).toBe("≈ $7.10");
+      expect(getToUsd()?.textContent).toBe("≈ $5.60");
       expect(getQuoteError()).toBeNull();
 
-      // Enter 10 CC (below ~1.50 USDCx network fee): ~$0.71 stays visible, human-friendly error shown, no extra quote call
+      // Enter 10 CC (below ~1.50 USDCx network fee): ≈ $0.71 stays visible, human-friendly error shown, no extra quote call
       await act(async () => {
         setAmountInput("10");
       });
@@ -2559,7 +2576,7 @@ describe("@edel-finance/swap-widget", () => {
       });
 
       expect(quoteCalls).toBe(1);
-      expect(getFromUsd()?.textContent).toBe("~$0.71");
+      expect(getFromUsd()?.textContent).toBe("≈ $0.71");
       expect(getToUsd()).toBeNull();
       expect(getQuoteError()?.textContent).toBe(
         "Minimum swap amount must exceed the ~1.50 USDCx network fee (at least ~22 CC).",
@@ -3657,6 +3674,7 @@ describe("@edel-finance/swap-widget", () => {
       expect(capturedSubmitTx).toEqual({
         payload: preapprovalPayload,
         options: {
+          preapproval: { asset: "USDCx" },
           requestLabel: "Enable USDCx Pre-approval",
           message: "Approve receiving USDCx directly from Edel Swaps",
         },
@@ -4558,7 +4576,7 @@ describe("@edel-finance/swap-widget", () => {
     }
   });
 
-  test("supports cross-asset 2-hop swaps (CC -> ANTe) via USDCx, renders Route row, subscribes to both leg books, and preserves 1-hop CC -> USDCx", async () => {
+  test("supports cross-asset 2-hop swaps (CC -> ANTe) without exposing internal route hops in UI, subscribes to both leg books, and preserves 1-hop CC -> USDCx", async () => {
     const activePairs: SwapPair[] = [
       {
         pairId: "CC-USDCx",
@@ -4724,13 +4742,13 @@ describe("@edel-finance/swap-widget", () => {
         fromAmount: "100",
       });
 
-      // Route row displays CC → USDCx → ANTe inside quote-details-panel
-      const routeRow = container.querySelector('[data-testid="quote-route-row"]');
-      expect(routeRow).not.toBeNull();
-      expect(routeRow?.textContent).toContain("Route");
-      expect(container.querySelector('[data-testid="quote-route-value"]')?.textContent).toBe(
-        "CC → USDCx → ANTe",
-      );
+      // Internal hops stay hidden from the widget UI (backend-only routing detail)
+      expect(container.querySelector('[data-testid="quote-route-row"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-route-value"]')).toBeNull();
+      const detailsText =
+        container.querySelector('[data-testid="quote-details-panel"]')?.textContent ?? "";
+      expect(detailsText).not.toContain("Route");
+      expect(detailsText).not.toContain("→");
 
       // WebSocket subscribes to both leg spot markets (CC-USDCx and ANTe-USDCx), never CC-ANTe
       expect(subscribedMarkets).toContain("market.book:CC-USDCx");
@@ -4763,9 +4781,8 @@ describe("@edel-finance/swap-widget", () => {
           .querySelector('[data-testid="to-asset-selector"] button')
           ?.getAttribute("data-selected-asset"),
       ).toBe("CC");
-      expect(container.querySelector('[data-testid="quote-route-value"]')?.textContent).toBe(
-        "ANTe → USDCx → CC",
-      );
+      expect(container.querySelector('[data-testid="quote-route-row"]')).toBeNull();
+      expect(container.querySelector('[data-testid="quote-route-value"]')).toBeNull();
     } finally {
       await act(async () => {
         root.unmount();
@@ -5066,10 +5083,17 @@ describe("@edel-finance/swap-widget", () => {
 
       expect(fromInput?.value).toBe("0.0045");
       expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
-        "~$2.25",
+        "≈ $2.25",
       );
 
-      // Type comma decimal "1,5" in custom slippage -> updates to 150 bps (1.50%)
+      // Open slippage popover and type comma decimal "1,5" in custom slippage -> updates to 150 bps (1.50%)
+      const slippageTrigger = container.querySelector(
+        '[data-testid="slippage-trigger"]',
+      ) as HTMLButtonElement | null;
+      expect(slippageTrigger).not.toBeNull();
+      await act(async () => {
+        slippageTrigger?.click();
+      });
       const slippageInput = container.querySelector(
         'input[aria-label="Custom slippage percent"]',
       ) as HTMLInputElement | null;
@@ -5085,6 +5109,891 @@ describe("@edel-finance/swap-widget", () => {
         await new Promise((resolve) => setTimeout(resolve, 360));
       });
       expect(requestedAmounts).toContain("0.0045");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("renders Edel RFQ fee and Integrator markup in quote feeAsset instead of toAsset across buy, 2-hop, sell, fallback, and live ticks", async () => {
+    const scenarios = [
+      {
+        label: "Buy USDCx -> NVDAe ($1,000) with zero integrator markup",
+        fromAsset: "USDCx",
+        toAsset: "NVDAe",
+        fromAmount: "1000",
+        rawQuote: {
+          quote: {
+            quoteId: "q_buy_nvdae_1000",
+            pairId: "NVDAe/USDCx",
+            fromAsset: "USDCx",
+            toAsset: "NVDAe",
+            fromDecimals: 10,
+            toDecimals: 10,
+            fromAmountAtoms: "10000000000000",
+            toAmountAtoms: "78670000000",
+            minAmountOutAtoms: "77883300000",
+            maxSlippageBps: 100,
+            priceImpactBps: 171,
+            estimatedSeconds: 18,
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 2.5,
+              rfqFeeBps: 22.5,
+              integratorFeeBps: 0,
+              spotTakerFeeAtoms: "2500000000",
+              rfqFeeAtoms: "22500000000",
+              networkFeeAtoms: "150000000",
+              integratorFeeAtoms: "0",
+              totalFeeAtoms: "25150000000",
+            },
+            expiresAtEpochMs: Date.now() + 20_000,
+            ttlMs: 20_000,
+          },
+        },
+        expectedRfq: "2.5 USDCx",
+        forbiddenRfq: "2.5 NVDAe",
+        expectedNetwork: "0.015 USDCx",
+        expectedIntegrator: "0 USDCx",
+        forbiddenIntegrator: "0 NVDAe",
+      },
+      {
+        label: "Buy USDCx -> NVDAe ($1,000) with 10 bps integrator markup and 6-decimal toAsset",
+        fromAsset: "USDCx",
+        toAsset: "NVDAe",
+        fromAmount: "1000",
+        rawQuote: {
+          quote: {
+            quoteId: "q_buy_nvdae_markup",
+            pairId: "NVDAe/USDCx",
+            fromAsset: "USDCx",
+            toAsset: "NVDAe",
+            fromDecimals: 10,
+            toDecimals: 6,
+            fromAmountAtoms: "10000000000000",
+            toAmountAtoms: "7867000",
+            minAmountOutAtoms: "7788330",
+            maxSlippageBps: 100,
+            priceImpactBps: 171,
+            estimatedSeconds: 18,
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 2.5,
+              rfqFeeBps: 22.5,
+              integratorFeeBps: 10,
+              spotTakerFeeAtoms: "2500000000",
+              rfqFeeAtoms: "22500000000",
+              networkFeeAtoms: "150000000",
+              integratorFeeAtoms: "10000000000",
+              totalFeeAtoms: "35150000000",
+            },
+            expiresAtEpochMs: Date.now() + 20_000,
+            ttlMs: 20_000,
+          },
+        },
+        expectedRfq: "2.5 USDCx",
+        forbiddenRfq: "2.5 NVDAe",
+        expectedNetwork: "0.015 USDCx",
+        expectedIntegrator: "1 USDCx",
+        forbiddenIntegrator: "1 NVDAe",
+      },
+      {
+        label: "Buy USDCx -> CC (100)",
+        fromAsset: "USDCx",
+        toAsset: "CC",
+        fromAmount: "100",
+        rawQuote: {
+          quote: {
+            quoteId: "q_buy_cc_100",
+            pairId: "CC/USDCx",
+            fromAsset: "USDCx",
+            toAsset: "CC",
+            fromDecimals: 10,
+            toDecimals: 10,
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "14047100000000",
+            minAmountOutAtoms: "13906629000000",
+            maxSlippageBps: 100,
+            priceImpactBps: 0,
+            estimatedSeconds: 18,
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 2.5,
+              rfqFeeBps: 22.5,
+              integratorFeeBps: 0,
+              spotTakerFeeAtoms: "250000000",
+              rfqFeeAtoms: "2250000000",
+              networkFeeAtoms: "150000000",
+              integratorFeeAtoms: "0",
+              totalFeeAtoms: "2650000000",
+            },
+            expiresAtEpochMs: Date.now() + 20_000,
+            ttlMs: 20_000,
+          },
+        },
+        expectedRfq: "0.25 USDCx",
+        forbiddenRfq: "0.25 CC",
+        expectedNetwork: "0.015 USDCx",
+        expectedIntegrator: "0 USDCx",
+        forbiddenIntegrator: "0 CC",
+      },
+      {
+        label: "Multi-hop CC -> EDELx (10) via USDCx",
+        fromAsset: "CC",
+        toAsset: "EDELx",
+        fromAmount: "10",
+        rawQuote: {
+          quote: {
+            quoteId: "q_2hop_cc_edelx_10",
+            pairId: "CC/EDELx",
+            fromAsset: "CC",
+            toAsset: "EDELx",
+            fromDecimals: 10,
+            toDecimals: 10,
+            fromAmountAtoms: "100000000000",
+            toAmountAtoms: "885200000000",
+            minAmountOutAtoms: "876348000000",
+            maxSlippageBps: 100,
+            priceImpactBps: 0,
+            estimatedSeconds: 18,
+            route: ["CC", "USDCx", "EDELx"],
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 5,
+              rfqFeeBps: 22.5,
+              integratorFeeBps: 0,
+              spotTakerFeeAtoms: "3384231",
+              rfqFeeAtoms: "15229038",
+              networkFeeAtoms: "150000000",
+              integratorFeeAtoms: "0",
+              totalFeeAtoms: "168613269",
+            },
+            expiresAtEpochMs: Date.now() + 20_000,
+            ttlMs: 20_000,
+          },
+        },
+        expectedRfq: "0.0018613269 USDCx",
+        forbiddenRfq: "0.0018613269 EDELx",
+        expectedNetwork: "0.015 USDCx",
+        expectedIntegrator: "0 USDCx",
+        forbiddenIntegrator: "0 EDELx",
+      },
+      {
+        label: "Sell CC -> USDCx (100)",
+        fromAsset: "CC",
+        toAsset: "USDCx",
+        fromAmount: "100",
+        rawQuote: {
+          quote: {
+            quoteId: "q_sell_cc_usdcx_100",
+            pairId: "CC/USDCx",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromDecimals: 10,
+            toDecimals: 10,
+            fromAmountAtoms: "1000000000000",
+            toAmountAtoms: "65186250000",
+            minAmountOutAtoms: "64534387500",
+            maxSlippageBps: 100,
+            priceImpactBps: 0,
+            estimatedSeconds: 18,
+            feeBreakdown: {
+              feeAsset: "USDCx",
+              spotTakerFeeBps: 2.5,
+              rfqFeeBps: 22.5,
+              integratorFeeBps: 10,
+              spotTakerFeeAtoms: "16375000",
+              rfqFeeAtoms: "147375000",
+              networkFeeAtoms: "150000000",
+              integratorFeeAtoms: "65500000",
+              totalFeeAtoms: "379250000",
+            },
+            expiresAtEpochMs: Date.now() + 20_000,
+            ttlMs: 20_000,
+          },
+        },
+        expectedRfq: "0.016375 USDCx",
+        forbiddenRfq: "0.016375 CC",
+        expectedNetwork: "0.015 USDCx",
+        expectedIntegrator: "0.00655 USDCx",
+        forbiddenIntegrator: "0.00655 CC",
+      },
+      {
+        label: "Fallback when feeAsset is absent",
+        fromAsset: "USDCx",
+        toAsset: "NVDAe",
+        fromAmount: "1000",
+        rawQuote: {
+          quote: {
+            quoteId: "q_missing_fee_asset",
+            pairId: "NVDAe/USDCx",
+            fromAsset: "USDCx",
+            toAsset: "NVDAe",
+            fromDecimals: 10,
+            toDecimals: 10,
+            fromAmountAtoms: "10000000000000",
+            toAmountAtoms: "78670000000",
+            minAmountOutAtoms: "77883300000",
+            maxSlippageBps: 100,
+            priceImpactBps: 0,
+            estimatedSeconds: 18,
+            feeBreakdown: {
+              spotTakerFeeBps: 25,
+              rfqFeeBps: 0,
+              integratorFeeBps: 0,
+              spotTakerFeeAtoms: "196675000",
+              rfqFeeAtoms: "0",
+              networkFeeAtoms: "10000000",
+              integratorFeeAtoms: "0",
+            },
+            expiresAtEpochMs: Date.now() + 20_000,
+            ttlMs: 20_000,
+          },
+        },
+        expectedRfq: "0.0196675 NVDAe",
+        forbiddenRfq: "0.0196675 USDCx",
+        expectedNetwork: "0.001 NVDAe",
+        expectedIntegrator: "0 NVDAe",
+        forbiddenIntegrator: "0 USDCx",
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const fakeFetch: typeof fetch = (async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/v2/swaps/quotes")) {
+          return new Response(JSON.stringify(scenario.rawQuote), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const client = new EdelClient({ fetchImpl: fakeFetch });
+      const normalizedQuote = await client.getSwapQuote({
+        fromAsset: scenario.fromAsset,
+        toAsset: scenario.toAsset,
+        fromAmount: scenario.fromAmount,
+      });
+
+      const win = new Window({ url: "https://swaps.edel.finance/" });
+      const prevGlobals = {
+        window: globalThis.window,
+        document: globalThis.document,
+        HTMLElement: globalThis.HTMLElement,
+        HTMLInputElement: globalThis.HTMLInputElement,
+        Node: globalThis.Node,
+        Event: globalThis.Event,
+        IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+      };
+
+      Object.assign(globalThis, {
+        window: win,
+        document: win.document,
+        HTMLElement: win.HTMLElement,
+        HTMLInputElement: win.HTMLInputElement,
+        Node: win.Node,
+        Event: win.Event,
+        IS_REACT_ACT_ENVIRONMENT: true,
+      });
+
+      const container = win.document.createElement("div");
+      win.document.body.appendChild(container);
+      const root = createRoot(container);
+
+      const staticClient = {
+        getSwapPairs: async () => [],
+        getMarkets: async () => [],
+        getSwapQuote: async () => normalizedQuote,
+        realtime: () => ({
+          connect: () => {},
+          subscribe: () => () => {},
+          unsubscribe: () => {},
+          onMessage: () => () => {},
+          close: () => {},
+        }),
+      } as unknown as EdelClient;
+
+      try {
+        await act(async () => {
+          root.render(
+            <EdelSwapWidget
+              client={staticClient}
+              defaultFrom={scenario.fromAsset}
+              defaultTo={scenario.toAsset}
+              initialQuote={normalizedQuote}
+            />,
+          );
+        });
+
+        const toggle = container.querySelector(
+          '[data-testid="quote-details-toggle"]',
+        ) as HTMLButtonElement | null;
+        expect(toggle).not.toBeNull();
+        await act(async () => {
+          toggle?.click();
+        });
+
+        const panelText =
+          container.querySelector('[data-testid="quote-details-panel"]')?.textContent ?? "";
+        expect(container.querySelector('[data-testid="quote-rfq-fee-value"]')?.textContent).toBe(
+          scenario.expectedRfq,
+        );
+        expect(
+          container.querySelector('[data-testid="quote-network-fee-value"]')?.textContent,
+        ).toBe(scenario.expectedNetwork);
+        expect(
+          container.querySelector('[data-testid="quote-integrator-fee-value"]')?.textContent,
+        ).toBe(scenario.expectedIntegrator);
+        expect(panelText).toContain(scenario.expectedRfq);
+        expect(panelText).not.toContain(scenario.forbiddenRfq);
+        expect(panelText).toContain(scenario.expectedNetwork);
+        expect(panelText).toContain(scenario.expectedIntegrator);
+        expect(panelText).not.toContain(scenario.forbiddenIntegrator);
+        expect(container.querySelector('[data-testid="quote-route-row"]')).toBeNull();
+        expect(panelText).not.toContain("Route");
+        expect(panelText).not.toContain("→");
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        await win.happyDOM.close();
+        Object.assign(globalThis, prevGlobals);
+      }
+    }
+
+    // Verify recalculateQuoteWithLiveRate preserves feeAsset denomination on live ticks
+    const buyNvdaQuote: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fromAsset: "USDCx",
+      toAsset: "NVDAe",
+      fromAmount: "1000",
+      toAmount: "7.867",
+      rate: "0.007867",
+      minReceived: "7.78833",
+      fees: {
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "2.5",
+        edelRfqFeeBps: 25,
+        networkFeeAmount: "0.015",
+        networkFeeAsset: "USDCx",
+        integratorFeeAmount: "1",
+        integratorFeeBps: 10,
+      },
+    };
+    const buyNvdaTick = recalculateQuoteWithLiveRate(buyNvdaQuote, 0.0078, 100, 175);
+    expect(buyNvdaTick.fees.edelRfqFeeAmount).toBe("2.5");
+    expect(buyNvdaTick.fees.integratorFeeAmount).toBe("1");
+
+    const buyCcQuote: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fromAsset: "USDCx",
+      toAsset: "CC",
+      fromAmount: "100",
+      toAmount: "1404.71",
+      rate: "14.0471",
+      minReceived: "1390.6629",
+      fees: {
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.25",
+        edelRfqFeeBps: 25,
+        networkFeeAmount: "0.015",
+        networkFeeAsset: "USDCx",
+        integratorFeeAmount: "0",
+        integratorFeeBps: 0,
+      },
+    };
+    const buyCcTick = recalculateQuoteWithLiveRate(buyCcQuote, 14.2, 100, 0);
+    expect(buyCcTick.fees.edelRfqFeeAmount).toBe("0.25");
+    expect(buyCcTick.fees.integratorFeeAmount).toBe("0");
+
+    const twoHopQuote: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fromAsset: "CC",
+      toAsset: "EDELx",
+      fromAmount: "10",
+      toAmount: "88.52",
+      rate: "8.852",
+      minReceived: "87.6348",
+      route: ["CC", "USDCx", "EDELx"],
+      fees: {
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.0018613269",
+        edelRfqFeeBps: 27.5,
+        networkFeeAmount: "0.015",
+        networkFeeAsset: "USDCx",
+        integratorFeeAmount: "0",
+        integratorFeeBps: 0,
+      },
+    };
+    const twoHopTick = recalculateQuoteWithLiveRate(twoHopQuote, 9.1, 100, 0);
+    expect(twoHopTick.fees.edelRfqFeeAmount).toBe("0.0018613269");
+    expect(twoHopTick.fees.integratorFeeAmount).toBe("0");
+
+    const sellCcQuote: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "100",
+      toAmount: "6.5186",
+      rate: "0.0655",
+      minReceived: "6.4534",
+      fees: {
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.016375",
+        edelRfqFeeBps: 25,
+        networkFeeAmount: "0.015",
+        networkFeeAsset: "USDCx",
+        integratorFeeAmount: "0.00655",
+        integratorFeeBps: 10,
+      },
+    };
+    const sellCcTick = recalculateQuoteWithLiveRate(sellCcQuote, 0.0696, 100, 0);
+    expect(sellCcTick.fees.edelRfqFeeAmount).toBe("0.0174");
+    expect(sellCcTick.fees.integratorFeeAmount).toBe("0.00696");
+
+    // Verify resolveQuoteFeeAsset precedence: explicit feeAsset -> networkFeeAsset -> toAsset
+    expect(
+      resolveQuoteFeeAsset({
+        ...buyNvdaQuote,
+        fees: { ...buyNvdaQuote.fees, feeAsset: "USDCx", networkFeeAsset: "CC" },
+      }),
+    ).toBe("USDCx");
+    expect(
+      resolveQuoteFeeAsset({
+        ...buyNvdaQuote,
+        fees: { ...buyNvdaQuote.fees, feeAsset: undefined, networkFeeAsset: "USDCx" },
+      }),
+    ).toBe("USDCx");
+    expect(
+      resolveQuoteFeeAsset({
+        ...buyNvdaQuote,
+        fees: { ...buyNvdaQuote.fees, feeAsset: "  ", networkFeeAsset: "" },
+      }),
+    ).toBe("NVDAe");
+  });
+
+  test("re-exports fee summary and USD estimate helpers and renders Total fees, Minimum received, slippage popover, spotPricesUrl, and standalone parity callbacks", async () => {
+    expect(typeof summarizeSwapFees).toBe("function");
+    expect(typeof formatTotalSwapFees).toBe("function");
+    expect(typeof extractSpotUsdPrices).toBe("function");
+    expect(typeof estimateSwapUsdAmounts).toBe("function");
+
+    // Verify mixed-currency Total fees never sums CC + USDCx into one number
+    const mixedQuote: SwapQuote = {
+      ...SAMPLE_QUOTE,
+      fromAsset: "CC",
+      toAsset: "NVDAe",
+      fromAmount: "100",
+      toAmount: "0.05",
+      rate: "0.0005",
+      minReceived: "0.0495",
+      route: ["CC", "USDCx", "NVDAe"],
+      fees: {
+        feeAsset: "USDCx",
+        edelRfqFeeAmount: "0.015",
+        edelRfqFeeBps: 25,
+        networkFeeAmount: "0.05",
+        networkFeeAsset: "CC",
+        integratorFeeAmount: "0.005",
+        integratorFeeBps: 10,
+      },
+    };
+    expect(formatTotalSwapFees(mixedQuote.fees, mixedQuote.toAsset)).toBe("0.05 CC + 0.02 USDCx");
+
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      CustomEvent: globalThis.CustomEvent,
+      KeyboardEvent: globalThis.KeyboardEvent,
+      PointerEvent: globalThis.PointerEvent,
+      MouseEvent: globalThis.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      CustomEvent: win.CustomEvent,
+      KeyboardEvent: win.KeyboardEvent,
+      PointerEvent: win.PointerEvent,
+      MouseEvent: win.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const spotTickerCalls: Array<string | undefined> = [];
+    const reversedPairs: Array<[string, string]> = [];
+    const recordedOrders: SwapOrder[] = [];
+    const viewedReceipts: string[] = [];
+    let connectRequests = 0;
+    let signingPrompts = 0;
+    const slippageChanges: number[] = [];
+
+    const settledOrder: SwapOrder = {
+      ...SAMPLE_ORDER,
+      orderId: "swap_parity_1",
+      swapId: "swap_parity_1",
+      status: "settled",
+      fromAsset: "CC",
+      toAsset: "NVDAe",
+      fromAmount: "100",
+      toAmount: "0.05",
+      minReceived: "0.0495",
+      fees: mixedQuote.fees,
+      settlementTxId: "tx_parity_999",
+    };
+
+    const mockClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSpotTickers: async (urlOverride?: string) => {
+        spotTickerCalls.push(urlOverride);
+        return [
+          { symbol: "CC/USDCx", bid: "0.0700", ask: "0.0706" },
+          { symbol: "NVDAe/USDCx", last: "140.00" },
+        ];
+      },
+      getSwapQuote: async () => mixedQuote,
+      createSwapOrder: async () => ({
+        ...settledOrder,
+        status: "awaiting_lock" as const,
+      }),
+      submitSwapOrder: async () => settledOrder,
+      realtime: () => ({
+        connect: () => {},
+        subscribe: () => () => {},
+        unsubscribe: () => {},
+        onMessage: () => () => {},
+        subscribeSwapOrder: () => () => {},
+        close: () => {},
+      }),
+    } as unknown as EdelClient;
+
+    const mockAdapter: SwapWidgetWalletAdapter = {
+      name: "Supanova",
+      async connect() {
+        return { partyId: "canton::parity-party-123456" };
+      },
+      async signAllocation() {
+        return { contractIds: ["cid_parity_1"], expiresAtEpochMs: Date.now() + 60_000 };
+      },
+    };
+
+    try {
+      // 1. Disconnected with onRequestConnect + connectWalletLabel + spotPricesUrl
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            defaultFrom="CC"
+            defaultTo="NVDAe"
+            spotPricesUrl="/api/spot-prices/mainnet"
+            connectWalletLabel="Open Wallet Modal"
+            onRequestConnect={() => {
+              connectRequests += 1;
+            }}
+            onPairReversed={(nextFrom, nextTo) => {
+              reversedPairs.push([nextFrom, nextTo]);
+            }}
+            onSlippageChange={(bps) => {
+              slippageChanges.push(bps);
+            }}
+            initialQuote={mixedQuote}
+          />,
+        );
+      });
+
+      expect(spotTickerCalls).toEqual(["/api/spot-prices/mainnet"]);
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $7.03",
+      );
+      expect(container.querySelector('[data-testid="to-amount-usd"]')?.textContent).toBe("≈ $7.00");
+      expect(container.querySelector('[data-testid="quote-total-fees"]')?.textContent).toBe(
+        "0.05 CC + 0.02 USDCx",
+      );
+      expect(container.querySelector('[data-testid="quote-min-received"]')?.textContent).toBe(
+        "0.0495 NVDAe",
+      );
+      expect(container.querySelector('[data-testid="swap-step-rail"]')).toBeNull();
+
+      // Clicking Connect Wallet calls onRequestConnect and does NOT open internal sheet
+      const ctaBtn = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      expect(ctaBtn?.textContent).toBe("Open Wallet Modal");
+      await act(async () => {
+        ctaBtn?.click();
+      });
+      expect(connectRequests).toBe(1);
+      expect(container.querySelector('[data-testid="wallet-connect-sheet"]')).toBeNull();
+
+      // Slippage popover opens from top-bar pill trigger, selects 2.0% preset, and closes on Escape
+      const trigger = container.querySelector(
+        '[data-testid="slippage-trigger"]',
+      ) as HTMLButtonElement | null;
+      expect(trigger?.textContent).toContain("1% slippage");
+      await act(async () => {
+        trigger?.click();
+      });
+      expect(container.querySelector('[data-testid="slippage-selector"]')).not.toBeNull();
+      const preset200 = container.querySelector(
+        '[data-slippage-bps="200"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        preset200?.click();
+      });
+      expect(slippageChanges).toEqual([200]);
+      expect(trigger?.textContent).toContain("2% slippage");
+      await act(async () => {
+        win.document.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(container.querySelector('[data-testid="slippage-selector"]')).toBeNull();
+
+      // Flip pair triggers onPairReversed
+      const flipBtn = container.querySelector(
+        '[data-testid="flip-pair-btn"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        flipBtn?.click();
+      });
+      expect(reversedPairs).toEqual([["NVDAe", "CC"]]);
+
+      // 2. Connected flow exercises onSigningPrompt, onOrderRecorded, receipt Total fees, and onViewReceipt
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            client={mockClient}
+            walletAdapter={mockAdapter}
+            connectedPartyId="canton::parity-party-123456"
+            defaultFrom="CC"
+            defaultTo="NVDAe"
+            onSigningPrompt={() => {
+              signingPrompts += 1;
+            }}
+            onOrderRecorded={(order) => {
+              recordedOrders.push(order);
+            }}
+            onViewReceipt={(swapId) => {
+              viewedReceipts.push(swapId);
+            }}
+            initialQuote={mixedQuote}
+          />,
+        );
+      });
+
+      const confirmBtn = container.querySelector(
+        '[data-testid="swap-primary-cta"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        confirmBtn?.click();
+      });
+
+      expect(signingPrompts).toBe(1);
+      expect(recordedOrders.map((o) => o.status)).toEqual(["awaiting_lock", "settled"]);
+      expect(container.querySelector('[data-testid="swap-step-rail"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="swap-receipt-fees"]')?.textContent).toBe(
+        "0.05 CC + 0.02 USDCx",
+      );
+
+      const receiptBtn = container.querySelector(
+        '[data-testid="swap-view-receipt-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(receiptBtn).not.toBeNull();
+      await act(async () => {
+        receiptBtn?.click();
+      });
+      expect(viewedReceipts).toEqual(["swap_parity_1"]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      await win.happyDOM.close();
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
+
+  test("rejects unsafe spotPricesUrl on fallback fetch, clears stale spot prices on network change, and updates TestNet USD.e live WS estimates", async () => {
+    const win = new Window({ url: "https://swaps.edel.finance/" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      HTMLInputElement: globalThis.HTMLInputElement,
+      Node: globalThis.Node,
+      Event: globalThis.Event,
+      CustomEvent: globalThis.CustomEvent,
+      KeyboardEvent: globalThis.KeyboardEvent,
+      PointerEvent: globalThis.PointerEvent,
+      MouseEvent: globalThis.MouseEvent,
+      fetch: globalThis.fetch,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+    const fetchCalls: string[] = [];
+    Object.assign(globalThis, {
+      window: win,
+      document: win.document,
+      HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      Node: win.Node,
+      Event: win.Event,
+      CustomEvent: win.CustomEvent,
+      KeyboardEvent: win.KeyboardEvent,
+      PointerEvent: win.PointerEvent,
+      MouseEvent: win.MouseEvent,
+      fetch: (async (input: string | URL | Request) => {
+        fetchCalls.push(String(input));
+        return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+      }) as typeof fetch,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+
+    const noSpotMethodClient = {
+      getSwapPairs: async () => [],
+      getMarkets: async () => [],
+      getSwapQuote: async () => SAMPLE_QUOTE,
+      realtime: () => ({
+        connect: () => {},
+        subscribe: () => () => {},
+        unsubscribe: () => {},
+        onMessage: () => () => {},
+        close: () => {},
+      }),
+    } as unknown as EdelClient;
+
+    let wsListener: ((frame: unknown) => void) | null = null;
+    const makeNetworkClient = (price: number) =>
+      ({
+        getSwapPairs: async () => [
+          {
+            pairId: "CC/USD.e",
+            fromAsset: { symbol: "CC", name: "Canton Coin", decimals: 10, chain: "canton" },
+            toAsset: { symbol: "USD.e", name: "TestNet USD", decimals: 10, chain: "canton" },
+            minFromAmount: "1",
+            maxFromAmount: "100000",
+            active: true,
+          },
+        ],
+        getMarkets: async () => [],
+        getSpotTickers: async () =>
+          price > 0 ? [{ symbol: "CC/USDCx", last: String(price) }] : {},
+        getSwapQuote: async () => ({
+          ...SAMPLE_QUOTE,
+          fromAsset: "CC",
+          toAsset: "USD.e",
+          fromAmount: "100",
+          toAmount: "20",
+          rate: "0.2",
+        }),
+        realtime: () => ({
+          connect: () => {},
+          subscribe: () => () => {},
+          unsubscribe: () => {},
+          onMessage: (fn: (frame: unknown) => void) => {
+            wsListener = fn;
+            return () => {
+              wsListener = null;
+            };
+          },
+          close: () => {},
+        }),
+      }) as unknown as EdelClient;
+
+    try {
+      // 1. Unsafe spotPricesUrl values are blocked before globalThis.fetch on the fallback path
+      for (const unsafeUrl of [
+        "http://evil.example/tickers",
+        "//evil.example/tickers",
+        "/\\evil.example/tickers",
+        "https://user:pass@evil.example/tickers",
+        "javascript:alert(1)",
+      ]) {
+        await act(async () => {
+          root.render(
+            <EdelSwapWidget
+              key="unsafe-fallback"
+              client={noSpotMethodClient}
+              spotPricesUrl={unsafeUrl}
+              defaultFrom="CC"
+              defaultTo="USDCx"
+            />,
+          );
+        });
+      }
+      expect(fetchCalls).toEqual([]);
+
+      // 2. Switching network / client clears stale spotTickerUsdPrices and cachedUsdPrices
+      const mainnetClient = makeNetworkClient(0.5);
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            key="network-switch"
+            client={mainnetClient}
+            network="mainnet"
+            defaultFrom="CC"
+            defaultTo="USD.e"
+          />,
+        );
+      });
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $50.00",
+      );
+
+      const emptyTestnetClient = makeNetworkClient(0);
+      await act(async () => {
+        root.render(
+          <EdelSwapWidget
+            key="network-switch"
+            client={emptyTestnetClient}
+            network="testnet"
+            defaultFrom="CC"
+            defaultTo="USD.e"
+          />,
+        );
+      });
+      // MainNet $50.00 price must be cleared; falls back to quote.rate 0.2 * $1 USD.e = $20.00
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $20.00",
+      );
+
+      // 3. Live WS tick on TestNet CC/USD.e updates USD estimate via isUsdQuoteSymbol(..., true)
+      expect(wsListener).not.toBeNull();
+      await act(async () => {
+        wsListener?.({
+          channel: "market.book",
+          market_id: "CC-USD.e",
+          payload: {
+            bids: [["0.35", "500"]],
+            asks: [["0.35", "500"]],
+          },
+        });
+      });
+      expect(container.querySelector('[data-testid="from-amount-usd"]')?.textContent).toBe(
+        "≈ $35.00",
+      );
     } finally {
       await act(async () => {
         root.unmount();

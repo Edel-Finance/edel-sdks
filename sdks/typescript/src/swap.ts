@@ -113,6 +113,8 @@ export interface SwapQuoteRequest {
 }
 
 export interface SwapFeeBreakdown {
+  /** Asset symbol in which feeBreakdown amounts (Edel RFQ fee, integrator markup, network fee) are denominated (e.g. "USDCx"). */
+  feeAsset?: string;
   edelRfqFeeAmount: string;
   edelRfqFeeBps: number;
   networkFeeAmount: string;
@@ -413,6 +415,331 @@ export function formatApproximateUsd(usdValue: number): string | null {
   if (!Number.isFinite(usdValue) || usdValue <= 0) return null;
   if (usdValue < 0.01) return "<$0.01";
   return `~$${USD_AMOUNT_FORMATTER.format(usdValue)}`;
+}
+
+export interface SwapFeeCurrencyTotal {
+  readonly asset: string;
+  readonly amount: string;
+  readonly atoms: string;
+  readonly decimals: number;
+}
+
+export interface SwapFeeSummary {
+  readonly feeAsset: string;
+  readonly networkFeeAsset: string;
+  readonly totals: readonly SwapFeeCurrencyTotal[];
+  readonly hasMultipleAssets: boolean;
+  readonly formatted: string;
+}
+
+function countDecimalPlaces(raw: string | undefined): number {
+  if (typeof raw !== "string") return 0;
+  const trimmed = raw.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return 0;
+  const dot = trimmed.indexOf(".");
+  return dot === -1 ? 0 : trimmed.length - dot - 1;
+}
+
+/**
+ * Group and sum swap fee components by currency using exact BigInt atom arithmetic.
+ *
+ * Uses `fees.feeAsset ?? fees.networkFeeAsset ?? fallbackAsset` for `edelRfqFeeAmount`
+ * and `integratorFeeAmount`, and `fees.networkFeeAsset || feeAsset` for
+ * `networkFeeAmount` (and optional `preapprovalNetworkFeeAmount`, which is included
+ * inside `networkFeeAmount` when both are populated).
+ *
+ * Amounts denominated in different currencies are never added together.
+ */
+export function summarizeSwapFees(fees: SwapFeeBreakdown, fallbackAsset = ""): SwapFeeSummary {
+  const feeAsset =
+    fees.feeAsset?.trim() || fees.networkFeeAsset?.trim() || fallbackAsset.trim() || "";
+  const rawNetworkFeeAsset = fees.networkFeeAsset?.trim() || feeAsset;
+  const networkFeeAsset =
+    feeAsset && rawNetworkFeeAsset.toUpperCase() === feeAsset.toUpperCase()
+      ? feeAsset
+      : rawNetworkFeeAsset;
+
+  const networkDecimals = Math.max(
+    DEFAULT_SWAP_ATOM_DECIMALS,
+    countDecimalPlaces(fees.networkFeeAmount),
+    countDecimalPlaces(fees.preapprovalNetworkFeeAmount),
+  );
+  const feeDecimals = Math.max(
+    DEFAULT_SWAP_ATOM_DECIMALS,
+    countDecimalPlaces(fees.edelRfqFeeAmount),
+    countDecimalPlaces(fees.integratorFeeAmount),
+  );
+
+  const networkAtoms =
+    parseDecimalToBigIntAtoms(fees.networkFeeAmount || "0", networkDecimals) ?? 0n;
+  const preapprovalAtoms = fees.preapprovalNetworkFeeAmount
+    ? (parseDecimalToBigIntAtoms(fees.preapprovalNetworkFeeAmount, networkDecimals) ?? 0n)
+    : 0n;
+  // preapprovalNetworkFeeAmount is included inside networkFeeAmount on backend payloads;
+  // take the max so we never double-count while still honoring preapproval-only inputs.
+  const effectiveNetworkAtoms = networkAtoms >= preapprovalAtoms ? networkAtoms : preapprovalAtoms;
+
+  const rfqAtoms = parseDecimalToBigIntAtoms(fees.edelRfqFeeAmount || "0", feeDecimals) ?? 0n;
+  const integratorAtoms =
+    parseDecimalToBigIntAtoms(fees.integratorFeeAmount || "0", feeDecimals) ?? 0n;
+
+  interface FeeBucket {
+    asset: string;
+    atoms: bigint;
+    decimals: number;
+  }
+
+  const buckets = new Map<string, FeeBucket>();
+  const addComponent = (assetRaw: string, atoms: bigint, decimals: number) => {
+    const asset = assetRaw.trim();
+    if (!asset || atoms <= 0n) return;
+    const key = asset.toUpperCase();
+    const existing = buckets.get(key);
+    if (!existing) {
+      buckets.set(key, { asset, atoms, decimals });
+      return;
+    }
+    if (existing.decimals === decimals) {
+      existing.atoms += atoms;
+    } else if (decimals > existing.decimals) {
+      existing.atoms = existing.atoms * 10n ** BigInt(decimals - existing.decimals) + atoms;
+      existing.decimals = decimals;
+    } else {
+      existing.atoms += atoms * 10n ** BigInt(existing.decimals - decimals);
+    }
+  };
+
+  addComponent(networkFeeAsset, effectiveNetworkAtoms, networkDecimals);
+  addComponent(feeAsset, rfqAtoms, feeDecimals);
+  addComponent(feeAsset, integratorAtoms, feeDecimals);
+
+  const totals: SwapFeeCurrencyTotal[] = [];
+  for (const bucket of buckets.values()) {
+    totals.push({
+      asset: bucket.asset,
+      amount: atomsToDecimal(bucket.atoms.toString(), bucket.decimals),
+      atoms: bucket.atoms.toString(),
+      decimals: bucket.decimals,
+    });
+  }
+
+  if (totals.length === 0) {
+    const zeroAsset = feeAsset || networkFeeAsset;
+    if (zeroAsset) {
+      totals.push({
+        asset: zeroAsset,
+        amount: "0",
+        atoms: "0",
+        decimals: DEFAULT_SWAP_ATOM_DECIMALS,
+      });
+    }
+  }
+
+  const formatted =
+    totals.length > 0 ? totals.map((entry) => `${entry.amount} ${entry.asset}`).join(" + ") : "0";
+
+  return {
+    feeAsset,
+    networkFeeAsset,
+    totals,
+    hasMultipleAssets: totals.length > 1,
+    formatted,
+  };
+}
+
+/**
+ * Format total swap fees cleanly without ever summing different currencies
+ * (for example `0.025 USDCx` or `0.05 CC + 0.02 USDCx`).
+ */
+export function formatTotalSwapFees(fees: SwapFeeBreakdown, fallbackAsset = ""): string {
+  return summarizeSwapFees(fees, fallbackAsset).formatted;
+}
+
+export interface SpotTickerLike {
+  symbol?: string;
+  last?: number | string | null;
+  bid?: number | string | null;
+  ask?: number | string | null;
+  mid?: number | string | null;
+  [key: string]: unknown;
+}
+
+export interface ExtractSpotUsdPricesOptions {
+  testnet?: boolean;
+}
+
+function parsePositiveFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+const FORBIDDEN_PRICE_KEYS = new Set(["__PROTO__", "CONSTRUCTOR", "PROTOTYPE"]);
+
+export function isUsdQuoteSymbol(symbol: string, testnet = false): boolean {
+  const upper = symbol.trim().toUpperCase();
+  return isUsdStablecoin(upper) || (testnet && upper === "USD.E");
+}
+
+/**
+ * Extract an uppercase base-asset -> USD price map from `/v2/spot/tickers` responses.
+ * Prefers `USDCx` quotes (and allows TestNet `USD.e` when `options.testnet` is true).
+ */
+export function extractSpotUsdPrices(
+  tickers:
+    | readonly SpotTickerLike[]
+    | Readonly<Record<string, SpotTickerLike>>
+    | { readonly tickers?: readonly SpotTickerLike[] | Readonly<Record<string, SpotTickerLike>> }
+    | null
+    | undefined,
+  options?: ExtractSpotUsdPricesOptions,
+): Record<string, number> {
+  if (!tickers || typeof tickers !== "object") return {};
+  const source =
+    "tickers" in tickers &&
+    tickers.tickers &&
+    typeof tickers.tickers === "object" &&
+    !Array.isArray(tickers)
+      ? tickers.tickers
+      : tickers;
+  const list = Array.isArray(source) ? source : Object.values(source);
+  const testnet = Boolean(options?.testnet);
+  const prices: Record<string, number> = {};
+  const fromUsdcx = new Set<string>();
+
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const ticker = item as SpotTickerLike;
+    if (typeof ticker.symbol !== "string") continue;
+    const rawSymbol = ticker.symbol.trim().toUpperCase();
+    // Ignore perpetual contract symbols (for example BTC/USDCx:USDCx)
+    if (!rawSymbol || rawSymbol.includes(":")) continue;
+
+    const parts = rawSymbol.includes("/") ? rawSymbol.split("/") : rawSymbol.split("-");
+    if (parts.length !== 2) continue;
+    const base = parts[0]?.trim() ?? "";
+    const counter = parts[1]?.trim() ?? "";
+    if (
+      !base ||
+      FORBIDDEN_PRICE_KEYS.has(base) ||
+      !counter ||
+      !isUsdQuoteSymbol(counter, testnet)
+    ) {
+      continue;
+    }
+
+    const bid = parsePositiveFiniteNumber(ticker.bid);
+    const ask = parsePositiveFiniteNumber(ticker.ask);
+    const midFromBook = bid !== null && ask !== null && ask >= bid ? (bid + ask) / 2 : null;
+    const price =
+      midFromBook ??
+      parsePositiveFiniteNumber(ticker.mid) ??
+      parsePositiveFiniteNumber(ticker.last) ??
+      bid ??
+      ask;
+    if (price === null) continue;
+
+    const isUsdcx = counter === "USDCX";
+    if (isUsdcx || !fromUsdcx.has(base)) {
+      prices[base] = price;
+      if (isUsdcx) fromUsdcx.add(base);
+    }
+  }
+
+  return prices;
+}
+
+export interface EstimateSwapUsdRequest {
+  readonly fromAsset: string;
+  readonly toAsset: string;
+  readonly fromAmount: string;
+}
+
+export interface EstimateSwapUsdOptions {
+  testnet?: boolean;
+}
+
+export interface SwapUsdEstimates {
+  readonly sendUsd: string | null;
+  readonly receiveUsd: string | null;
+}
+
+function lookupSpotPrice(
+  prices: Readonly<Record<string, number>>,
+  asset: string,
+  testnet: boolean,
+): number | null {
+  const upper = asset.trim().toUpperCase();
+  if (!upper) return null;
+  if (isUsdQuoteSymbol(upper, testnet)) return 1;
+  const direct = parsePositiveFiniteNumber(prices[upper]);
+  if (direct !== null) return direct;
+  for (const [key, value] of Object.entries(prices)) {
+    if (key.trim().toUpperCase() === upper) {
+      return parsePositiveFiniteNumber(value);
+    }
+  }
+  return null;
+}
+
+function formatApproxEqualsUsd(usdValue: number): string | null {
+  const formatted = formatApproximateUsd(usdValue);
+  if (!formatted) return null;
+  return formatted.startsWith("~") ? `≈ ${formatted.slice(1)}` : formatted;
+}
+
+/**
+ * Estimate formatted USD values (`≈ $7.03`) for both send and receive swap amounts,
+ * falling back to `quote.rate` cross-derivation whenever one side lacks a direct USD ticker.
+ */
+export function estimateSwapUsdAmounts(
+  prices: Readonly<Record<string, number>>,
+  request: EstimateSwapUsdRequest,
+  quote?: Pick<SwapQuote, "fromAsset" | "toAsset" | "toAmount" | "rate"> | null,
+  options?: EstimateSwapUsdOptions,
+): SwapUsdEstimates {
+  const testnet = Boolean(options?.testnet);
+  const fromUpper = request.fromAsset.trim().toUpperCase();
+  const toUpper = request.toAsset.trim().toUpperCase();
+
+  let fromPrice = lookupSpotPrice(prices, request.fromAsset, testnet);
+  let toPrice = lookupSpotPrice(prices, request.toAsset, testnet);
+
+  const quoteMatchesPair =
+    quote != null &&
+    quote.fromAsset.trim().toUpperCase() === fromUpper &&
+    quote.toAsset.trim().toUpperCase() === toUpper;
+
+  // quote.rate is denominated in receive tokens per 1 send token (toAsset / fromAsset).
+  const rate = quoteMatchesPair ? parsePositiveFiniteNumber(quote.rate) : null;
+  if (rate !== null) {
+    if (fromPrice === null && toPrice !== null) {
+      fromPrice = toPrice * rate;
+    } else if (toPrice === null && fromPrice !== null) {
+      toPrice = fromPrice / rate;
+    }
+  }
+
+  const trimmedFrom = request.fromAmount.trim();
+  const parsedFrom = Number(trimmedFrom);
+  if (!trimmedFrom || !Number.isFinite(parsedFrom) || parsedFrom <= 0) {
+    return {
+      sendUsd: "≈ $0.00",
+      receiveUsd: "≈ $0.00",
+    };
+  }
+
+  const sendUsd = fromPrice !== null ? formatApproxEqualsUsd(parsedFrom * fromPrice) : null;
+  const parsedTo = quoteMatchesPair ? parsePositiveFiniteNumber(quote.toAmount) : null;
+  const receiveUsd =
+    parsedTo !== null && toPrice !== null ? formatApproxEqualsUsd(parsedTo * toPrice) : null;
+
+  return { sendUsd, receiveUsd };
 }
 
 function parseDecimalToBigIntAtoms(raw: string, decimals: number): bigint | null {

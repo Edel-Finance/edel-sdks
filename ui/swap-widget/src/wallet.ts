@@ -73,6 +73,7 @@ export function resolvePreapprovalInstrument(
 }
 
 export interface SwapWidgetAllocationInstructions {
+  senderPartyId?: string;
   swapId: string;
   quoteId: string;
   fromAsset: string;
@@ -112,11 +113,14 @@ export interface SwapWidgetTransactionPayload {
 }
 
 export interface SwapWidgetSubmitTransactionOptions {
+  readonly preapproval?: { asset: string; instrumentId?: SwapWidgetInstrumentId };
   readonly message?: string;
   readonly requestLabel?: string;
 }
 
 export interface SwapWidgetWalletAdapter {
+  /** Optional account and connection notifications used by the guided experience. */
+  sessionProvider?: () => import("./guided/walletSession.js").SessionProvider;
   /** Display name shown in the wallet picker and sign CTA (e.g. "Supanova"). */
   readonly name: string;
   /** Optional subtitle shown in the Connect Wallet sheet (e.g. "Canton Wallet"). */
@@ -129,7 +133,9 @@ export interface SwapWidgetWalletAdapter {
    * Optional silent session restore invoked on widget mount when a previous
    * connection was persisted. Must never open a popup window or prompt the user.
    */
-  restoreSession?(): Promise<SwapWidgetWalletAccount | null>;
+  restoreSession?(expectedPartyId?: string): Promise<SwapWidgetWalletAccount | null>;
+  /** Release local event streams without revoking a restorable wallet session. */
+  dispose?(): void;
   /** Optional disconnect hook. */
   disconnect?(): Promise<void>;
   /** Optional unlocked wallet balances keyed by normalized asset symbol (e.g. `{ CC: "57.46", USDCx: "120.5" }`). */
@@ -143,6 +149,11 @@ export interface SwapWidgetWalletAdapter {
     payload: SwapWidgetTransactionPayload,
     options?: SwapWidgetSubmitTransactionOptions,
   ): Promise<unknown>;
+  /** Start the wallet prompt on click, then prepare inside it. No payload means nothing to sign. */
+  submitPreparedTransaction?(
+    prepare: () => Promise<SwapWidgetTransactionPayload | undefined>,
+    options: SwapWidgetSubmitTransactionOptions,
+  ): Promise<void>;
   /** Optional native TransferPreapproval setup hook (e.g. Supanova Connect). Invoke synchronously on user click. */
   setupPreapproval?(instrument: SwapWidgetPreapprovalInstrument): Promise<unknown>;
 }
@@ -746,7 +757,14 @@ export function resolveSupaTransferInstrument(
  */
 export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}): SupaWalletAdapter {
   const supanovaOptions = resolveSupaWalletOptions(options);
-  const wallet = options.wallet ?? (options.createWallet ?? createSupaWallet)(supanovaOptions);
+  let walletInstance: SupaWallet | null =
+    options.wallet ?? (options.createWallet ? options.createWallet(supanovaOptions) : null);
+  const getWallet = (): SupaWallet => {
+    if (!walletInstance) {
+      walletInstance = createSupaWallet(supanovaOptions);
+    }
+    return walletInstance;
+  };
   const name = readTrimmedString(options.name) ?? "Supanova";
 
   let cachedAccount: Wallet | null = null;
@@ -755,10 +773,14 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
     name,
     subtitle: "Canton Wallet",
     icon: SUPA_WALLET_LOGO_DATA_URI,
-    wallet,
+    get wallet(): SupaWallet {
+      return getWallet();
+    },
     supanovaOptions,
+    sessionProvider: getWallet,
 
     async connect(): Promise<SwapWidgetWalletAccount> {
+      const wallet = getWallet();
       const connection = await wallet.connect();
       if (!connection.isConnected) {
         throw new Error(connection.reason ?? "Supanova session was not established.");
@@ -773,6 +795,7 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
 
     async restoreSession(): Promise<SwapWidgetWalletAccount | null> {
       try {
+        const wallet = getWallet();
         if (typeof wallet.ready === "function") {
           await wallet.ready();
         }
@@ -797,11 +820,11 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
 
     async disconnect(): Promise<void> {
       cachedAccount = null;
-      await wallet.disconnect();
+      await getWallet().disconnect();
     },
 
     async getBalances(): Promise<Record<string, string>> {
-      const holdings = await wallet.getHoldings();
+      const holdings = await getWallet().getHoldings();
       return normalizeSupanovaHoldings(holdings);
     },
 
@@ -822,7 +845,7 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
       const memo = readTrimmedString(instructions.memo) ?? `edel-swap:${instructions.swapId}`;
       const instrument = resolveSupaTransferInstrument(instructions);
 
-      const { commandId, tx } = await wallet.transfer({
+      const { commandId, tx } = await getWallet().transfer({
         to,
         amount,
         instrument,
@@ -857,12 +880,12 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
           : {}),
       };
 
-      const { tx } = await wallet.prepareExecuteAndWait(params);
+      const { tx } = await getWallet().prepareExecuteAndWait(params);
       return tx.payload;
     },
 
     async signMessage(message: string): Promise<SupaSignedMessageProof> {
-      const { signature } = await wallet.signMessage(message);
+      const { signature } = await getWallet().signMessage(message);
       const publicKey = readTrimmedString(cachedAccount?.publicKey);
       return {
         signature,
@@ -871,21 +894,21 @@ export function createSupaWalletAdapter(options: SupaWalletAdapterOptions = {}):
     },
 
     getIncomingTransfers(): Promise<TransferOffer[]> {
-      return wallet.getIncomingTransfers();
+      return getWallet().getIncomingTransfers();
     },
 
     respondToTransfer(offer: string, action: TransferOfferAction): Promise<TransferResult> {
-      return wallet.respondToTransfer({ offer, action });
+      return getWallet().respondToTransfer({ offer, action });
     },
 
     getPreapprovals(): Promise<Preapproval[]> {
-      return wallet.getPreapprovals();
+      return getWallet().getPreapprovals();
     },
 
     setupPreapproval(
       instrument: SupaTransferParams["instrument"],
     ): Promise<SetupPreapprovalResult> {
-      return wallet.setupPreapproval({ instrument });
+      return getWallet().setupPreapproval({ instrument });
     },
   };
 }
