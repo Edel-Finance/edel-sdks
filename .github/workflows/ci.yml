@@ -13,7 +13,7 @@ permissions:
 jobs:
   detect-changes:
     name: Detect changed workspaces
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       core: ${{ steps.filter.outputs.core }}
       deps: ${{ steps.filter.outputs.deps }}
@@ -95,7 +95,7 @@ jobs:
     name: Verify contracts manifest and boundaries
     needs: detect-changes
     if: needs.detect-changes.outputs.core == 'true'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -115,7 +115,7 @@ jobs:
       needs.detect-changes.outputs.core == 'true' ||
       needs.detect-changes.outputs.typescript == 'true' ||
       needs.detect-changes.outputs.swap_widget == 'true'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -141,7 +141,7 @@ jobs:
     if: >-
       needs.detect-changes.outputs.core == 'true' ||
       needs.detect-changes.outputs.typescript == 'true'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -177,7 +177,7 @@ jobs:
       needs.detect-changes.outputs.core == 'true' ||
       needs.detect-changes.outputs.typescript == 'true' ||
       needs.detect-changes.outputs.swap_widget == 'true'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -215,7 +215,7 @@ jobs:
     if: >-
       needs.detect-changes.outputs.core == 'true' ||
       needs.detect-changes.outputs.python == 'true'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -243,7 +243,7 @@ jobs:
     if: >-
       needs.detect-changes.outputs.core == 'true' ||
       needs.detect-changes.outputs.rust == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -271,7 +271,7 @@ jobs:
     if: >-
       needs.detect-changes.outputs.core == 'true' ||
       needs.detect-changes.outputs.deps == 'true'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -320,7 +320,7 @@ jobs:
       - verify-python
       - verify-rust
       - security-audit
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Evaluate required job outcomes
         shell: bash
