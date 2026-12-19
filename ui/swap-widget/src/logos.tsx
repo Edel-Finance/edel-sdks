@@ -32,14 +32,23 @@ export const KNOWN_ASSET_NAMES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Verified Vercel Blob fallback logo URLs for tokens not hosted on assets.edel.finance.
+ * Used when no explicit logoUrl is provided or when the primary remote logo fails to load.
+ */
+export const VERCEL_BLOB_LOGO_FALLBACK_URLS: Readonly<Record<string, string>> = {
+  CC: "https://bhdrneuruse570eo.public.blob.vercel-storage.com/market-logos/CC/6fd7361736ae91fb020514aaf13f8f54bbbcc1e6af6c07a4ec6f1dc66a2f01ac.png",
+  EDELx:
+    "https://bhdrneuruse570eo.public.blob.vercel-storage.com/market-logos/EDELx/c154c3058c198a47412a96499125f7e9d0739abfef1745c8a9f534db7372d831.png",
+};
+
+/**
  * Canonical MainNet Spot market logo URLs served by https://mainnet.edel-api.xyz/v2/markets.
  * Used as fallback hydration and in Storybook fixtures so every preview matches MainNet/TestNet 1:1.
  */
 export const MAINNET_SPOT_LOGO_URLS: Readonly<Record<string, string>> = {
   ANTe: "https://bhdrneuruse570eo.public.blob.vercel-storage.com/market-logos/ANTe/8bc9ce9480dbfc3d28dec69c678bd2ad82f00b1b7d64fc51d1b452f343a5fab2.png",
-  CC: "https://bhdrneuruse570eo.public.blob.vercel-storage.com/market-logos/CC/6fd7361736ae91fb020514aaf13f8f54bbbcc1e6af6c07a4ec6f1dc66a2f01ac.png",
-  EDELx:
-    "https://bhdrneuruse570eo.public.blob.vercel-storage.com/market-logos/EDELx/c154c3058c198a47412a96499125f7e9d0739abfef1745c8a9f534db7372d831.png",
+  CC: VERCEL_BLOB_LOGO_FALLBACK_URLS.CC,
+  EDELx: VERCEL_BLOB_LOGO_FALLBACK_URLS.EDELx,
   NVDAe:
     "https://bhdrneuruse570eo.public.blob.vercel-storage.com/market-logos/NVDAe/1bd2b458c46bc021a4de27ca5270c0cf8d03774c4965d6d9053a19451caa5b30.png",
   QQQe: "https://bhdrneuruse570eo.public.blob.vercel-storage.com/market-logos/QQQe/3ac2253d6335e49d502e2c3d4436175f6a744f3ba64f9b8e9835188da3a9f40f.png",
@@ -145,19 +154,63 @@ export function isValidHttpsLogoUrl(url: unknown): url is string {
 }
 
 /**
+ * Resolve the verified Vercel Blob fallback logo URL for a token symbol, if one exists.
+ */
+export function getBlobFallbackLogoUrl(symbol: string): string | null {
+  const trimmed = symbol.trim();
+  if (!trimmed) return null;
+  if (trimmed in VERCEL_BLOB_LOGO_FALLBACK_URLS) {
+    return VERCEL_BLOB_LOGO_FALLBACK_URLS[trimmed] ?? null;
+  }
+  const normalized = trimmed.toUpperCase();
+  if (normalized === "CC") return VERCEL_BLOB_LOGO_FALLBACK_URLS.CC;
+  if (normalized === "EDELX" || normalized === "EDEL") {
+    return VERCEL_BLOB_LOGO_FALLBACK_URLS.EDELx;
+  }
+  return null;
+}
+
+/**
+ * Build the ordered, deduplicated list of remote HTTPS logo candidates for a token:
+ * 1. Explicit HTTPS logoUrl (e.g. from Edel Markets API / assets.edel.finance)
+ * 2. Verified Vercel Blob fallback URL (for CC, EDELx)
+ */
+export function getTokenLogoCandidates(symbol: string, logoUrl?: string | null): string[] {
+  const candidates: string[] = [];
+  if (isValidHttpsLogoUrl(logoUrl)) {
+    candidates.push(logoUrl.trim());
+  }
+  const blobFallback = getBlobFallbackLogoUrl(symbol);
+  if (blobFallback && !candidates.includes(blobFallback)) {
+    candidates.push(blobFallback);
+  }
+  return candidates;
+}
+
+/**
  * Circular token logo for Edel Markets assets.
- * Renders the official remote HTTPS logo when provided and falls back to the
- * self-contained inline SVG on load error or when no logoUrl is available.
+ * Renders the primary remote HTTPS logo when provided, falls back to the verified
+ * Vercel Blob URL (for CC and EDELx) on missing or load error, and finally falls
+ * back to the self-contained inline SVG or monogram badge.
  */
 export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoProps) {
   const clipId = useId();
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const safeLogoUrl = isValidHttpsLogoUrl(logoUrl) ? logoUrl.trim() : null;
+  const candidates = getTokenLogoCandidates(symbol, logoUrl);
+  const candidateKey = candidates.join("\n");
+  const [failureState, setFailureState] = useState<{ key: string; index: number }>({
+    key: candidateKey,
+    index: 0,
+  });
+  const activeIndex = failureState.key === candidateKey ? failureState.index : 0;
+  const activeSrc = candidates[activeIndex] ?? null;
 
-  if (safeLogoUrl && failedUrl !== safeLogoUrl) {
+  if (activeSrc) {
+    const srcKind = activeSrc === safeLogoUrl ? "remote" : "blob-fallback";
     return (
       <img
-        src={safeLogoUrl}
+        key={activeSrc}
+        src={activeSrc}
         alt={symbol}
         width={size}
         height={size}
@@ -165,7 +218,7 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
         referrerPolicy="no-referrer"
         className={className}
         data-token-logo={symbol}
-        data-token-logo-src="remote"
+        data-token-logo-src={srcKind}
         style={{
           width: size,
           height: size,
@@ -174,7 +227,12 @@ export function TokenLogo({ symbol, size = 22, className, logoUrl }: TokenLogoPr
           display: "block",
           flexShrink: 0,
         }}
-        onError={() => setFailedUrl(safeLogoUrl)}
+        onError={() =>
+          setFailureState({
+            key: candidateKey,
+            index: activeIndex + 1,
+          })
+        }
       />
     );
   }
