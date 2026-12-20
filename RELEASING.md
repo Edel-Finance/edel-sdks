@@ -1,6 +1,6 @@
 # Releasing Edel SDKs
 
-This repository uses a three-channel release train powered by `.github/workflows/release.yml` on Blacksmith runners. Every channel builds and verifies all packages across TypeScript (`@edel-finance/sdk`, `@edel-finance/swap-widget`), Python (`edel-finance`), and Rust (`edel-sdk`).
+This repository uses a three-channel release train powered by `.github/workflows/release.yml` on Depot runners. Every channel builds and verifies all packages across TypeScript (`@edel-finance/sdk`, `@edel-finance/swap-widget`), Python (`edel-finance`), and Rust (`edel-sdk`).
 
 ## Release Channels
 
