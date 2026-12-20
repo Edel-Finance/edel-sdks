@@ -18,7 +18,7 @@ permissions:
 jobs:
   sync-contracts:
     name: Pull production contracts and regenerate SDKs
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     steps:
       - name: Checkout edel-sdks
         uses: actions/checkout@v4

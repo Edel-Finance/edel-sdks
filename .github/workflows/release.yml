@@ -32,7 +32,7 @@ concurrency:
 jobs:
   plan:
     name: Compute release channel and versions
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: depot-ubuntu-24.04
     outputs:
       channel: ${{ steps.compute.outputs.channel }}
       npm_tag: ${{ steps.compute.outputs.npm_tag }}
@@ -106,7 +106,7 @@ jobs:
   publish-npm:
     name: Publish TypeScript SDK and Swap Widget (pnpm)
     needs: plan
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: depot-ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -168,7 +168,7 @@ jobs:
   publish-pypi:
     name: Publish Python SDK (PyPI)
     needs: plan
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: depot-ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -220,7 +220,7 @@ jobs:
   publish-crates:
     name: Publish Rust SDK (crates.io)
     needs: plan
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: depot-ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

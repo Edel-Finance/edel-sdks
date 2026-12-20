@@ -12,7 +12,7 @@ permissions:
 jobs:
   changeset-check:
     name: Changeset check
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     steps:
       - name: Check bypass conditions
         id: bypass
