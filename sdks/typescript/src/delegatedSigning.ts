@@ -158,8 +158,7 @@ const HEX_128_PATTERN = /^[0-9a-f]{128}$/iu;
 const LOWER_HEX_64_PATTERN = /^[0-9a-f]{64}$/u;
 const UNSIGNED_DECIMAL_PATTERN = /^(\d+)(?:\.(\d+))?$/u;
 const ONLY_ZEROS_PATTERN = /^0*$/u;
-const EXTERNAL_WITHDRAWAL_PATH_PATTERN =
-  /^\/v[12]\/(?:(?:spot|perps)\/|accounts\/[^/]+\/)?withdrawals(?:\/.*)?$/iu;
+const EXTERNAL_WITHDRAWAL_PATH_PATTERN = /(?:^|\/)(?:withdrawals|withdraw)(?:\/|$)/iu;
 
 const VALID_TIF = new Set<DelegatedTimeInForce>(["GTC", "IOC", "FOK", "POST_ONLY"]);
 const INTENT_KEYS = new Set(["keyId", "timestamp", "accountId", "nonce", "action"]);
@@ -479,14 +478,21 @@ function canonicalizeJsonValue(value: unknown): string {
 }
 
 /**
- * Returns true when a route or request path targets an external withdrawal endpoint.
+ * Returns true when a route or request path targets any external withdrawal endpoint,
+ * including trader, spot, organization mother-account, and revenue withdrawals.
  * Delegated Ed25519 keys are strictly barred from signing external withdrawals.
  */
 export function isExternalWithdrawalRoute(routeOrPath: string): boolean {
   const trimmed = routeOrPath.trim();
   const withoutMethod = trimmed.replace(/^[A-Za-z]+\s+/u, "");
   const withoutQuery = withoutMethod.split(/[?#]/u)[0];
-  const normalized = withoutQuery.startsWith("/") ? withoutQuery : `/${withoutQuery}`;
+  let decoded = withoutQuery;
+  try {
+    decoded = decodeURIComponent(withoutQuery);
+  } catch {
+    decoded = withoutQuery;
+  }
+  const normalized = decoded.startsWith("/") ? decoded : `/${decoded}`;
   return EXTERNAL_WITHDRAWAL_PATH_PATTERN.test(normalized);
 }
 

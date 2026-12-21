@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createPrivateKey, createPublicKey, verify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -13,6 +13,7 @@ import {
   type DiscoveredOfflineAllocation,
   extractReleasedHoldingCids,
   OfflineRecoveryError,
+  verifyPreparedAllocationWithdrawTransaction,
   withdrawExpiredAllocationOffline,
 } from "../src/offlineRecovery.js";
 
@@ -37,8 +38,48 @@ const PARTICIPANT_URL = "https://participant.independent.example";
 const REGISTRAR_URL = "https://registrar.independent.example";
 const DEADLINE_ISO = "2026-12-20T12:00:00.000Z";
 const DEADLINE_MS = Date.parse(DEADLINE_ISO);
-const PREPARED_HASH_BYTES = new Uint8Array(32).fill(0x44);
-const PREPARED_HASH_B64 = Buffer.from(PREPARED_HASH_BYTES).toString("base64");
+
+function makePreparedWithdrawEnvelope(input: {
+  allocationCid: string;
+  ownerPartyId?: string;
+  synchronizerId?: string;
+  choice?: string;
+  interfaceId?: unknown;
+  actAs?: readonly string[];
+  actingParties?: readonly string[];
+  extraNode?: boolean;
+}) {
+  const owner = input.ownerPartyId ?? OWNER_PARTY;
+  const exercise = {
+    choiceId: input.choice ?? CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
+    contractId: input.allocationCid,
+    actingParties: input.actingParties ?? [owner],
+    ...(input.interfaceId !== undefined
+      ? { interfaceId: input.interfaceId }
+      : { interfaceId: CIP0112_ALLOCATION_V2_INTERFACE_ID }),
+  };
+  const payload = {
+    metadata: {
+      submitterInfo: { actAs: input.actAs ?? [owner] },
+      ...(input.synchronizerId !== undefined ? { synchronizerId: input.synchronizerId } : {}),
+    },
+    transaction: {
+      roots: ["0"],
+      nodes: [
+        { nodeId: "0", v1: { exercise } },
+        ...(input.extraNode ? [{ nodeId: "1", v1: { exercise } }] : []),
+      ],
+    },
+  };
+  const bytes = Buffer.from(JSON.stringify(payload), "utf8");
+  const hashBytes = createHash("sha256").update(bytes).digest();
+  return {
+    preparedTransaction: bytes.toString("base64"),
+    preparedTransactionHash: hashBytes.toString("base64"),
+    hashBytes,
+    hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
+  };
+}
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -70,7 +111,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       remainingMs: 1000,
     };
 
-    // Pure command builder rejects early and exact boundary.
     for (const badNowMs of [DEADLINE_MS - 1, DEADLINE_MS]) {
       expect(() =>
         buildAllocationV2WithdrawCommand({
@@ -83,7 +123,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       ).toThrow(OfflineRecoveryError);
     }
 
-    // Client refuses both early and exact-boundary with zero network requests.
     for (const nowMs of [DEADLINE_MS - 5000, DEADLINE_MS]) {
       const client = createOfflineAllocationRecoveryClient({
         exportedPrivateKey: TEST_SEED_HEX,
@@ -103,7 +142,208 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
     expect(networkCalls).toBe(0);
   });
 
-  test("discovers expired allocations, fetches registrar choice context, signs solely with user key, and returns released holdings", async () => {
+  test("never blindly signs an unverified or hostile participant preparedTransactionHash", async () => {
+    const validAlloc: DiscoveredOfflineAllocation = {
+      allocationCid: "alloc_target_1",
+      templateId: CIP0112_ALLOCATION_V2_INTERFACE_ID,
+      synchronizerId: "sync::canton-1",
+      authorizer: OWNER_PARTY,
+      instrumentId: { admin: ADMIN_PARTY, id: "USDCx" },
+      amount: "10",
+      settlementDeadline: DEADLINE_ISO,
+      committed: true,
+      withdrawable: true,
+      remainingMs: 0,
+    };
+
+    const validEnvelope = makePreparedWithdrawEnvelope({
+      allocationCid: "alloc_target_1",
+      synchronizerId: "sync::canton-1",
+      interfaceId: { moduleName: "Splice.Api.Token.AllocationV2", entityName: "Allocation" },
+    });
+    expect(
+      await verifyPreparedAllocationWithdrawTransaction({
+        preparedTransaction: validEnvelope.preparedTransaction,
+        preparedTransactionHash: validEnvelope.preparedTransactionHash,
+        hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
+        expectedAllocationCid: "alloc_target_1",
+        expectedOwnerPartyId: OWNER_PARTY,
+        expectedSynchronizerId: "sync::canton-1",
+      }),
+    ).toBe(true);
+
+    // Also verifies `choice` alias with omitted `interfaceId`.
+    const choiceAliasBytes = Buffer.from(
+      JSON.stringify({
+        metadata: { submitterInfo: { actAs: [OWNER_PARTY] } },
+        transaction: {
+          roots: ["0"],
+          nodes: [
+            {
+              nodeId: "0",
+              exercise: {
+                choice: CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
+                contractId: "alloc_target_1",
+                actingParties: [OWNER_PARTY],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(
+      await verifyPreparedAllocationWithdrawTransaction({
+        preparedTransaction: choiceAliasBytes.toString("base64"),
+        preparedTransactionHash: createHash("sha256").update(choiceAliasBytes).digest("base64"),
+        hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
+        expectedAllocationCid: "alloc_target_1",
+        expectedOwnerPartyId: OWNER_PARTY,
+        expectedSynchronizerId: "sync::canton-1",
+      }),
+    ).toBe(true);
+
+    const opaqueBytes = Buffer.from("hostile-opaque-blob", "utf8");
+    const opaqueHash = createHash("sha256").update(opaqueBytes).digest("base64");
+    const nonExerciseBytes = Buffer.from(
+      JSON.stringify({
+        metadata: { submitterInfo: { actAs: [OWNER_PARTY] } },
+        transaction: { roots: ["0"], nodes: [{ nodeId: "0", create: {} }] },
+      }),
+    );
+    const mismatchedNodeIdBytes = Buffer.from(
+      JSON.stringify({
+        metadata: { submitterInfo: { actAs: [OWNER_PARTY] } },
+        transaction: { roots: ["0"], nodes: [{ nodeId: "9", exercise: {} }] },
+      }),
+    );
+
+    const hostilePreparedResponses = [
+      // Non-base64 opaque preparedTransaction with unrelated 32-byte hash
+      {
+        preparedTransaction: "not!base64",
+        preparedTransactionHash: Buffer.alloc(32, 9).toString("base64"),
+      },
+      // Hash does not match preparedTransaction bytes
+      {
+        preparedTransaction: validEnvelope.preparedTransaction,
+        preparedTransactionHash: Buffer.alloc(32, 7).toString("base64"),
+      },
+      // Non-JSON opaque bytes even with matching SHA-256
+      {
+        preparedTransaction: opaqueBytes.toString("base64"),
+        preparedTransactionHash: opaqueHash,
+      },
+      // Wrong actAs party
+      makePreparedWithdrawEnvelope({
+        allocationCid: "alloc_target_1",
+        actAs: [OTHER_PARTY],
+      }),
+      // Wrong synchronizerId
+      makePreparedWithdrawEnvelope({
+        allocationCid: "alloc_target_1",
+        synchronizerId: "sync::wrong",
+      }),
+      // Extra node smuggled into transaction
+      makePreparedWithdrawEnvelope({
+        allocationCid: "alloc_target_1",
+        extraNode: true,
+      }),
+      // Mismatched root nodeId
+      {
+        preparedTransaction: mismatchedNodeIdBytes.toString("base64"),
+        preparedTransactionHash: createHash("sha256")
+          .update(mismatchedNodeIdBytes)
+          .digest("base64"),
+      },
+      // Create node instead of Exercise node
+      {
+        preparedTransaction: nonExerciseBytes.toString("base64"),
+        preparedTransactionHash: createHash("sha256").update(nonExerciseBytes).digest("base64"),
+      },
+      // Wrong choice (hostile transfer instead of Allocation_Withdraw)
+      makePreparedWithdrawEnvelope({
+        allocationCid: "alloc_target_1",
+        choice: "TransferFactory_Transfer",
+      }),
+      // Wrong allocation contractId
+      makePreparedWithdrawEnvelope({
+        allocationCid: "alloc_other_victim",
+      }),
+      // Wrong actingParties
+      makePreparedWithdrawEnvelope({
+        allocationCid: "alloc_target_1",
+        actingParties: [OWNER_PARTY, OTHER_PARTY],
+      }),
+      // Wrong interfaceId
+      makePreparedWithdrawEnvelope({
+        allocationCid: "alloc_target_1",
+        interfaceId: "#other:Other:Contract",
+      }),
+    ];
+
+    for (const hostile of hostilePreparedResponses) {
+      let executeCalls = 0;
+      const client = createOfflineAllocationRecoveryClient({
+        exportedPrivateKey: TEST_SEED_HEX,
+        ownerPartyId: OWNER_PARTY,
+        cantonLedgerApiUrl: PARTICIPANT_URL,
+        registrarBaseUrl: REGISTRAR_URL,
+        now: () => DEADLINE_MS + 100,
+        fetchImpl: (async (input) => {
+          const url = String(input);
+          if (url.includes("/choice-contexts/withdraw")) {
+            return jsonRes({ choiceContextData: {}, disclosedContracts: [] });
+          }
+          if (url.endsWith("/prepare")) {
+            return jsonRes({
+              preparedTransaction: hostile.preparedTransaction,
+              preparedTransactionHash: hostile.preparedTransactionHash,
+              hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
+            });
+          }
+          executeCalls += 1;
+          return jsonRes({});
+        }) as typeof fetch,
+      });
+
+      await expect(
+        client.withdrawAllocation("alloc_target_1", { allocation: validAlloc }),
+      ).rejects.toMatchObject({ code: "offline_recovery_prepared_tx_unverified" });
+      expect(executeCalls).toBe(0);
+    }
+
+    // Custom verifier returning false or throwing also fails closed with offline_recovery_prepared_tx_unverified.
+    for (const badVerifier of [
+      () => false,
+      () => {
+        throw new Error("verifier_crashed");
+      },
+    ]) {
+      const client = createOfflineAllocationRecoveryClient({
+        exportedPrivateKey: TEST_SEED_HEX,
+        ownerPartyId: OWNER_PARTY,
+        cantonLedgerApiUrl: PARTICIPANT_URL,
+        registrarBaseUrl: REGISTRAR_URL,
+        now: () => DEADLINE_MS + 100,
+        verifyPreparedTransaction: badVerifier,
+        fetchImpl: (async (input) => {
+          if (String(input).includes("/choice-contexts/withdraw")) {
+            return jsonRes({ choiceContextData: {}, disclosedContracts: [] });
+          }
+          return jsonRes(validEnvelope);
+        }) as typeof fetch,
+      });
+      await expect(
+        client.withdrawAllocation("alloc_target_1", { allocation: validAlloc }),
+      ).rejects.toMatchObject({ code: "offline_recovery_prepared_tx_unverified" });
+    }
+  });
+
+  test("discovers expired allocations, fetches registrar choice context, verifies prepared tx, signs solely with user key, and returns released holdings", async () => {
+    const preparedEnvelope = makePreparedWithdrawEnvelope({
+      allocationCid: "alloc_expired_1",
+      synchronizerId: "sync::canton-1",
+    });
     const requests: Array<{
       url: string;
       method: string;
@@ -127,7 +367,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       if (url === `${PARTICIPANT_URL}/v2/state/active-contracts`) {
         return jsonRes({
           activeContracts: [
-            // Valid expired allocation via interfaceViews
             {
               contractEntry: {
                 JsActiveContract: {
@@ -153,7 +392,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
                 },
               },
             },
-            // Valid unexpired allocation via createArgument + nextIterationFunding fallback
             {
               JsActiveContract: {
                 createdEvent: {
@@ -169,7 +407,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
                 },
               },
             },
-            // Another owner's allocation (must be ignored)
             {
               createdEvent: {
                 contractId: "alloc_other_party",
@@ -180,7 +417,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
                 },
               },
             },
-            // Missing fields entries (must be ignored)
             {},
             { contractId: "alloc_no_view" },
             { contractId: "alloc_no_owner", createArgument: { settlementDeadline: DEADLINE_ISO } },
@@ -217,11 +453,7 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
         });
       }
       if (url === `${PARTICIPANT_URL}/v2/interactive-submission/prepare`) {
-        return jsonRes({
-          preparedTransaction: "prepared-tx-blob",
-          preparedTransactionHash: PREPARED_HASH_B64,
-          hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
-        });
+        return jsonRes(preparedEnvelope);
       }
       if (url === `${PARTICIPANT_URL}/v2/interactive-submission/executeAndWaitForTransaction`) {
         return jsonRes({
@@ -231,9 +463,10 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
             events: [
               {
                 ExercisedEvent: {
+                  contractId: "alloc_expired_1",
                   choice: CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
                   exerciseResult: {
-                    senderHoldingCids: ["holding_released_1", "holding_released_2"],
+                    authorizerHoldingCids: ["holding_released_1", "holding_released_2"],
                   },
                 },
               },
@@ -260,7 +493,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
     expect(client.publicKeyFingerprint).toBe(`1220${"ab".repeat(32)}`);
     expect(await client.getPublicKeyHex()).toBe(TEST_PUBKEY_HEX);
 
-    // Filter by instrumentId works cleanly.
     const filtered = await client.discoverAllocations({
       instrumentId: { admin: ADMIN_PARTY, id: "USDCx" },
     });
@@ -290,7 +522,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       },
     ]);
 
-    // Direct withdrawAllocation without pre-discovered allocation discovers and withdraws cleanly.
     const discoveredWithdraw = await client.withdrawAllocation("alloc_expired_1", {
       signal: new AbortController().signal,
     });
@@ -299,7 +530,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       "holding_released_2",
     ]);
 
-    // Default globalThis.fetch and Date.now fallbacks work without explicit overrides.
     const prevGlobalFetch = globalThis.fetch;
     globalThis.fetch = fakeFetch;
     try {
@@ -315,12 +545,10 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       globalThis.fetch = prevGlobalFetch;
     }
 
-    // Verify zero Edel API hosts were contacted.
     for (const req of requests) {
       expect(req.url).not.toContain("edel");
     }
 
-    // Verify prepare command and Ed25519 signature sent to executeAndWaitForTransaction.
     const prepareReq = requests.find((r) => r.url.endsWith("/v2/interactive-submission/prepare"));
     expect(prepareReq?.headers.authorization).toBe("Bearer participant-token-1");
     expect(prepareReq?.body).toMatchObject({
@@ -355,83 +583,168 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
     expect(
       verify(
         null,
-        Buffer.from(PREPARED_HASH_BYTES),
+        preparedEnvelope.hashBytes,
         pubKey,
         Buffer.from(partySig.signatures[0].signature, "base64"),
       ),
     ).toBe(true);
   });
 
-  test("supports all private key formats, one-shot withdrawExpiredAllocationOffline, and holding extraction fallbacks", async () => {
-    // Holding CID extraction variants
+  test("extracts holdings strictly from Allocation_Withdraw exerciseResult or descendant HoldingV2/HoldingV1 events and rejects unrelated contracts", async () => {
+    // 1) Primary CIP-0112 exerciseResult.authorizerHoldingCids
     expect(
       extractReleasedHoldingCids(
         {
           events: [
             {
               eventType: "exercised",
+              contractId: "alloc_1",
               choice: CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
-              result: { releasedHoldingCids: ["h_rel_1"] },
+              result: { authorizerHoldingCids: ["h_auth_1"] },
             },
           ],
         },
         OWNER_PARTY,
+        "alloc_1",
       ),
-    ).toEqual(["h_rel_1"]);
+    ).toEqual(["h_auth_1"]);
 
+    // 2) V1 senderHoldingCids compatibility; ignores Allocation_Withdraw on unrelated allocationCid
     expect(
       extractReleasedHoldingCids(
         {
           events: [
             {
               ExercisedEvent: {
+                contractId: "alloc_other",
                 choice: CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
-                exerciseResult: { holdingCids: ["h_cid_1"] },
+                exerciseResult: { authorizerHoldingCids: ["h_wrong_alloc"] },
+              },
+            },
+            {
+              ExercisedEvent: {
+                contractId: "alloc_1",
+                choice: CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
+                exerciseResult: { senderHoldingCids: ["h_sender_1"] },
               },
             },
           ],
         },
         OWNER_PARTY,
+        "alloc_1",
       ),
-    ).toEqual(["h_cid_1"]);
+    ).toEqual(["h_sender_1"]);
 
+    // 3) Verified HoldingV2/HoldingV1 created events tied via childEventIds and nodeId range ONLY.
+    // Unrelated templates, outside-tree holdings, and other-owner holdings MUST be excluded.
     expect(
       extractReleasedHoldingCids(
         {
           events: [
             {
               ExercisedEvent: {
+                contractId: "alloc_1",
                 choice: CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
-                exerciseResult: { senderHoldingCids: ["  "] },
+                nodeId: 10,
+                lastDescendantNodeId: 15,
+                childEventIds: ["ev_child_1"],
+                exerciseResult: { authorizerHoldingCids: ["  "] },
               },
             },
             { CreatedEvent: { contractId: "" } },
+            // Tied via childEventIds + HoldingV2 templateId
             {
               CreatedEvent: {
-                contractId: "h_created_acct",
+                eventId: "ev_child_1",
+                contractId: "h_v2_child",
+                templateId: "#pkg:Splice.Api.Token.HoldingV2:Holding",
                 createArgument: { account: { owner: OWNER_PARTY } },
               },
             },
+            // Tied via nodeId range + HoldingV1 interfaceViews
             {
               eventType: "created",
-              contractId: "h_created_owner",
+              nodeId: 11,
+              contractId: "h_v1_node",
+              templateId: "#pkg:CustomWrapper:Token",
+              interfaceViews: [
+                {
+                  interfaceId: "#pkg:Splice.Api.Token.HoldingV1:Holding",
+                  viewValue: { owner: OWNER_PARTY },
+                },
+              ],
+            },
+            // Tied via nodeId range + HoldingV2 templateId using payload fallback
+            {
+              eventType: "created",
+              nodeId: 14,
+              contractId: "h_v2_payload",
+              templateId: "#pkg:Splice.Api.Token.HoldingV2:Holding",
               payload: { owner: OWNER_PARTY },
             },
+            // Tied via nodeId range with missing templateId -> MUST BE REJECTED
             {
               CreatedEvent: {
-                contractId: "h_other",
+                nodeId: 15,
+                contractId: "missing_template_cid",
+                createArgument: { owner: OWNER_PARTY },
+              },
+            },
+            // Tied via nodeId range BUT arbitrary non-holding template -> MUST BE REJECTED
+            {
+              CreatedEvent: {
+                nodeId: 12,
+                contractId: "arbitrary_receipt_cid",
+                templateId: "#pkg:SomeApp:Receipt",
+                createArgument: { owner: OWNER_PARTY },
+              },
+            },
+            // Tied via nodeId range + HoldingV2 BUT different owner -> MUST BE REJECTED
+            {
+              CreatedEvent: {
+                nodeId: 13,
+                contractId: "h_other_owner",
+                templateId: "#pkg:Splice.Api.Token.HoldingV2:Holding",
                 createArgument: { owner: OTHER_PARTY },
+              },
+            },
+            // HoldingV2 owned by user BUT outside Allocation_Withdraw node range -> MUST BE REJECTED
+            {
+              CreatedEvent: {
+                nodeId: 99,
+                contractId: "h_unrelated_outside_tree",
+                templateId: "#pkg:Splice.Api.Token.HoldingV2:Holding",
+                createArgument: { owner: OWNER_PARTY },
+              },
+            },
+          ],
+        },
+        OWNER_PARTY,
+        "alloc_1",
+      ),
+    ).toEqual(["h_v2_child", "h_v1_node", "h_v2_payload"]);
+
+    // 4) Arbitrary created contract with NO Allocation_Withdraw exercise returns empty array!
+    expect(
+      extractReleasedHoldingCids(
+        {
+          events: [
+            {
+              CreatedEvent: {
+                nodeId: 1,
+                contractId: "unrelated_holding",
+                templateId: "#pkg:Splice.Api.Token.HoldingV2:Holding",
+                createArgument: { owner: OWNER_PARTY },
               },
             },
           ],
         },
         OWNER_PARTY,
       ),
-    ).toEqual(["h_created_acct", "h_created_owner"]);
-
+    ).toEqual([]);
     expect(extractReleasedHoldingCids(null, OWNER_PARTY)).toEqual([]);
 
-    // One-shot helper with loopback HTTP + all key formats
+    // One-shot helper with loopback HTTP, custom verifier, and all key formats
     const extractableKey = await crypto.subtle.importKey(
       "pkcs8",
       TEST_PKCS8_DER,
@@ -463,26 +776,28 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       remainingMs: 0,
     };
 
+    const oneShotEnvelope = makePreparedWithdrawEnvelope({
+      allocationCid: "alloc_one_shot",
+      synchronizerId: "sync::local",
+    });
+
     const oneShotFetch = (async (input: string | URL | Request) => {
       const url = String(input);
       if (url.includes("/choice-contexts/withdraw")) {
         return jsonRes({ choiceContextData: {}, disclosedContracts: [] });
       }
       if (url.endsWith("/v2/interactive-submission/prepare")) {
-        return jsonRes({
-          preparedTransaction: "ptx",
-          preparedTransactionHash: PREPARED_HASH_B64,
-          hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
-        });
+        return jsonRes(oneShotEnvelope);
       }
       return jsonRes({
         updateId: "upd_1",
         offset: "10",
         events: [
           {
-            CreatedEvent: {
-              contractId: "h_one_shot_1",
-              createArgument: { owner: OWNER_PARTY },
+            ExercisedEvent: {
+              contractId: "alloc_one_shot",
+              choice: CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE,
+              exerciseResult: { authorizerHoldingCids: ["h_one_shot_1"] },
             },
           },
         ],
@@ -518,7 +833,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       "offline_recovery_invalid_config",
     );
 
-    // Invalid owner party ID and command builder inputs
     expect(() =>
       createOfflineAllocationRecoveryClient({
         exportedPrivateKey: TEST_SEED_HEX,
@@ -548,7 +862,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       }),
     ).toThrow(OfflineRecoveryError);
 
-    // Invalid URLs
     for (const badUrl of [
       "not a url",
       "https://user:pass@participant.example",
@@ -564,7 +877,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       ).toThrow(OfflineRecoveryError);
     }
 
-    // Invalid private keys
     for (const badKey of [
       "",
       "not-valid-key",
@@ -584,7 +896,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       ).toThrow(OfflineRecoveryError);
     }
 
-    // Invalid CryptoKeys
     const hmacKey = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, true, [
       "sign",
     ]);
@@ -636,7 +947,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
         ...extra,
       });
 
-    // Participant HTTP failure & bad JSON
     await expect(
       makeClient(
         (async () => new Response("err", { status: 500 })) as typeof fetch,
@@ -651,7 +961,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       makeClient((async () => jsonRes({ offset: -1 })) as typeof fetch).discoverAllocations(),
     ).rejects.toMatchObject({ code: "offline_recovery_participant_response_invalid" });
 
-    // Connected synchronizer edge cases
     await expect(
       makeClient((async (input) => {
         if (String(input).endsWith("/ledger-end")) return jsonRes({ offset: 1 });
@@ -675,7 +984,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       }) as typeof fetch).discoverAllocations(),
     ).rejects.toMatchObject({ code: "offline_recovery_participant_response_invalid" });
 
-    // Active contracts invalid shape + array shape with explicit synchronizerId
     await expect(
       makeClient(
         (async (input) => {
@@ -720,7 +1028,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       ["alloc_arr_zero", "0"],
     ]);
 
-    // Allocation not found & invalid deadline
     await expect(
       makeClient(
         (async (input) => {
@@ -750,7 +1057,6 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       }),
     ).rejects.toMatchObject({ code: "offline_recovery_deadline_not_elapsed" });
 
-    // Registrar error variants: network, non-2xx, invalid json, invalid choice context, invalid disclosure
     await expect(
       makeClient((async () => {
         throw new Error("offline");
@@ -795,7 +1101,10 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
       detail: "invalid_disclosure",
     });
 
-    // Prepare / hash / execute / released holdings error variants
+    const verifiedEnvelopeX = makePreparedWithdrawEnvelope({
+      allocationCid: "alloc_x",
+      synchronizerId: "sync::1",
+    });
     const withRegistrarOk = (
       prepareResponse: unknown,
       executeResponse: unknown = { updateId: "u1", offset: "1", events: [] },
@@ -835,25 +1144,18 @@ describe("Standalone offline AllocationV2 recovery (zero Edel API dependency)", 
     ).rejects.toMatchObject({ code: "offline_recovery_participant_response_invalid" });
 
     await expect(
-      withRegistrarOk(
-        {
-          preparedTransaction: "ptx",
-          preparedTransactionHash: PREPARED_HASH_B64,
-          hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
-        },
-        { updateId: "", offset: "" },
-      ).withdrawAllocation("alloc_x", { allocation: validAlloc }),
+      withRegistrarOk(verifiedEnvelopeX, { updateId: "", offset: "" }).withdrawAllocation(
+        "alloc_x",
+        { allocation: validAlloc },
+      ),
     ).rejects.toMatchObject({ code: "offline_recovery_participant_response_invalid" });
 
     await expect(
-      withRegistrarOk(
-        {
-          preparedTransaction: "ptx",
-          preparedTransactionHash: PREPARED_HASH_B64,
-          hashingSchemeVersion: CANTON_HASHING_SCHEME_VERSION_V3,
-        },
-        { updateId: "u1", offset: "1", events: [] },
-      ).withdrawAllocation("alloc_x", { allocation: validAlloc }),
+      withRegistrarOk(verifiedEnvelopeX, {
+        updateId: "u1",
+        offset: "1",
+        events: [],
+      }).withdrawAllocation("alloc_x", { allocation: validAlloc }),
     ).rejects.toMatchObject({ code: "offline_recovery_released_holdings_missing" });
   });
 });

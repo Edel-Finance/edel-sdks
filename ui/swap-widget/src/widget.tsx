@@ -283,7 +283,7 @@ export interface EdelSwapWidgetProps {
   receiverPartyId?: string;
   /** Optional integrator fee markup in basis points. */
   integratorFeeBps?: number;
-  /** Optional settlement mode (`"atomic_v2_dvp"` for CIP-0112 AllocationV2 DvP or `"transfer_instruction"`). */
+  /** Optional settlement mode (`"allocation_v2_dvp"` for CIP-0112 AllocationV2 DvP or `"transfer_instruction_adapter"`). */
   settlementMode?: SwapSettlementMode;
   /** Custom label for the primary swap CTA button when connected. Defaults to "Confirm Swap". */
   ctaLabel?: string;

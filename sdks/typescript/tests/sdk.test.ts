@@ -2370,14 +2370,20 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     expect(Array.isArray(ipv6Local)).toBe(true);
   });
 
-  test("supports optional V2 atomic DvP settlementMode and first-class businessId with legacy integratorId alias", async () => {
-    expect(SWAP_SETTLEMENT_MODES).toEqual(["atomic_v2_dvp", "transfer_instruction"]);
-    expect(validateSwapSettlementMode("atomic_v2_dvp")).toBe("atomic_v2_dvp");
-    expect(validateSwapSettlementMode("transfer_instruction")).toBe("transfer_instruction");
+  test("supports optional V2 atomic DvP settlementMode aligned to backend enum without sending unknown keys in strict REST bodies", async () => {
+    expect(SWAP_SETTLEMENT_MODES).toEqual(["allocation_v2_dvp", "transfer_instruction_adapter"]);
+    expect(validateSwapSettlementMode("allocation_v2_dvp")).toBe("allocation_v2_dvp");
+    expect(validateSwapSettlementMode("transfer_instruction_adapter")).toBe(
+      "transfer_instruction_adapter",
+    );
     expect(() => validateSwapSettlementMode("legacy_mode")).toThrow(RangeError);
-    expect(normalizeSwapSettlementMode("allocation_v2_dvp")).toBe("atomic_v2_dvp");
+    expect(normalizeSwapSettlementMode("atomic_v2_dvp")).toBe("allocation_v2_dvp");
+    expect(normalizeSwapSettlementMode("allocation_v2_dvp")).toBe("allocation_v2_dvp");
+    expect(normalizeSwapSettlementMode("transfer_instruction")).toBe(
+      "transfer_instruction_adapter",
+    );
     expect(normalizeSwapSettlementMode("transfer_instruction_adapter")).toBe(
-      "transfer_instruction",
+      "transfer_instruction_adapter",
     );
     expect(normalizeSwapSettlementMode("unknown")).toBeUndefined();
     expect(resolveSwapBusinessId({ businessId: " biz_primary ", integratorId: "legacy" })).toBe(
@@ -2434,7 +2440,7 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
               minAmountOutAtoms: "41382000000",
               maxSlippageBps: 100,
               integratorId: body?.integratorId ?? null,
-              settlementMode: body?.settlementMode,
+              settlementMode: "allocation_v2_dvp",
               allocationInstructions: {
                 standardVersion: "v2",
                 interfaceId:
@@ -2474,7 +2480,7 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
             toAmount: "4.18",
             minReceived: "4.1382",
             integratorId: "biz_partner",
-            settlementMode: "atomic_v2_dvp",
+            settlementMode: "allocation_v2_dvp",
             fees: {
               edelRfqFeeAmount: "0.01",
               edelRfqFeeBps: 2.5,
@@ -2500,34 +2506,34 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
       toAsset: "USDCx",
       fromAmount: "10",
       businessId: "biz_partner",
-      settlementMode: "atomic_v2_dvp",
+      settlementMode: "allocation_v2_dvp",
     });
     expect(captured[0].body?.integratorId).toBe("biz_partner");
-    expect(captured[0].body?.settlementMode).toBe("atomic_v2_dvp");
+    expect("settlementMode" in (captured[0].body ?? {})).toBe(false);
     expect(quote.businessId).toBe("biz_partner");
     expect(quote.integratorId).toBe("biz_partner");
-    expect(quote.settlementMode).toBe("atomic_v2_dvp");
+    expect(quote.settlementMode).toBe("allocation_v2_dvp");
 
     const order = await client.createSwapOrder({
       quoteId: "q_v2_dvp",
       senderPartyId: "Alice::1220aa",
       businessId: "biz_partner",
-      settlementMode: "atomic_v2_dvp",
+      settlementMode: "allocation_v2_dvp",
     });
     expect(captured[1].body?.integratorId).toBe("biz_partner");
-    expect(captured[1].body?.settlementMode).toBe("atomic_v2_dvp");
+    expect("settlementMode" in (captured[1].body ?? {})).toBe(false);
     expect(order.businessId).toBe("biz_partner");
-    expect(order.settlementMode).toBe("atomic_v2_dvp");
-    expect(order.allocationInstructions?.settlementMode).toBe("atomic_v2_dvp");
+    expect(order.settlementMode).toBe("allocation_v2_dvp");
+    expect(order.allocationInstructions?.settlementMode).toBe("allocation_v2_dvp");
 
     const submitted = await client.submitSwapOrder("swap_v2_dvp", {
       userAllocationContractIds: ["cid_v2_1"],
       userAllocationExpiresAtEpochMs: Date.now() + 300_000,
-      settlementMode: "atomic_v2_dvp",
+      settlementMode: "allocation_v2_dvp",
     });
-    expect(captured[2].body?.settlementMode).toBe("atomic_v2_dvp");
+    expect("settlementMode" in (captured[2].body ?? {})).toBe(false);
     expect(submitted.businessId).toBe("biz_partner");
-    expect(submitted.settlementMode).toBe("atomic_v2_dvp");
+    expect(submitted.settlementMode).toBe("allocation_v2_dvp");
 
     const earnings = await client.getSwapEarnings({ businessId: "biz_partner" });
     expect(earnings.businessId).toBe("biz_partner");
@@ -2538,7 +2544,7 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
         fromAsset: "CC",
         toAsset: "USDCx",
         fromAmount: "10",
-        settlementMode: "bad_mode" as "atomic_v2_dvp",
+        settlementMode: "bad_mode" as "allocation_v2_dvp",
       }),
     ).rejects.toBeInstanceOf(RangeError);
   });

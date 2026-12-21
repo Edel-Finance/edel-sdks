@@ -221,13 +221,13 @@ export class EdelClient {
     const queryString = buildQueryString(options.query);
     const url = `${this.baseUrl}${normalizedPath}${queryString}`;
 
-    const headers: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       Accept: "application/json",
       ...options.headers,
     };
 
     const routeDescriptor = `${method} ${normalizedPath}`;
-    const hasExplicitDelegatedHeader = Object.keys(headers).some((key) => {
+    const hasExplicitDelegatedHeader = Object.keys(baseHeaders).some((key) => {
       const lower = key.toLowerCase();
       return lower === "x-edel-key-id" || lower === "x-edel-signature";
     });
@@ -235,7 +235,9 @@ export class EdelClient {
       assertDelegatedRouteAllowed(routeDescriptor);
     }
 
-    if (options.delegatedIntent) {
+    const delegatedIntent = options.delegatedIntent;
+    let effectiveIdempotencyKey = options.idempotencyKey;
+    if (delegatedIntent) {
       assertDelegatedRouteAllowed(routeDescriptor);
       if (!this.delegatedSigner) {
         throw new DelegatedTradingSigningError(
@@ -243,32 +245,48 @@ export class EdelClient {
           "EdelClient requires delegatedSigner to sign delegated requests.",
         );
       }
-      const signed = await this.delegatedSigner.signRequest({
-        route: routeDescriptor,
-        accountId: options.delegatedIntent.accountId,
-        action: options.delegatedIntent.action,
-        nonce: options.delegatedIntent.nonce,
-        timestampMs: options.delegatedIntent.timestampMs,
-      });
-      Object.assign(headers, signed.headers);
+      if (delegatedIntent.action.kind === "internal_rebalance") {
+        const transferId = delegatedIntent.action.transferId.trim();
+        if (
+          effectiveIdempotencyKey !== undefined &&
+          effectiveIdempotencyKey.trim() !== transferId
+        ) {
+          throw new DelegatedTradingSigningError(
+            "delegated_intent_invalid",
+            "internal_rebalance_transfer_id_must_match_idempotency_key",
+          );
+        }
+        effectiveIdempotencyKey = transferId;
+      }
     }
 
     if (this.token) {
-      headers.Authorization = `Bearer ${this.token}`;
+      baseHeaders.Authorization = `Bearer ${this.token}`;
     }
 
     let serializedBody: string | undefined;
     if (options.body !== undefined) {
-      headers["Content-Type"] = "application/json";
+      baseHeaders["Content-Type"] = "application/json";
       serializedBody = JSON.stringify(options.body);
     }
 
     if (MUTATING_METHODS.has(method)) {
-      headers["Idempotency-Key"] = options.idempotencyKey ?? generateUuidV4();
+      baseHeaders["Idempotency-Key"] = effectiveIdempotencyKey ?? generateUuidV4();
     }
 
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      const headers: Record<string, string> = { ...baseHeaders };
+      if (delegatedIntent && this.delegatedSigner) {
+        const signed = await this.delegatedSigner.signRequest({
+          route: routeDescriptor,
+          accountId: delegatedIntent.accountId,
+          action: delegatedIntent.action,
+          nonce: attempt === 0 ? delegatedIntent.nonce : undefined,
+          timestampMs: attempt === 0 ? delegatedIntent.timestampMs : undefined,
+        });
+        Object.assign(headers, signed.headers);
+      }
       try {
         const fetchFn = this.fetchImpl;
         const response = await fetchFn(url, {
@@ -534,7 +552,7 @@ export class EdelClient {
       payload.integratorFeeBps = body.integratorFeeBps;
     }
     if (body.settlementMode !== undefined) {
-      payload.settlementMode = validateSwapSettlementMode(body.settlementMode);
+      validateSwapSettlementMode(body.settlementMode);
     }
     const resolvedSenderPartyId =
       typeof body.senderPartyId === "string" && body.senderPartyId.trim().length > 0
@@ -586,7 +604,7 @@ export class EdelClient {
       payload.integratorId = resolvedIntegratorId;
     }
     if (body.settlementMode !== undefined) {
-      payload.settlementMode = validateSwapSettlementMode(body.settlementMode);
+      validateSwapSettlementMode(body.settlementMode);
     }
     const raw = await this.request<unknown>("/v2/swaps/orders", {
       method: "POST",
@@ -692,7 +710,7 @@ export class EdelClient {
       payload.minAmountOutAtoms = body.minAmountOutAtoms.trim();
     }
     if (body.settlementMode !== undefined) {
-      payload.settlementMode = validateSwapSettlementMode(body.settlementMode);
+      validateSwapSettlementMode(body.settlementMode);
     }
     const raw = await this.request<unknown>(
       `/v2/swaps/orders/${encodeURIComponent(swapId)}/submit`,

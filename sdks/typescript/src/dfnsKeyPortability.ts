@@ -300,6 +300,10 @@ const IMPORT_PREPARE_ENDPOINT = "/v2/custody/dfns/import/prepare";
 const DEFAULT_WORKER_TIMEOUT_MS = 30_000;
 
 const PEM_PRIVATE_KEY_PATTERN = /-----BEGIN [^-]*PRIVATE KEY-----/iu;
+const ED25519_PKCS8_BASE64_PREFIX = "MC4CAQAwBQYDK2VwBCIEI";
+const RAW_HEX_KEY_PATTERN = /^(?:0x)?(?:[0-9a-f]{64}|[0-9a-f]{128})$/iu;
+const BASE64_OR_URL_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/u;
+const MIN_ENCRYPTED_SHARE_BYTES = 80;
 const FORBIDDEN_RAW_KEY_FIELDS: ReadonlySet<string> = new Set([
   "privatekey",
   "rawprivatekey",
@@ -319,12 +323,49 @@ function normalizeFieldName(key: string): string {
   return key.toLowerCase().replace(/[_-]/gu, "");
 }
 
+function decodeBase64Flexible(raw: string): Uint8Array | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !BASE64_OR_URL_PATTERN.test(trimmed)) return null;
+  const standard = trimmed.replace(/-/gu, "+").replace(/_/gu, "/");
+  const mod = standard.length % 4;
+  if (mod === 1) return null;
+  const padded = mod === 0 ? standard : `${standard}${"=".repeat(4 - mod)}`;
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function assertEncryptedShareNotRawKey(value: unknown): void {
+  if (typeof value !== "string") return;
+  const trimmed = value.trim();
+  if (RAW_HEX_KEY_PATTERN.test(trimmed)) {
+    throw new DfnsKeyPortabilityError("dfns_key_portability_raw_key_forbidden", {
+      status: 400,
+      detail: "raw_key_hex_in_encrypted_share",
+    });
+  }
+  const decoded = decodeBase64Flexible(trimmed);
+  if (decoded && (decoded.byteLength === 32 || decoded.byteLength === 64)) {
+    throw new DfnsKeyPortabilityError("dfns_key_portability_raw_key_forbidden", {
+      status: 400,
+      detail: "raw_key_bytes_in_encrypted_share",
+    });
+  }
+}
+
 function inspectForRawKeyMaterial(payload: unknown, visited: WeakSet<object>): void {
   if (typeof payload === "string") {
-    if (PEM_PRIVATE_KEY_PATTERN.test(payload)) {
+    if (PEM_PRIVATE_KEY_PATTERN.test(payload) || payload.includes(ED25519_PKCS8_BASE64_PREFIX)) {
       throw new DfnsKeyPortabilityError("dfns_key_portability_raw_key_forbidden", {
         status: 400,
-        detail: "pem_private_key_detected",
+        detail: "private_key_material_detected",
       });
     }
     return;
@@ -343,11 +384,15 @@ function inspectForRawKeyMaterial(payload: unknown, visited: WeakSet<object>): v
     return;
   }
   for (const [key, value] of Object.entries(payload)) {
-    if (FORBIDDEN_RAW_KEY_FIELDS.has(normalizeFieldName(key))) {
+    const normalizedKey = normalizeFieldName(key);
+    if (FORBIDDEN_RAW_KEY_FIELDS.has(normalizedKey)) {
       throw new DfnsKeyPortabilityError("dfns_key_portability_raw_key_forbidden", {
         status: 400,
         detail: `forbidden_field_${key}`,
       });
+    }
+    if (normalizedKey === "encryptedkeyshare") {
+      assertEncryptedShareNotRawKey(value);
     }
     inspectForRawKeyMaterial(value, visited);
   }
@@ -451,6 +496,14 @@ function validateEncryptedShares(
     const encryptedKeyShare = nonEmptyString(rec?.encryptedKeyShare);
     if (!signerId || !encryptedKeyShare) {
       throw new DfnsKeyPortabilityError(errorCode, { endpoint, detail: "encrypted_share_invalid" });
+    }
+    assertEncryptedShareNotRawKey(encryptedKeyShare);
+    const decoded = decodeBase64Flexible(encryptedKeyShare);
+    if (!decoded || decoded.byteLength < MIN_ENCRYPTED_SHARE_BYTES) {
+      throw new DfnsKeyPortabilityError(errorCode, {
+        endpoint,
+        detail: "encrypted_share_ciphertext_invalid",
+      });
     }
     return { signerId, encryptedKeyShare };
   });

@@ -355,7 +355,7 @@ describe("guided widget", () => {
     }
   });
 
-  test("forwards optional atomic_v2_dvp settlementMode through quote, order creation, wallet signing, and submission", async () => {
+  test("forwards optional allocation_v2_dvp settlementMode through quote, order creation, wallet signing, and submission", async () => {
     const f = fixture();
     const seenModes: {
       quote?: string;
@@ -389,7 +389,7 @@ describe("guided widget", () => {
         f.root.render(
           <EdelSwapWidget
             {...f.props}
-            settlementMode="atomic_v2_dvp"
+            settlementMode="allocation_v2_dvp"
             walletAdapter={f.adapter}
             connectedPartyId={ALICE_PARTY}
           />,
@@ -400,10 +400,10 @@ describe("guided widget", () => {
       await f.click("Prepare swap");
       await f.click("Sign swap");
       expect(seenModes).toEqual({
-        quote: "atomic_v2_dvp",
-        create: "atomic_v2_dvp",
-        sign: "atomic_v2_dvp",
-        submit: "atomic_v2_dvp",
+        quote: "allocation_v2_dvp",
+        create: "allocation_v2_dvp",
+        sign: "allocation_v2_dvp",
+        submit: "allocation_v2_dvp",
       });
     } finally {
       await f.cleanup();

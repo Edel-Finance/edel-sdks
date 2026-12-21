@@ -278,6 +278,11 @@ describe("Delegated Ed25519 trading signing (AllocationV2)", () => {
       "POST /v2/withdrawals/{withdrawalId}/confirm",
       "POST /v2/spot/withdrawals",
       "POST /v2/accounts/acc_1/withdrawals",
+      "POST /v2/organizations/org_1/mother-account/withdrawals",
+      "POST /v2/organizations/org_1/mother-account/withdrawals/wd_1",
+      "POST /v2/organizations/org_1/revenue/withdraw",
+      "POST /v2/organizations/org_1/revenue/withdraw/preview",
+      "POST /v2/organizations/org_1/mother-account/%77ithdrawals",
     ];
     for (const route of blockedRoutes) {
       expect(isExternalWithdrawalRoute(route)).toBe(true);
@@ -297,6 +302,7 @@ describe("Delegated Ed25519 trading signing (AllocationV2)", () => {
       "POST /v2/spot/order",
       "POST /v2/orders/ord_1/cancel",
       "POST /v2/organizations/org_1/transfers",
+      "POST /v2/%E0%A4%A/orders",
       "",
     ];
     for (const route of allowedRoutes) {
@@ -402,6 +408,114 @@ describe("Delegated Ed25519 trading signing (AllocationV2)", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "delegated_key_id_required" });
+  });
+
+  test("aligns internal_rebalance Idempotency-Key with transferId and regenerates fresh nonce/timestamp/signature on HTTP retry", async () => {
+    let clock = 1_760_000_010_000;
+    let nonceCounter = 0;
+    const signer = createDelegatedTradingSigner({
+      keyId: "ekey_retry",
+      privateKey: TEST_SEED_HEX,
+      nowEpochMs: () => {
+        clock += 250;
+        return clock;
+      },
+      randomNonce: () => `nonce-retry-${++nonceCounter}`,
+    });
+
+    const seenAttempts: Array<Record<string, string>> = [];
+    const client = new EdelClient({
+      delegatedSigner: signer,
+      maxRetries: 2,
+      retryBaseDelayMs: 0,
+      fetchImpl: (async (_input, init) => {
+        const headers = { ...((init?.headers ?? {}) as Record<string, string>) };
+        seenAttempts.push(headers);
+        if (seenAttempts.length === 1) {
+          return new Response(JSON.stringify({ code: "service_unavailable" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    const rebalanceAction: DelegatedTradingAction = {
+      kind: "internal_rebalance",
+      organizationId: "org_mm_1",
+      motherAccountId: "acc_mother_1",
+      subAccountId: "acc_sub_1",
+      direction: "mother_to_sub",
+      asset: "USDCx",
+      amountAtoms: "50000000000",
+      transferId: "xfer_rebal_idem_42",
+    };
+
+    // Mismatched explicit idempotencyKey fails closed before network.
+    await expect(
+      client.request("/v2/organizations/org_mm_1/transfers", {
+        method: "POST",
+        idempotencyKey: "wrong_idem_key",
+        delegatedIntent: {
+          accountId: "acc_mother_1",
+          action: rebalanceAction,
+        },
+      }),
+    ).rejects.toMatchObject({ code: "delegated_intent_invalid" });
+    expect(seenAttempts).toHaveLength(0);
+
+    // Matching / derived Idempotency-Key succeeds across 503 retry with fresh nonce/timestamp/signature.
+    await client.request("/v2/organizations/org_mm_1/transfers", {
+      method: "POST",
+      body: {
+        fromAccount: "acc_mother_1",
+        toAccount: "acc_sub_1",
+        code: "USDCx",
+        amount: "5",
+      },
+      delegatedIntent: {
+        accountId: "acc_mother_1",
+        nonce: "nonce-initial-pinned",
+        timestampMs: 1_760_000_005_000,
+        action: rebalanceAction,
+      },
+    });
+
+    expect(seenAttempts).toHaveLength(2);
+    const [first, second] = seenAttempts;
+
+    // Idempotency-Key matches action.transferId on every attempt.
+    expect(first["Idempotency-Key"]).toBe("xfer_rebal_idem_42");
+    expect(second["Idempotency-Key"]).toBe("xfer_rebal_idem_42");
+
+    // Retry attempt gets brand-new nonce, timestamp, and signature.
+    expect(first["X-Edel-Nonce"]).toBe("nonce-initial-pinned");
+    expect(second["X-Edel-Nonce"]).toBe("nonce-retry-1");
+    expect(second["X-Edel-Nonce"]).not.toBe(first["X-Edel-Nonce"]);
+    expect(first["X-Edel-Timestamp"]).toBe("1760000005000");
+    expect(second["X-Edel-Timestamp"]).toBe("1760000010250");
+    expect(second["X-Edel-Signature"]).not.toBe(first["X-Edel-Signature"]);
+
+    // Verify both attempts match backend canonical payload reconstructed from Idempotency-Key.
+    for (const headers of seenAttempts) {
+      const backendCanonical = buildDelegatedEd25519CanonicalPayload({
+        keyId: headers["X-Edel-Key-Id"],
+        timestamp: headers["X-Edel-Timestamp"],
+        accountId: "acc_mother_1",
+        nonce: headers["X-Edel-Nonce"],
+        action: {
+          ...rebalanceAction,
+          transferId: headers["Idempotency-Key"],
+        },
+      });
+      expect(
+        verifyWithNodeCrypto(TEST_PUBKEY_HEX, backendCanonical, headers["X-Edel-Signature"]),
+      ).toBe(true);
+    }
   });
 
   test("rejects invalid keys, intents, decimals, and malformed verification inputs", async () => {

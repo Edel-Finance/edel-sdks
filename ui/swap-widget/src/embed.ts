@@ -31,7 +31,7 @@ export interface SwapWidgetEmbedOptions {
   ctaLabel?: string;
   /** Optional custom Canton Party ID to receive swap output. */
   receiverPartyId?: string;
-  /** Optional settlement mode (`"atomic_v2_dvp"` or `"transfer_instruction"`). */
+  /** Optional settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
   settlementMode?: SwapSettlementMode;
   /** Optional Supanova Connect project ID for the built-in Supa Wallet adapter. */
   supanovaProjectId?: string;

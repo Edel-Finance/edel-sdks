@@ -95,7 +95,7 @@ export interface SwapWidgetAllocationInstructions {
   amountDecimal?: string;
   /** Optional Canton synchronizer ID associated with the allocation. */
   synchronizerId?: string;
-  /** Optional swap settlement mode (`"atomic_v2_dvp"` or `"transfer_instruction"`). */
+  /** Optional swap settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
   settlementMode?: SwapSettlementMode;
 }
 

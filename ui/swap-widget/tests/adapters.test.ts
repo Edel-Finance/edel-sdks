@@ -549,25 +549,25 @@ describe("Iframe postMessage event helpers", () => {
       buildSwapWidgetUrl({
         network: "mainnet",
         businessId: "partner_v2",
-        settlementMode: "atomic_v2_dvp",
+        settlementMode: "allocation_v2_dvp",
       }),
     );
     expect(dvpUrl.searchParams.get("businessId")).toBe("partner_v2");
-    expect(dvpUrl.searchParams.get("settlementMode")).toBe("atomic_v2_dvp");
+    expect(dvpUrl.searchParams.get("settlementMode")).toBe("allocation_v2_dvp");
 
     const legacyUrl = new URL(
       buildSwapWidgetUrl({
         network: "testnet",
         integratorId: "legacy_partner",
-        settlementMode: "transfer_instruction",
+        settlementMode: "transfer_instruction_adapter",
       }),
     );
     expect(legacyUrl.searchParams.get("integratorId")).toBe("legacy_partner");
-    expect(legacyUrl.searchParams.get("settlementMode")).toBe("transfer_instruction");
+    expect(legacyUrl.searchParams.get("settlementMode")).toBe("transfer_instruction_adapter");
 
     expect(() =>
       buildSwapWidgetUrl({
-        settlementMode: "invalid" as "atomic_v2_dvp",
+        settlementMode: "invalid" as "allocation_v2_dvp",
       }),
     ).toThrow(RangeError);
 
@@ -595,10 +595,10 @@ describe("Iframe postMessage event helpers", () => {
       };
       const el = new Ctor();
       el.setAttribute("business-id", "biz_dvp");
-      el.setAttribute("settlement-mode", "atomic_v2_dvp");
+      el.setAttribute("settlement-mode", "allocation_v2_dvp");
       el.connectedCallback();
       expect(recorder.renders.at(-1)?.props.businessId).toBe("biz_dvp");
-      expect(recorder.renders.at(-1)?.props.settlementMode).toBe("atomic_v2_dvp");
+      expect(recorder.renders.at(-1)?.props.settlementMode).toBe("allocation_v2_dvp");
     } finally {
       (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = prevHTMLElement;
       (globalThis as unknown as { customElements: unknown }).customElements = prevCustomElements;

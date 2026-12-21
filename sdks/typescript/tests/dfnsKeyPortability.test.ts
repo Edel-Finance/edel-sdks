@@ -14,6 +14,14 @@ import {
   mapDfnsKeyPortabilityError,
 } from "../src/index.js";
 
+function makeEncryptedShareCiphertext(fillByte: number, size = 96): string {
+  return Buffer.alloc(size, fillByte).toString("base64");
+}
+
+const VALID_SHARE_1 = makeEncryptedShareCiphertext(0x51);
+const VALID_SHARE_2 = makeEncryptedShareCiphertext(0x52);
+const VALID_SHARE_3 = makeEncryptedShareCiphertext(0x53);
+
 class MockPortabilityWorker implements DfnsKeyPortabilityWorkerLike {
   terminated = false;
   posted: unknown[] = [];
@@ -99,9 +107,9 @@ describe("Browser DFNS key portability helper", () => {
             curve: "ed25519",
             minSigners: 3,
             encryptedKeyShares: [
-              { signerId: "s1", encryptedKeyShare: "enc-share-1" },
-              { signerId: "s2", encryptedKeyShare: "enc-share-2" },
-              { signerId: "s3", encryptedKeyShare: "enc-share-3" },
+              { signerId: "s1", encryptedKeyShare: VALID_SHARE_1 },
+              { signerId: "s2", encryptedKeyShare: VALID_SHARE_2 },
+              { signerId: "s3", encryptedKeyShare: VALID_SHARE_3 },
             ],
           },
         } as T;
@@ -230,9 +238,9 @@ describe("Browser DFNS key portability helper", () => {
         emit({
           type: "dfns_key_import_encrypt_ok",
           requestId: req.requestId,
-          encryptedKeyShares: req.signers.map((s) => ({
+          encryptedKeyShares: req.signers.map((s, idx) => ({
             signerId: s.signerId,
-            encryptedKeyShare: `enc:${s.signerId}`,
+            encryptedKeyShare: makeEncryptedShareCiphertext(0x60 + idx, 97).replace(/=+$/u, ""),
           })),
         });
       }
@@ -269,7 +277,7 @@ describe("Browser DFNS key portability helper", () => {
     expect(defaultImport.signerCount).toBe(2);
   });
 
-  test("rejects raw private key fields and PEM blocks strictly BEFORE any API call", async () => {
+  test("rejects raw private key fields, PEM/PKCS8 blocks, and raw 32-byte/64-byte seeds inside encryptedKeyShare strictly BEFORE any API call", async () => {
     let apiCalls = 0;
     const transport: DfnsKeyPortabilityTransport = {
       async request() {
@@ -287,6 +295,11 @@ describe("Browser DFNS key portability helper", () => {
     });
     const helper = createDfnsKeyPortabilityHelper({ client: transport, worker });
 
+    const pkcs8Base64 = Buffer.concat([
+      Buffer.from("302e020100300506032b657004220420", "hex"),
+      Buffer.alloc(32, 0x11),
+    ]).toString("base64");
+
     const forbiddenPayloads: unknown[] = [
       { privateKey: "abc" },
       { raw_private_key: "abc" },
@@ -295,10 +308,24 @@ describe("Browser DFNS key portability helper", () => {
       { mnemonic: "abandon abandon" },
       { plaintextKey: "abc" },
       { note: "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----" },
+      { note: pkcs8Base64 },
+      // Raw 32-byte hex seed or 64-byte Ed25519 keypair hex under encryptedKeyShare.
+      { encryptedKeyShare: "11".repeat(32) },
+      { encryptedKeyShare: `0x${"22".repeat(32)}` },
+      { encryptedKeyShare: "33".repeat(64) },
+      // Raw 32-byte and 64-byte base64 seeds under encryptedKeyShare.
+      { encryptedKeyShare: Buffer.alloc(32, 0x11).toString("base64") },
+      { encryptedKeyShare: Buffer.alloc(64, 0x22).toString("base64") },
     ];
     for (const payload of forbiddenPayloads) {
       expect(() => assertNoRawPrivateKeyMaterial(payload)).toThrow(DfnsKeyPortabilityError);
     }
+
+    // Non-string encryptedKeyShare and malformed base64 lengths are handled safely by assertNoRawPrivateKeyMaterial.
+    expect(() => assertNoRawPrivateKeyMaterial({ encryptedKeyShare: 123 })).not.toThrow();
+    expect(() => assertNoRawPrivateKeyMaterial({ encryptedKeyShare: "abcde" })).not.toThrow();
+    expect(() => assertNoRawPrivateKeyMaterial({ encryptedKeyShare: "a==b" })).not.toThrow();
+    expect(() => assertNoRawPrivateKeyMaterial({ encryptedKeyShare: "a==" })).not.toThrow();
 
     // Circular object with no forbidden fields passes cleanly.
     const cyclic: Record<string, unknown> = { encryptionKey: "pub_1" };
@@ -313,9 +340,23 @@ describe("Browser DFNS key portability helper", () => {
       } as Parameters<typeof helper.prepareExport>[0]),
     ).rejects.toMatchObject({ code: "dfns_key_portability_raw_key_forbidden" });
 
+    // Synthetic 32-byte hex seed submitted under encryptedKeyShare is rejected before transport.
     await expect(
       helper.prepareImport({
-        name: "Bad",
+        name: "Raw Seed Attempt",
+        protocol: "FROST",
+        curve: "ed25519",
+        minSigners: 1,
+        encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "aa".repeat(32) }],
+      }),
+    ).rejects.toMatchObject({
+      code: "dfns_key_portability_raw_key_forbidden",
+      detail: "raw_key_hex_in_encrypted_share",
+    });
+
+    await expect(
+      helper.prepareImport({
+        name: "Bad PEM",
         protocol: "FROST",
         curve: "ed25519",
         minSigners: 1,
@@ -328,6 +369,20 @@ describe("Browser DFNS key portability helper", () => {
         ],
       }),
     ).rejects.toMatchObject({ code: "dfns_key_portability_raw_key_forbidden" });
+
+    // Short / invalid ciphertext envelope under encryptedKeyShare is rejected before transport.
+    await expect(
+      helper.prepareImport({
+        name: "Too Short Share",
+        protocol: "FROST",
+        curve: "ed25519",
+        minSigners: 1,
+        encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "too-short" }],
+      }),
+    ).rejects.toMatchObject({
+      code: "dfns_key_portability_invalid_input",
+      detail: "encrypted_share_ciphertext_invalid",
+    });
 
     // Worker leaking rawPrivateKey is caught before any API call is made.
     await expect(
@@ -395,7 +450,7 @@ describe("Browser DFNS key portability helper", () => {
         protocol: "FROST",
         curve: "ed25519",
         minSigners: 1,
-        encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "c1" }],
+        encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: VALID_SHARE_1 }],
       }),
     ).rejects.toMatchObject({
       code: "dfns_key_portability_entitlement_disabled",
@@ -415,7 +470,6 @@ describe("Browser DFNS key portability helper", () => {
       }),
     ).toThrow(DfnsKeyPortabilityError);
 
-    // Worker error message, error event, unexpected type, timeout, and abort.
     const makeHelper = (
       workerHandler: ConstructorParameters<typeof MockPortabilityWorker>[0],
       clientImpl: DfnsKeyPortabilityTransport["request"] = async () => ({}),
@@ -497,7 +551,6 @@ describe("Browser DFNS key portability helper", () => {
       detail: "aborted",
     });
 
-    // Missing worker encryptionKey / handleId
     await expect(
       makeHelper((req, emit) => {
         emit({ type: "dfns_key_export_init_ok", requestId: req.requestId, encryptionKey: " " });
@@ -536,7 +589,7 @@ describe("Browser DFNS key portability helper", () => {
               protocol: "FROST",
               curve: "ed25519",
               minSigners: 1,
-              encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "enc" }],
+              encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: VALID_SHARE_1 }],
             },
           } as never;
         },
@@ -573,7 +626,7 @@ describe("Browser DFNS key portability helper", () => {
         protocol: "FROST",
         curve: "ed25519",
         minSigners: 1,
-        encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "c1" }],
+        encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: VALID_SHARE_1 }],
       }),
     ).rejects.toMatchObject({ code: "dfns_key_portability_invalid_input" });
     await expect(
@@ -662,7 +715,7 @@ describe("Browser DFNS key portability helper", () => {
           protocol: "FROST",
           curve: "ed25519",
           minSigners: 1,
-          encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "enc" }],
+          encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: VALID_SHARE_1 }],
         }),
       ).rejects.toMatchObject({ code: "dfns_key_portability_response_invalid" });
     }
@@ -681,7 +734,7 @@ describe("Browser DFNS key portability helper", () => {
               protocol: "FROST",
               curve: "ed25519",
               minSigners: 1,
-              encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "enc" }],
+              encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: VALID_SHARE_1 }],
             },
           }) as never,
       ).exportKey({ keyId: "k1", signChallenge: async () => SAMPLE_FIRST_FACTOR }),
@@ -727,7 +780,7 @@ describe("Browser DFNS key portability helper", () => {
           emit({
             type: "dfns_key_import_encrypt_ok",
             requestId: req.requestId,
-            encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "enc" }],
+            encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: VALID_SHARE_1 }],
           });
         },
         async (path) => {
@@ -757,7 +810,7 @@ describe("Browser DFNS key portability helper", () => {
           emit({
             type: "dfns_key_import_encrypt_ok",
             requestId: req.requestId,
-            encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: "enc" }],
+            encryptedKeyShares: [{ signerId: "s1", encryptedKeyShare: VALID_SHARE_1 }],
           });
         },
         async (path) => {

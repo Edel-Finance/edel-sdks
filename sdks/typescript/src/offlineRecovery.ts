@@ -18,6 +18,7 @@ export const OFFLINE_RECOVERY_ERROR_CODES = [
   "offline_recovery_url_invalid",
   "offline_recovery_participant_request_failed",
   "offline_recovery_participant_response_invalid",
+  "offline_recovery_prepared_tx_unverified",
   "offline_recovery_synchronizer_ambiguous",
   "offline_recovery_allocation_not_found",
   "offline_recovery_deadline_not_elapsed",
@@ -102,6 +103,19 @@ export interface OfflineAllocationWithdrawExerciseCommand {
   };
 }
 
+export interface PreparedAllocationWithdrawVerificationInput {
+  readonly preparedTransaction: string;
+  readonly preparedTransactionHash: string;
+  readonly hashingSchemeVersion: typeof CANTON_HASHING_SCHEME_VERSION_V3;
+  readonly expectedAllocationCid: string;
+  readonly expectedOwnerPartyId: string;
+  readonly expectedSynchronizerId: string;
+}
+
+export type PreparedAllocationWithdrawVerifier = (
+  input: PreparedAllocationWithdrawVerificationInput,
+) => Promise<boolean> | boolean;
+
 export interface OfflineAllocationRecoveryClientOptions {
   /** User's exported Ed25519 private key held strictly in memory (never sent to any server). */
   readonly exportedPrivateKey: OfflineRecoveryPrivateKeyInput;
@@ -116,6 +130,8 @@ export interface OfflineAllocationRecoveryClientOptions {
   readonly synchronizerId?: string;
   readonly publicKeyFingerprint?: string;
   readonly publicKeyHex?: string;
+  /** Optional custom prepared transaction verifier (defaults to built-in fail-closed verifier). */
+  readonly verifyPreparedTransaction?: PreparedAllocationWithdrawVerifier;
   readonly fetchImpl?: typeof fetch;
   readonly now?: () => number;
   readonly commandIdFactory?: () => string;
@@ -467,32 +483,150 @@ export function buildAllocationV2WithdrawCommand(input: {
   };
 }
 
-/** Extracts released Holding CIDs from a Canton `Allocation_Withdraw` transaction response. */
-export function extractReleasedHoldingCids(transaction: unknown, ownerPartyId: string): string[] {
+function isVerifiedHoldingIdentifier(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  return (
+    value.endsWith(":Splice.Api.Token.HoldingV2:Holding") ||
+    value.endsWith(":Splice.Api.Token.HoldingV1:Holding")
+  );
+}
+
+function isExactSingleParty(value: unknown, expectedPartyId: string): boolean {
+  return Array.isArray(value) && value.length === 1 && value[0] === expectedPartyId;
+}
+
+function matchesAllocationInterface(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value === "string") {
+    return value.endsWith("Splice.Api.Token.AllocationV2:Allocation");
+  }
+  const rec = asRecord(value);
+  return rec?.moduleName === "Splice.Api.Token.AllocationV2" && rec?.entityName === "Allocation";
+}
+
+/**
+ * Fail-closed verifier for Canton interactive submission prepared transactions before signing.
+ * Confirms the prepared transaction payload cryptographically binds to `preparedTransactionHash`
+ * and executes strictly a single `Allocation_Withdraw` choice on `expectedAllocationCid` by
+ * `expectedOwnerPartyId` alone. Rejects opaque, tampered, or unrelated payloads.
+ */
+export async function verifyPreparedAllocationWithdrawTransaction(
+  input: PreparedAllocationWithdrawVerificationInput,
+): Promise<boolean> {
+  let preparedBytes: Uint8Array;
+  try {
+    preparedBytes = decodeBase64Strict(input.preparedTransaction);
+  } catch {
+    return false;
+  }
+  const recomputedHash = new Uint8Array(
+    await globalThis.crypto.subtle.digest("SHA-256", toArrayBuffer(preparedBytes)),
+  );
+  if (encodeBase64(recomputedHash) !== input.preparedTransactionHash) {
+    return false;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(preparedBytes));
+  } catch {
+    return false;
+  }
+  const root = asRecord(parsed);
+  const metadata = asRecord(root?.metadata);
+  const submitterInfo = asRecord(metadata?.submitterInfo);
+  if (!isExactSingleParty(submitterInfo?.actAs, input.expectedOwnerPartyId)) {
+    return false;
+  }
+  const metaSyncId = nonEmptyString(metadata?.synchronizerId);
+  if (metaSyncId !== undefined && metaSyncId !== input.expectedSynchronizerId) {
+    return false;
+  }
+  const tx = asRecord(root?.transaction);
+  const roots = tx?.roots;
+  const nodes = tx?.nodes;
+  if (!Array.isArray(roots) || roots.length !== 1 || !Array.isArray(nodes) || nodes.length !== 1) {
+    return false;
+  }
+  const node = asRecord(nodes[0]);
+  if (!node || String(node.nodeId) !== String(roots[0])) {
+    return false;
+  }
+  const versioned = asRecord(node.v1) ?? node;
+  const exercise = asRecord(versioned.exercise);
+  if (!exercise) {
+    return false;
+  }
+  const choice = nonEmptyString(exercise.choiceId) ?? nonEmptyString(exercise.choice);
+  const contractId = nonEmptyString(exercise.contractId);
+  if (
+    choice !== CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE ||
+    contractId !== input.expectedAllocationCid ||
+    !isExactSingleParty(exercise.actingParties, input.expectedOwnerPartyId) ||
+    !matchesAllocationInterface(exercise.interfaceId)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Extracts released Holding CIDs strictly from a verified `Allocation_Withdraw` exercise
+ * (`exerciseResult.authorizerHoldingCids`, `senderHoldingCids`, or HoldingV2/HoldingV1 created
+ * events that are explicit descendants of the `Allocation_Withdraw` exercise).
+ * Unrelated created contracts owned by the user are never counted.
+ */
+export function extractReleasedHoldingCids(
+  transaction: unknown,
+  ownerPartyId: string,
+  expectedAllocationCid?: string,
+): string[] {
   const root = asRecord(transaction);
   const tx = asRecord(root?.transaction) ?? root;
   const events = Array.isArray(tx?.events) ? tx.events : [];
   const released = new Set<string>();
+  const childEventIds = new Set<string>();
+  const descendantRanges: Array<{ readonly start: number; readonly end: number }> = [];
 
   for (const rawEvent of events) {
     const eventRecord = asRecord(rawEvent);
     const exercised =
       asRecord(eventRecord?.ExercisedEvent) ??
       (eventRecord?.eventType === "exercised" ? eventRecord : undefined);
-    if (exercised && exercised.choice === CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE) {
-      const result = asRecord(exercised.exerciseResult ?? exercised.result);
-      const candidates =
-        stringList(result?.senderHoldingCids) ??
-        stringList(result?.releasedHoldingCids) ??
-        stringList(result?.holdingCids);
-      if (candidates) {
-        for (const cid of candidates) released.add(cid);
-      }
+    if (!exercised || exercised.choice !== CIP0112_ALLOCATION_V2_WITHDRAW_CHOICE) {
+      continue;
+    }
+    const exercisedCid = nonEmptyString(exercised.contractId);
+    if (expectedAllocationCid && exercisedCid && exercisedCid !== expectedAllocationCid) {
+      continue;
+    }
+    const result = asRecord(exercised.exerciseResult ?? exercised.result);
+    const candidates =
+      stringList(result?.authorizerHoldingCids) ?? stringList(result?.senderHoldingCids);
+    if (candidates) {
+      for (const cid of candidates) released.add(cid);
+    }
+    const rawChildIds = stringList(exercised.childEventIds);
+    if (rawChildIds) {
+      for (const id of rawChildIds) childEventIds.add(id);
+    }
+    if (
+      typeof exercised.nodeId === "number" &&
+      typeof exercised.lastDescendantNodeId === "number" &&
+      exercised.lastDescendantNodeId > exercised.nodeId
+    ) {
+      descendantRanges.push({
+        start: exercised.nodeId,
+        end: exercised.lastDescendantNodeId,
+      });
     }
   }
 
   if (released.size > 0) {
     return [...released];
+  }
+
+  if (childEventIds.size === 0 && descendantRanges.length === 0) {
+    return [];
   }
 
   for (const rawEvent of events) {
@@ -502,9 +636,30 @@ export function extractReleasedHoldingCids(transaction: unknown, ownerPartyId: s
       (eventRecord?.eventType === "created" ? eventRecord : undefined);
     const contractId = nonEmptyString(created?.contractId);
     if (!created || !contractId) continue;
-    const args = asRecord(created.createArgument ?? created.payload);
-    const account = asRecord(args?.account);
-    const owner = nonEmptyString(account?.owner) ?? nonEmptyString(args?.owner);
+
+    const eventId = nonEmptyString(created.eventId);
+    const nodeId = typeof created.nodeId === "number" ? created.nodeId : undefined;
+    const tiedToWithdraw =
+      (eventId !== undefined && childEventIds.has(eventId)) ||
+      (nodeId !== undefined &&
+        descendantRanges.some((range) => nodeId > range.start && nodeId <= range.end));
+    if (!tiedToWithdraw) continue;
+
+    const interfaceViews = Array.isArray(created.interfaceViews) ? created.interfaceViews : [];
+    const holdingView = interfaceViews
+      .map(asRecord)
+      .find(
+        (view) =>
+          isVerifiedHoldingIdentifier(view?.interfaceId) && asRecord(view?.viewValue) !== undefined,
+      );
+    const isHoldingContract =
+      isVerifiedHoldingIdentifier(created.templateId) || holdingView !== undefined;
+    if (!isHoldingContract) continue;
+
+    const holdingData =
+      asRecord(holdingView?.viewValue) ?? asRecord(created.createArgument ?? created.payload);
+    const account = asRecord(holdingData?.account);
+    const owner = nonEmptyString(account?.owner) ?? nonEmptyString(holdingData?.owner);
     if (owner === ownerPartyId) {
       released.add(contractId);
     }
@@ -586,6 +741,8 @@ export function createOfflineAllocationRecoveryClient(
   const userId = nonEmptyString(options.userId) ?? CANTON_DEFAULT_LEDGER_API_USER_ID;
   const httpFetch = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const now = options.now ?? (() => Date.now());
+  const verifyPreparedTransaction =
+    options.verifyPreparedTransaction ?? verifyPreparedAllocationWithdrawTransaction;
   const submissionIdFactory = options.submissionIdFactory ?? (() => globalThis.crypto.randomUUID());
   const commandIdFactory =
     options.commandIdFactory ?? (() => `offline-withdraw-${globalThis.crypto.randomUUID()}`);
@@ -848,6 +1005,26 @@ export function createOfflineAllocationRecoveryClient(
       );
     }
 
+    let preparedVerified = false;
+    try {
+      preparedVerified = await verifyPreparedTransaction({
+        preparedTransaction,
+        preparedTransactionHash,
+        hashingSchemeVersion,
+        expectedAllocationCid: target.allocationCid,
+        expectedOwnerPartyId: ownerPartyId,
+        expectedSynchronizerId: target.synchronizerId,
+      });
+    } catch {
+      preparedVerified = false;
+    }
+    if (!preparedVerified) {
+      throw new OfflineRecoveryError(
+        "offline_recovery_prepared_tx_unverified",
+        target.allocationCid,
+      );
+    }
+
     const signer = await loadSigner();
     const signatureBuffer = await globalThis.crypto.subtle.sign(
       "Ed25519",
@@ -900,7 +1077,11 @@ export function createOfflineAllocationRecoveryClient(
       );
     }
 
-    const releasedHoldingCids = extractReleasedHoldingCids(executeRaw, ownerPartyId);
+    const releasedHoldingCids = extractReleasedHoldingCids(
+      executeRaw,
+      ownerPartyId,
+      target.allocationCid,
+    );
     if (releasedHoldingCids.length === 0) {
       throw new OfflineRecoveryError(
         "offline_recovery_released_holdings_missing",
