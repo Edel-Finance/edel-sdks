@@ -8,6 +8,13 @@
  */
 
 import {
+  assertDelegatedRouteAllowed,
+  type DelegatedTradingAction,
+  type DelegatedTradingSigner,
+  DelegatedTradingSigningError,
+  isExternalWithdrawalRoute,
+} from "./delegatedSigning.js";
+import {
   type AsyncApiChannel,
   EdelRealtimeChannels,
   type RealtimeChannelSubscribeOptions,
@@ -44,8 +51,10 @@ import {
   type ListSwapOrdersOptions,
   type ListSwapOrdersQuery,
   type ListSwapOrdersResponse,
+  normalizeSwapSettlementMode,
   type PrepareSwapPreapprovalRequest,
   type PrepareSwapPreapprovalResponse,
+  resolveSwapBusinessId,
   type SubmitSwapOrderRequest,
   type SwapEarningsQuery,
   type SwapEarningsResponse,
@@ -62,13 +71,17 @@ import {
   type VerifySwapHistoryChallengeRequest,
   type VerifySwapHistoryChallengeResponse,
   validateMaxSlippageBps,
+  validateSwapSettlementMode,
 } from "./swap.js";
 
 export * from "./cantonTransfer.js";
+export * from "./delegatedSigning.js";
+export * from "./dfnsKeyPortability.js";
 export * from "./generated/asyncapi.js";
 export * from "./generated/operations.js";
 export * as proto from "./generated/proto/realtime-streams_pb.js";
 export * as rest from "./generated/rest/index.js";
+export * from "./offlineRecovery.js";
 export type * from "./pre-ipo.js";
 export * from "./swap.js";
 export * from "./swapReview.js";
@@ -97,10 +110,18 @@ export interface EdelClientOptions {
   realtimeUrl?: string;
   apiKey?: string;
   bearerToken?: string;
+  delegatedSigner?: DelegatedTradingSigner;
   maxRetries?: number;
   retryBaseDelayMs?: number;
   fetchImpl?: typeof fetch;
   webSocketImpl?: typeof WebSocket;
+}
+
+export interface RequestDelegatedIntent {
+  readonly accountId: string;
+  readonly action: DelegatedTradingAction;
+  readonly nonce?: string;
+  readonly timestampMs?: number;
 }
 
 export interface RequestOptions {
@@ -109,6 +130,7 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   idempotencyKey?: string;
+  delegatedIntent?: RequestDelegatedIntent;
   signal?: AbortSignal;
 }
 
@@ -165,6 +187,7 @@ export class EdelClient {
   readonly baseUrl: string;
   readonly realtimeUrl: string;
   private readonly token?: string;
+  private readonly delegatedSigner?: DelegatedTradingSigner;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
   private readonly fetchImpl: typeof fetch;
@@ -177,6 +200,7 @@ export class EdelClient {
     this.baseUrl = (options.baseUrl ?? defaults.restUrl).replace(/\/$/, "");
     this.realtimeUrl = options.realtimeUrl ?? defaults.realtimeUrl;
     this.token = options.bearerToken ?? options.apiKey;
+    this.delegatedSigner = options.delegatedSigner;
     this.maxRetries = options.maxRetries ?? 3;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 250;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -201,6 +225,33 @@ export class EdelClient {
       Accept: "application/json",
       ...options.headers,
     };
+
+    const routeDescriptor = `${method} ${normalizedPath}`;
+    const hasExplicitDelegatedHeader = Object.keys(headers).some((key) => {
+      const lower = key.toLowerCase();
+      return lower === "x-edel-key-id" || lower === "x-edel-signature";
+    });
+    if (hasExplicitDelegatedHeader && isExternalWithdrawalRoute(routeDescriptor)) {
+      assertDelegatedRouteAllowed(routeDescriptor);
+    }
+
+    if (options.delegatedIntent) {
+      assertDelegatedRouteAllowed(routeDescriptor);
+      if (!this.delegatedSigner) {
+        throw new DelegatedTradingSigningError(
+          "delegated_key_id_required",
+          "EdelClient requires delegatedSigner to sign delegated requests.",
+        );
+      }
+      const signed = await this.delegatedSigner.signRequest({
+        route: routeDescriptor,
+        accountId: options.delegatedIntent.accountId,
+        action: options.delegatedIntent.action,
+        nonce: options.delegatedIntent.nonce,
+        timestampMs: options.delegatedIntent.timestampMs,
+      });
+      Object.assign(headers, signed.headers);
+    }
 
     if (this.token) {
       headers.Authorization = `Bearer ${this.token}`;
@@ -475,17 +526,15 @@ export class EdelClient {
       amountAtoms,
       maxSlippageBps,
     };
-    const resolvedIntegratorId =
-      typeof body.businessId === "string" && body.businessId.trim().length > 0
-        ? body.businessId.trim()
-        : typeof body.integratorId === "string" && body.integratorId.trim().length > 0
-          ? body.integratorId.trim()
-          : undefined;
+    const resolvedIntegratorId = resolveSwapBusinessId(body);
     if (resolvedIntegratorId) {
       payload.integratorId = resolvedIntegratorId;
     }
     if (body.integratorFeeBps !== undefined) {
       payload.integratorFeeBps = body.integratorFeeBps;
+    }
+    if (body.settlementMode !== undefined) {
+      payload.settlementMode = validateSwapSettlementMode(body.settlementMode);
     }
     const resolvedSenderPartyId =
       typeof body.senderPartyId === "string" && body.senderPartyId.trim().length > 0
@@ -532,14 +581,12 @@ export class EdelClient {
     if (typeof body.minAmountOutAtoms === "string" && body.minAmountOutAtoms.trim().length > 0) {
       payload.minAmountOutAtoms = body.minAmountOutAtoms.trim();
     }
-    const resolvedIntegratorId =
-      typeof body.businessId === "string" && body.businessId.trim().length > 0
-        ? body.businessId.trim()
-        : typeof body.integratorId === "string" && body.integratorId.trim().length > 0
-          ? body.integratorId.trim()
-          : undefined;
+    const resolvedIntegratorId = resolveSwapBusinessId(body);
     if (resolvedIntegratorId) {
       payload.integratorId = resolvedIntegratorId;
+    }
+    if (body.settlementMode !== undefined) {
+      payload.settlementMode = validateSwapSettlementMode(body.settlementMode);
     }
     const raw = await this.request<unknown>("/v2/swaps/orders", {
       method: "POST",
@@ -558,12 +605,7 @@ export class EdelClient {
     query?: ListSwapOrdersQuery,
     options?: ListSwapOrdersOptions,
   ): Promise<ListSwapOrdersResponse> {
-    const resolvedIntegratorId =
-      typeof query?.businessId === "string" && query.businessId.trim().length > 0
-        ? query.businessId.trim()
-        : typeof query?.integratorId === "string" && query.integratorId.trim().length > 0
-          ? query.integratorId.trim()
-          : undefined;
+    const resolvedIntegratorId = resolveSwapBusinessId(query);
     const resolvedPartyId =
       typeof query?.partyId === "string" && query.partyId.trim().length > 0
         ? query.partyId.trim()
@@ -649,6 +691,9 @@ export class EdelClient {
     if (typeof body.minAmountOutAtoms === "string" && body.minAmountOutAtoms.trim().length > 0) {
       payload.minAmountOutAtoms = body.minAmountOutAtoms.trim();
     }
+    if (body.settlementMode !== undefined) {
+      payload.settlementMode = validateSwapSettlementMode(body.settlementMode);
+    }
     const raw = await this.request<unknown>(
       `/v2/swaps/orders/${encodeURIComponent(swapId)}/submit`,
       {
@@ -668,12 +713,7 @@ export class EdelClient {
       partyId: body.partyId.trim(),
       asset: body.asset.trim(),
     };
-    const resolvedIntegratorId =
-      typeof body.businessId === "string" && body.businessId.trim().length > 0
-        ? body.businessId.trim()
-        : typeof body.integratorId === "string" && body.integratorId.trim().length > 0
-          ? body.integratorId.trim()
-          : undefined;
+    const resolvedIntegratorId = resolveSwapBusinessId(body);
     if (resolvedIntegratorId) {
       payload.integratorId = resolvedIntegratorId;
     }
@@ -699,12 +739,9 @@ export class EdelClient {
     return raw;
   }
 
-  getSwapEarnings(query?: SwapEarningsQuery): Promise<SwapEarningsResponse> {
-    const resolvedIntegratorId =
-      typeof query?.businessId === "string" && query.businessId.trim().length > 0
-        ? query.businessId.trim()
-        : query?.integratorId;
-    return this.request<SwapEarningsResponse>("/v2/swaps/earnings", {
+  async getSwapEarnings(query?: SwapEarningsQuery): Promise<SwapEarningsResponse> {
+    const resolvedIntegratorId = resolveSwapBusinessId(query);
+    const raw = await this.request<SwapEarningsResponse>("/v2/swaps/earnings", {
       query: query
         ? {
             integratorId: resolvedIntegratorId,
@@ -714,6 +751,18 @@ export class EdelClient {
           }
         : undefined,
     });
+    if (
+      raw &&
+      typeof raw === "object" &&
+      raw.businessId === undefined &&
+      typeof raw.integratorId === "string"
+    ) {
+      return {
+        ...raw,
+        businessId: raw.integratorId,
+      };
+    }
+    return raw;
   }
 
   realtime(options: Omit<EdelRealtimeOptions, "url"> = {}): EdelRealtimeClient {
@@ -1284,6 +1333,15 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
   const toInstrumentId = normalizeInstrumentId(
     unwrapped.toInstrumentId ?? unwrapped.to_instrument_id,
   );
+  const settlementMode = normalizeSwapSettlementMode(unwrapped.settlementMode);
+  const integratorId =
+    typeof unwrapped.integratorId === "string" || unwrapped.integratorId === null
+      ? unwrapped.integratorId
+      : undefined;
+  const businessId =
+    typeof unwrapped.businessId === "string" || unwrapped.businessId === null
+      ? unwrapped.businessId
+      : integratorId;
 
   return {
     quoteId: typeof unwrapped.quoteId === "string" ? unwrapped.quoteId : "",
@@ -1303,6 +1361,9 @@ function normalizeSwapQuote(raw: unknown): SwapQuote {
     ...(recipientPreapprovalStatus !== undefined ? { recipientPreapprovalStatus } : {}),
     ...(preapprovalRequired !== undefined ? { preapprovalRequired } : {}),
     ...(toInstrumentId ? { toInstrumentId } : {}),
+    ...(businessId !== undefined ? { businessId } : {}),
+    ...(integratorId !== undefined ? { integratorId } : {}),
+    ...(settlementMode !== undefined ? { settlementMode } : {}),
     fees,
     quotedAtEpochMs:
       typeof unwrapped.quotedAtEpochMs === "number" ? unwrapped.quotedAtEpochMs : undefined,
@@ -1485,6 +1546,7 @@ function normalizeAllocationInstructions(raw: unknown): SwapV2AllocationInstruct
     typeof record.synchronizerId === "string" && record.synchronizerId.trim().length > 0
       ? record.synchronizerId.trim()
       : undefined;
+  const settlementMode = normalizeSwapSettlementMode(record.settlementMode);
 
   return {
     ...base,
@@ -1492,6 +1554,7 @@ function normalizeAllocationInstructions(raw: unknown): SwapV2AllocationInstruct
     ...(decimals !== undefined ? { decimals } : {}),
     ...(amountDecimal ? { amountDecimal } : {}),
     ...(synchronizerId ? { synchronizerId } : {}),
+    ...(settlementMode !== undefined ? { settlementMode } : {}),
   };
 }
 
@@ -1520,6 +1583,18 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
   const allocationInstructions =
     normalizeAllocationInstructions(unwrapped.allocationInstructions) ??
     topLevelAllocationInstructions;
+  const settlementMode =
+    normalizeSwapSettlementMode(unwrapped.settlementMode) ??
+    normalizeSwapSettlementMode(envelope.settlementMode) ??
+    allocationInstructions?.settlementMode;
+  const unwrappedIntegratorId =
+    typeof unwrapped.integratorId === "string" || unwrapped.integratorId === null
+      ? unwrapped.integratorId
+      : undefined;
+  const unwrappedBusinessId =
+    typeof unwrapped.businessId === "string" || unwrapped.businessId === null
+      ? unwrapped.businessId
+      : unwrappedIntegratorId;
 
   // Already normalized SwapOrder shape (e.g. unit tests / mocks)
   if (
@@ -1532,6 +1607,8 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
       ...(unwrapped as unknown as SwapOrder),
       orderId,
       swapId,
+      ...(unwrappedBusinessId !== undefined ? { businessId: unwrappedBusinessId } : {}),
+      ...(settlementMode !== undefined ? { settlementMode } : {}),
       ...(allocationInstructions ? { allocationInstructions } : {}),
     };
   }
@@ -1605,10 +1682,9 @@ function unwrapSwapOrder(raw: unknown): SwapOrder {
       typeof unwrapped.senderPartyId === "string" ? unwrapped.senderPartyId : undefined,
     receiverPartyId:
       typeof unwrapped.receiverPartyId === "string" ? unwrapped.receiverPartyId : undefined,
-    integratorId:
-      typeof unwrapped.integratorId === "string" || unwrapped.integratorId === null
-        ? unwrapped.integratorId
-        : undefined,
+    ...(unwrappedBusinessId !== undefined ? { businessId: unwrappedBusinessId } : {}),
+    integratorId: unwrappedIntegratorId,
+    ...(settlementMode !== undefined ? { settlementMode } : {}),
     allocationInstructions,
     depositAddress:
       typeof unwrapped.depositAddress === "string" ? unwrapped.depositAddress : undefined,

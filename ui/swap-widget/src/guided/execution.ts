@@ -54,5 +54,8 @@ export function allocation(order: SwapOrder, intent: ReviewIntent) {
     decimals: a?.decimals,
     amountDecimal: a?.amountDecimal,
     synchronizerId: a?.synchronizerId,
+    ...((request.settlementMode ?? order.settlementMode ?? a?.settlementMode)
+      ? { settlementMode: request.settlementMode ?? order.settlementMode ?? a?.settlementMode }
+      : {}),
   } satisfies SwapWidgetAllocationInstructions;
 }

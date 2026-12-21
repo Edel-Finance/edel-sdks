@@ -185,6 +185,7 @@ export function SwapFlow({
   const request: SwapQuoteRequest = {
     businessId,
     integratorFeeBps: options.integratorFeeBps,
+    ...(options.settlementMode ? { settlementMode: options.settlementMode } : {}),
     fromAsset: from,
     toAsset: to,
     fromAmount: (input.startsWith(".") ? `0${input}` : input).replace(/\.$/, ""),
