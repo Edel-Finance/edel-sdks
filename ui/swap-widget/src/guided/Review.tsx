@@ -202,6 +202,7 @@ export function Review({
       receiverPartyId: external ? request.recipientPartyId : undefined,
       quoteId: quote.quoteId,
       businessId: request.businessId,
+      ...(request.settlementMode ? { settlementMode: request.settlementMode } : {}),
       maxSlippageBps: request.maxSlippageBps,
       minAmountOutAtoms: quote.minAmountOutAtoms,
       idempotencyKey: `swap-${quote.quoteId}`,
@@ -251,6 +252,9 @@ export function Review({
         userAllocationExpiresAtEpochMs: signed.expiresAtEpochMs,
         maxSlippageBps: request.maxSlippageBps,
         minAmountOutAtoms: order.minAmountOutAtoms ?? decimalToAtoms(order.minReceived),
+        ...((request.settlementMode ?? order.settlementMode)
+          ? { settlementMode: request.settlementMode ?? order.settlementMode }
+          : {}),
       });
       if (orderId(response) !== orderId(order)) throw Error();
     } catch {

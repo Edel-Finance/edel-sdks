@@ -22,12 +22,14 @@ import {
   MIN_SLIPPAGE_BPS,
   resolveSpotTickersUrl,
   type SpotTickerLike,
+  SWAP_SETTLEMENT_MODES,
   type SwapFeeCurrencyTotal,
   type SwapFeeSummary,
   type SwapOrder,
   type SwapOrderStatus,
   type SwapPair,
   type SwapQuote,
+  type SwapSettlementMode,
   type SwapUsdEstimates,
   summarizeSwapFees,
   type ValidateSwapAmountOptions,
@@ -47,8 +49,10 @@ export {
   formatSwapQuoteError,
   formatTotalSwapFees,
   type SpotTickerLike,
+  SWAP_SETTLEMENT_MODES,
   type SwapFeeCurrencyTotal,
   type SwapFeeSummary,
+  type SwapSettlementMode,
   type SwapUsdEstimates,
   summarizeSwapFees,
   type ValidateSwapAmountOptions,
@@ -279,6 +283,8 @@ export interface EdelSwapWidgetProps {
   receiverPartyId?: string;
   /** Optional integrator fee markup in basis points. */
   integratorFeeBps?: number;
+  /** Optional settlement mode (`"allocation_v2_dvp"` for CIP-0112 AllocationV2 DvP or `"transfer_instruction_adapter"`). */
+  settlementMode?: SwapSettlementMode;
   /** Custom label for the primary swap CTA button when connected. Defaults to "Confirm Swap". */
   ctaLabel?: string;
   /** Custom label for the disconnected Connect Wallet CTA button. Defaults to "Connect Wallet". */
@@ -1935,6 +1941,7 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
     recipientAddress = "",
     receiverPartyId,
     integratorFeeBps,
+    settlementMode,
     ctaLabel,
     connectLabel,
     connectWalletLabel,
@@ -2434,6 +2441,7 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
         maxSlippageBps,
         businessId: effectiveBusinessId,
         integratorFeeBps,
+        ...(settlementMode ? { settlementMode } : {}),
         ...(quoteSenderPartyId ? { senderPartyId: quoteSenderPartyId } : {}),
         ...(quoteRecipientPartyId ? { recipientPartyId: quoteRecipientPartyId } : {}),
         recipientAddress: recipient || undefined,
@@ -2499,6 +2507,7 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
     maxSlippageBps,
     effectiveBusinessId,
     integratorFeeBps,
+    settlementMode,
     quoteSenderPartyId,
     quoteRecipientPartyId,
     recipient,
@@ -3187,6 +3196,12 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
           ...(typeof alloc?.decimals === "number" ? { decimals: alloc.decimals } : {}),
           ...(alloc?.amountDecimal ? { amountDecimal: alloc.amountDecimal } : {}),
           ...(alloc?.synchronizerId ? { synchronizerId: alloc.synchronizerId } : {}),
+          ...((settlementMode ?? targetOrder.settlementMode ?? alloc?.settlementMode)
+            ? {
+                settlementMode:
+                  settlementMode ?? targetOrder.settlementMode ?? alloc?.settlementMode,
+              }
+            : {}),
         });
       }
       const userAllocationContractIds = signedAllocation?.contractIds ?? [];
@@ -3206,6 +3221,9 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
           : {}),
         ...(targetOrder.minAmountOutAtoms
           ? { minAmountOutAtoms: targetOrder.minAmountOutAtoms }
+          : {}),
+        ...((settlementMode ?? targetOrder.settlementMode)
+          ? { settlementMode: settlementMode ?? targetOrder.settlementMode }
           : {}),
       });
       setOrder(submitted);
@@ -3381,6 +3399,7 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
           maxSlippageBps,
           businessId: effectiveBusinessId,
           integratorFeeBps,
+          ...(settlementMode ? { settlementMode } : {}),
           ...(quoteSenderPartyId ? { senderPartyId: quoteSenderPartyId } : {}),
           ...(quoteRecipientPartyId ? { recipientPartyId: quoteRecipientPartyId } : {}),
           recipientAddress: recipient || undefined,
@@ -3410,6 +3429,7 @@ export function ClassicWidget(props: EdelSwapWidgetProps) {
         senderPartyId: resolvedSenderPartyId || "self",
         maxSlippageBps,
         ...(effectiveBusinessId ? { businessId: effectiveBusinessId } : {}),
+        ...(settlementMode ? { settlementMode } : {}),
         ...(isCustomRecipient &&
         normalizedCustomReceiver &&
         normalizedCustomReceiver !== resolvedSenderPartyId

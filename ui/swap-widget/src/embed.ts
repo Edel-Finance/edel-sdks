@@ -1,4 +1,11 @@
-import type { EdelNetwork, SwapOrder, SwapQuote } from "@edel-finance/sdk";
+import {
+  type EdelNetwork,
+  normalizeSwapSettlementMode,
+  type SwapOrder,
+  type SwapQuote,
+  type SwapSettlementMode,
+  validateSwapSettlementMode,
+} from "@edel-finance/sdk";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { EdelSwapWidget } from "./EdelSwapWidget.js";
@@ -24,6 +31,8 @@ export interface SwapWidgetEmbedOptions {
   ctaLabel?: string;
   /** Optional custom Canton Party ID to receive swap output. */
   receiverPartyId?: string;
+  /** Optional settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
+  settlementMode?: SwapSettlementMode;
   /** Optional Supanova Connect project ID for the built-in Supa Wallet adapter. */
   supanovaProjectId?: string;
   /** Optional custom Supanova Connect gateway URL for the built-in Supa Wallet adapter. */
@@ -194,6 +203,9 @@ export function buildSwapWidgetUrl(options: SwapWidgetEmbedOptions = {}): string
   if (options.theme) url.searchParams.set("theme", options.theme);
   if (options.ctaLabel) url.searchParams.set("ctaLabel", options.ctaLabel);
   if (options.receiverPartyId) url.searchParams.set("receiverPartyId", options.receiverPartyId);
+  if (options.settlementMode !== undefined) {
+    url.searchParams.set("settlementMode", validateSwapSettlementMode(options.settlementMode));
+  }
   if (options.supanovaProjectId) {
     url.searchParams.set("supanovaProjectId", options.supanovaProjectId);
   }
@@ -482,6 +494,8 @@ function readElementAttributeProps(el: HTMLElement): Partial<EdelSwapWidgetProps
   if (recipientAddress) props.recipientAddress = recipientAddress;
   const receiverPartyId = el.getAttribute("receiver-party-id");
   if (receiverPartyId) props.receiverPartyId = receiverPartyId;
+  const settlementMode = normalizeSwapSettlementMode(el.getAttribute("settlement-mode"));
+  if (settlementMode) props.settlementMode = settlementMode;
   const ctaLabel = el.getAttribute("cta-label");
   if (ctaLabel) props.ctaLabel = ctaLabel;
   const supanovaProjectId = el.getAttribute("supanova-project-id");
@@ -525,6 +539,7 @@ export function registerEdelSwapWidgetElement(
         "integrator-fee-bps",
         "recipient-address",
         "receiver-party-id",
+        "settlement-mode",
         "cta-label",
         "supanova-project-id",
         "supanova-gateway-url",

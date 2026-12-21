@@ -543,4 +543,65 @@ describe("Iframe postMessage event helpers", () => {
     expect(url.searchParams.get("supanovaProjectId")).toBe("custom_proj");
     expect(url.searchParams.get("supanovaGatewayUrl")).toBe("https://gateway.example.test");
   });
+
+  test("buildSwapWidgetUrl and Web Component support settlementMode with businessId and legacy integratorId", () => {
+    const dvpUrl = new URL(
+      buildSwapWidgetUrl({
+        network: "mainnet",
+        businessId: "partner_v2",
+        settlementMode: "allocation_v2_dvp",
+      }),
+    );
+    expect(dvpUrl.searchParams.get("businessId")).toBe("partner_v2");
+    expect(dvpUrl.searchParams.get("settlementMode")).toBe("allocation_v2_dvp");
+
+    const legacyUrl = new URL(
+      buildSwapWidgetUrl({
+        network: "testnet",
+        integratorId: "legacy_partner",
+        settlementMode: "transfer_instruction_adapter",
+      }),
+    );
+    expect(legacyUrl.searchParams.get("integratorId")).toBe("legacy_partner");
+    expect(legacyUrl.searchParams.get("settlementMode")).toBe("transfer_instruction_adapter");
+
+    expect(() =>
+      buildSwapWidgetUrl({
+        settlementMode: "invalid" as "allocation_v2_dvp",
+      }),
+    ).toThrow(RangeError);
+
+    const doc = new FakeDocument();
+    const registry = new Map<string, CustomElementConstructor>();
+    const recorder = createMockRootRecorder();
+    const prevHTMLElement = globalThis.HTMLElement;
+    const prevCustomElements = globalThis.customElements;
+    class MockEl extends FakeNode {
+      constructor() {
+        super("edel-swap-widget-dvp", doc);
+      }
+    }
+    (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = MockEl;
+    (globalThis as unknown as { customElements: unknown }).customElements = {
+      get: (name: string) => registry.get(name),
+      define: (name: string, ctor: CustomElementConstructor) => registry.set(name, ctor),
+    };
+    try {
+      registerEdelSwapWidgetElement("edel-swap-widget-dvp", {
+        createRootImpl: recorder.createRootImpl,
+      });
+      const Ctor = registry.get("edel-swap-widget-dvp") as unknown as new () => MockEl & {
+        connectedCallback(): void;
+      };
+      const el = new Ctor();
+      el.setAttribute("business-id", "biz_dvp");
+      el.setAttribute("settlement-mode", "allocation_v2_dvp");
+      el.connectedCallback();
+      expect(recorder.renders.at(-1)?.props.businessId).toBe("biz_dvp");
+      expect(recorder.renders.at(-1)?.props.settlementMode).toBe("allocation_v2_dvp");
+    } finally {
+      (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = prevHTMLElement;
+      (globalThis as unknown as { customElements: unknown }).customElements = prevCustomElements;
+    }
+  });
 });

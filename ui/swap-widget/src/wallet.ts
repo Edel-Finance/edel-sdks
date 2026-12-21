@@ -3,7 +3,7 @@
  * for @edel-finance/swap-widget.
  */
 
-import type { EdelNetwork } from "@edel-finance/sdk";
+import type { EdelNetwork, SwapSettlementMode } from "@edel-finance/sdk";
 import {
   type CreateSupaWalletOptions,
   createSupaWallet,
@@ -95,6 +95,8 @@ export interface SwapWidgetAllocationInstructions {
   amountDecimal?: string;
   /** Optional Canton synchronizer ID associated with the allocation. */
   synchronizerId?: string;
+  /** Optional swap settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
+  settlementMode?: SwapSettlementMode;
 }
 
 export interface SwapWidgetSignedAllocation {

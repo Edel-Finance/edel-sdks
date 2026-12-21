@@ -354,4 +354,59 @@ describe("guided widget", () => {
       await f.cleanup();
     }
   });
+
+  test("forwards optional allocation_v2_dvp settlementMode through quote, order creation, wallet signing, and submission", async () => {
+    const f = fixture();
+    const seenModes: {
+      quote?: string;
+      create?: string;
+      sign?: string;
+      submit?: string;
+    } = {};
+    const origQuote = f.props.client.getSwapQuote.bind(f.props.client);
+    f.props.client.getSwapQuote = async (req) => {
+      seenModes.quote = req.settlementMode;
+      return origQuote(req);
+    };
+    const origCreate = f.props.client.createSwapOrder.bind(f.props.client);
+    f.props.client.createSwapOrder = async (req) => {
+      seenModes.create = req.settlementMode;
+      return origCreate(req);
+    };
+    const origSubmit = f.props.client.submitSwapOrder.bind(f.props.client);
+    f.props.client.submitSwapOrder = async (id, req) => {
+      seenModes.submit = req.settlementMode;
+      return origSubmit(id, req);
+    };
+    const origSign = f.adapter.signAllocation?.bind(f.adapter);
+    f.adapter.signAllocation = async (instructions) => {
+      seenModes.sign = instructions.settlementMode;
+      if (!origSign) throw new Error("missing signAllocation");
+      return origSign(instructions);
+    };
+    try {
+      await act(async () =>
+        f.root.render(
+          <EdelSwapWidget
+            {...f.props}
+            settlementMode="allocation_v2_dvp"
+            walletAdapter={f.adapter}
+            connectedPartyId={ALICE_PARTY}
+          />,
+        ),
+      );
+      await f.input();
+      await f.click("Review swap");
+      await f.click("Prepare swap");
+      await f.click("Sign swap");
+      expect(seenModes).toEqual({
+        quote: "allocation_v2_dvp",
+        create: "allocation_v2_dvp",
+        sign: "allocation_v2_dvp",
+        submit: "allocation_v2_dvp",
+      });
+    } finally {
+      await f.cleanup();
+    }
+  });
 });

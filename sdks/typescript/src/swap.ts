@@ -9,6 +9,44 @@ export const DEFAULT_QUOTE_TTL_SECONDS = 20;
 export const DEFAULT_SWAP_ATOM_DECIMALS = 10;
 export const DEFAULT_SWAP_DECIMALS = DEFAULT_SWAP_ATOM_DECIMALS;
 
+export const SWAP_SETTLEMENT_MODES = ["allocation_v2_dvp", "transfer_instruction_adapter"] as const;
+export type SwapSettlementMode = (typeof SWAP_SETTLEMENT_MODES)[number];
+
+/** Validates an explicit swap settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
+export function validateSwapSettlementMode(mode: unknown): SwapSettlementMode {
+  if (mode === "allocation_v2_dvp" || mode === "transfer_instruction_adapter") {
+    return mode;
+  }
+  throw new RangeError(
+    `settlementMode must be "allocation_v2_dvp" or "transfer_instruction_adapter" (got ${String(mode)})`,
+  );
+}
+
+/** Normalizes canonical backend and legacy alias settlement mode names into `SwapSettlementMode`. */
+export function normalizeSwapSettlementMode(mode: unknown): SwapSettlementMode | undefined {
+  if (mode === "allocation_v2_dvp" || mode === "atomic_v2_dvp") {
+    return "allocation_v2_dvp";
+  }
+  if (mode === "transfer_instruction_adapter" || mode === "transfer_instruction") {
+    return "transfer_instruction_adapter";
+  }
+  return undefined;
+}
+
+/** Resolves first-class `businessId` with fallback to legacy `integratorId`. */
+export function resolveSwapBusinessId(input?: {
+  readonly businessId?: string;
+  readonly integratorId?: string;
+}): string | undefined {
+  if (typeof input?.businessId === "string" && input.businessId.trim().length > 0) {
+    return input.businessId.trim();
+  }
+  if (typeof input?.integratorId === "string" && input.integratorId.trim().length > 0) {
+    return input.integratorId.trim();
+  }
+  return undefined;
+}
+
 /**
  * Convert a human-readable decimal amount string (e.g. "100" or "0.25") into
  * base integer atom units (10^decimals, default 10^10) without floating-point loss.
@@ -110,6 +148,8 @@ export interface SwapQuoteRequest {
   /** Optional Canton Party ID of the recipient for TransferPreapproval verification. */
   recipientPartyId?: string;
   recipientAddress?: string;
+  /** Optional client/wallet settlement mode preference (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). Never serialized into strict backend REST request bodies. */
+  settlementMode?: SwapSettlementMode;
 }
 
 export interface SwapFeeBreakdown {
@@ -151,6 +191,12 @@ export interface SwapQuote {
   preapprovalRequired?: boolean;
   /** Optional CIP-56 instrument identifier for `toAsset` returned when pre-approval setup is needed. */
   toInstrumentId?: SwapInstrumentId;
+  /** Business / partner identifier attributed to this quote. */
+  businessId?: string | null;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
+  integratorId?: string | null;
+  /** Optional settlement mode resolved for this quote. */
+  settlementMode?: SwapSettlementMode;
   fees: SwapFeeBreakdown;
   /** Epoch milliseconds when the backend generated this quote. */
   quotedAtEpochMs?: number;
@@ -197,6 +243,8 @@ export interface SwapV2AllocationInstruction {
   amountDecimal?: string;
   /** Optional Canton synchronizer ID associated with the allocation. */
   synchronizerId?: string;
+  /** Optional settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
+  settlementMode?: SwapSettlementMode;
 }
 
 /** Alias for `SwapV2AllocationInstruction`. */
@@ -251,6 +299,8 @@ export interface CreateSwapOrderRequest {
   businessId?: string;
   /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string;
+  /** Optional settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
+  settlementMode?: SwapSettlementMode;
   /** @deprecated Unused by the strict v2 swaps API; never serialized on the wire. */
   refundAddress?: string;
   /** @deprecated Unused by the strict v2 swaps API; never serialized on the wire. */
@@ -266,6 +316,8 @@ export interface SubmitSwapOrderRequest {
   maxSlippageBps?: number;
   /** Optional minimum output amount in base atomic units (positive integer string). */
   minAmountOutAtoms?: string;
+  /** Optional settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
+  settlementMode?: SwapSettlementMode;
 }
 
 export interface SwapOrder {
@@ -286,7 +338,12 @@ export interface SwapOrder {
   estimatedSeconds?: number;
   senderPartyId?: string;
   receiverPartyId?: string;
+  /** First-class business / partner identifier attributed to this swap order. */
+  businessId?: string | null;
+  /** @deprecated Backwards-compatible alias for `businessId`. */
   integratorId?: string | null;
+  /** Optional settlement mode (`"allocation_v2_dvp"` or `"transfer_instruction_adapter"`). */
+  settlementMode?: SwapSettlementMode;
   allocationInstructions?: SwapV2AllocationInstruction;
   depositAddress?: string;
   txHash?: string;
@@ -326,6 +383,7 @@ export interface SwapEarningsAssetEntry {
 }
 
 export interface SwapEarningsResponse {
+  businessId?: string;
   integratorId?: string;
   totalFeesUsd?: string;
   totalVolumeUsd?: string;

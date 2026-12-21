@@ -20,13 +20,17 @@ import {
   formatTotalSwapFees,
   generateUuidV4,
   NETWORK_ENDPOINTS,
+  normalizeSwapSettlementMode,
   proto,
+  resolveSwapBusinessId,
+  SWAP_SETTLEMENT_MODES,
   type SwapOrder,
   type SwapPair,
   type SwapQuote,
   summarizeSwapFees,
   validateMaxSlippageBps,
   validateSwapAmountForPair,
+  validateSwapSettlementMode,
 } from "../src/index.js";
 
 function mockJsonResponse(body: unknown, status = 200): Response {
@@ -2364,5 +2368,184 @@ describe("Generated Protobuf bindings (contracts/realtime-streams.proto)", () =>
     mode = "array";
     const ipv6Local = await client.getSpotTickers("http://[::1]:4000/v2/spot/tickers");
     expect(Array.isArray(ipv6Local)).toBe(true);
+  });
+
+  test("supports optional V2 atomic DvP settlementMode aligned to backend enum without sending unknown keys in strict REST bodies", async () => {
+    expect(SWAP_SETTLEMENT_MODES).toEqual(["allocation_v2_dvp", "transfer_instruction_adapter"]);
+    expect(validateSwapSettlementMode("allocation_v2_dvp")).toBe("allocation_v2_dvp");
+    expect(validateSwapSettlementMode("transfer_instruction_adapter")).toBe(
+      "transfer_instruction_adapter",
+    );
+    expect(() => validateSwapSettlementMode("legacy_mode")).toThrow(RangeError);
+    expect(normalizeSwapSettlementMode("atomic_v2_dvp")).toBe("allocation_v2_dvp");
+    expect(normalizeSwapSettlementMode("allocation_v2_dvp")).toBe("allocation_v2_dvp");
+    expect(normalizeSwapSettlementMode("transfer_instruction")).toBe(
+      "transfer_instruction_adapter",
+    );
+    expect(normalizeSwapSettlementMode("transfer_instruction_adapter")).toBe(
+      "transfer_instruction_adapter",
+    );
+    expect(normalizeSwapSettlementMode("unknown")).toBeUndefined();
+    expect(resolveSwapBusinessId({ businessId: " biz_primary ", integratorId: "legacy" })).toBe(
+      "biz_primary",
+    );
+    expect(resolveSwapBusinessId({ integratorId: " legacy_id " })).toBe("legacy_id");
+    expect(resolveSwapBusinessId({})).toBeUndefined();
+
+    const captured: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    const client = new EdelClient({
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body
+          ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+          : undefined;
+        captured.push({ url, body });
+        if (url.endsWith("/v2/swaps/quotes")) {
+          return mockJsonResponse({
+            quote: {
+              quoteId: "q_v2_dvp",
+              fromAsset: "CC",
+              toAsset: "USDCx",
+              fromAmountAtoms: "100000000000",
+              toAmountAtoms: "41800000000",
+              minAmountOutAtoms: "41382000000",
+              maxSlippageBps: 100,
+              priceImpactBps: 5,
+              integratorId: body?.integratorId ?? null,
+              settlementMode: "allocation_v2_dvp",
+              feeBreakdown: {
+                feeAsset: "USDCx",
+                networkFeeAsset: "USDCx",
+                spotTakerFeeBps: 2.5,
+                spotTakerFeeAtoms: "100000000",
+                networkFeeAtoms: "0",
+                integratorFeeBps: 0,
+                integratorFeeAtoms: "0",
+              },
+              expiresAtEpochMs: Date.now() + 20_000,
+              ttlMs: 20_000,
+            },
+          });
+        }
+        if (url.endsWith("/v2/swaps/orders")) {
+          return mockJsonResponse({
+            order: {
+              swapId: "swap_v2_dvp",
+              quoteId: "q_v2_dvp",
+              status: "awaiting_lock",
+              fromAsset: "CC",
+              toAsset: "USDCx",
+              fromAmountAtoms: "100000000000",
+              toAmountAtoms: "41800000000",
+              minAmountOutAtoms: "41382000000",
+              maxSlippageBps: 100,
+              integratorId: body?.integratorId ?? null,
+              settlementMode: "allocation_v2_dvp",
+              allocationInstructions: {
+                standardVersion: "v2",
+                interfaceId:
+                  "#splice-api-token-allocation-v2:Splice.Api.Token.AllocationV2:Allocation",
+                sender: { owner: "Alice::1220aa", provider: null, id: "" },
+                receiver: { owner: "RfqSettlement::1220bb", provider: null, id: "" },
+                asset: "CC",
+                amountAtoms: "100000000000",
+                lockExpiresAtEpochMs: Date.now() + 300_000,
+                memo: "swap_v2_dvp",
+                settlementMode: "allocation_v2_dvp",
+              },
+              feeBreakdown: {
+                feeAsset: "USDCx",
+                networkFeeAsset: "USDCx",
+                spotTakerFeeBps: 2.5,
+                spotTakerFeeAtoms: "100000000",
+                networkFeeAtoms: "0",
+                integratorFeeBps: 0,
+                integratorFeeAtoms: "0",
+              },
+              createdAtEpochMs: Date.now(),
+              updatedAtEpochMs: Date.now(),
+              expiresAtEpochMs: Date.now() + 300_000,
+            },
+          });
+        }
+        if (url.endsWith("/v2/swaps/orders/swap_v2_dvp/submit")) {
+          return mockJsonResponse({
+            orderId: "swap_v2_dvp",
+            swapId: "swap_v2_dvp",
+            quoteId: "q_v2_dvp",
+            status: "settled",
+            fromAsset: "CC",
+            toAsset: "USDCx",
+            fromAmount: "10",
+            toAmount: "4.18",
+            minReceived: "4.1382",
+            integratorId: "biz_partner",
+            settlementMode: "allocation_v2_dvp",
+            fees: {
+              edelRfqFeeAmount: "0.01",
+              edelRfqFeeBps: 2.5,
+              networkFeeAmount: "0",
+              networkFeeAsset: "USDCx",
+              integratorFeeAmount: "0",
+              integratorFeeBps: 0,
+            },
+            createdAtEpochMs: Date.now(),
+            updatedAtEpochMs: Date.now(),
+            expiresAtEpochMs: Date.now() + 300_000,
+          });
+        }
+        return mockJsonResponse({
+          integratorId: "biz_partner",
+          swapCount: 4,
+        });
+      }) as typeof fetch,
+    });
+
+    const quote = await client.getSwapQuote({
+      fromAsset: "CC",
+      toAsset: "USDCx",
+      fromAmount: "10",
+      businessId: "biz_partner",
+      settlementMode: "allocation_v2_dvp",
+    });
+    expect(captured[0].body?.integratorId).toBe("biz_partner");
+    expect("settlementMode" in (captured[0].body ?? {})).toBe(false);
+    expect(quote.businessId).toBe("biz_partner");
+    expect(quote.integratorId).toBe("biz_partner");
+    expect(quote.settlementMode).toBe("allocation_v2_dvp");
+
+    const order = await client.createSwapOrder({
+      quoteId: "q_v2_dvp",
+      senderPartyId: "Alice::1220aa",
+      businessId: "biz_partner",
+      settlementMode: "allocation_v2_dvp",
+    });
+    expect(captured[1].body?.integratorId).toBe("biz_partner");
+    expect("settlementMode" in (captured[1].body ?? {})).toBe(false);
+    expect(order.businessId).toBe("biz_partner");
+    expect(order.settlementMode).toBe("allocation_v2_dvp");
+    expect(order.allocationInstructions?.settlementMode).toBe("allocation_v2_dvp");
+
+    const submitted = await client.submitSwapOrder("swap_v2_dvp", {
+      userAllocationContractIds: ["cid_v2_1"],
+      userAllocationExpiresAtEpochMs: Date.now() + 300_000,
+      settlementMode: "allocation_v2_dvp",
+    });
+    expect("settlementMode" in (captured[2].body ?? {})).toBe(false);
+    expect(submitted.businessId).toBe("biz_partner");
+    expect(submitted.settlementMode).toBe("allocation_v2_dvp");
+
+    const earnings = await client.getSwapEarnings({ businessId: "biz_partner" });
+    expect(earnings.businessId).toBe("biz_partner");
+    expect(earnings.integratorId).toBe("biz_partner");
+
+    await expect(
+      client.getSwapQuote({
+        fromAsset: "CC",
+        toAsset: "USDCx",
+        fromAmount: "10",
+        settlementMode: "bad_mode" as "allocation_v2_dvp",
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
   });
 });
