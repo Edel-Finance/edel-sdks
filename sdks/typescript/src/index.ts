@@ -961,10 +961,11 @@ export class EdelRealtimeClient {
     };
   }
 
+  /** Follow one swap. Its id stands in `marketId`, where each public channel has its scope, and each frame names it `swapId`. */
   subscribeSwapOrder(orderId: string, onStatus: (event: SwapOrderStatusEvent) => void): () => void {
     const unsubChannel = this.subscribe({
       channel: "swap.order",
-      orderId,
+      marketId: orderId,
     });
     const unsubListener = this.onMessage((frame) => {
       if (typeof frame !== "object" || frame === null) return;
@@ -973,7 +974,7 @@ export class EdelRealtimeClient {
         typeof record.payload === "object" && record.payload !== null
           ? (record.payload as Record<string, unknown>)
           : record;
-      if (payload.orderId === orderId && typeof payload.status === "string") {
+      if (payload.swapId === orderId && typeof payload.status === "string") {
         onStatus({
           orderId,
           status: payload.status as SwapOrderStatusEvent["status"],

@@ -781,7 +781,7 @@ describe("EdelRealtimeClient", () => {
     });
 
     const statuses: string[] = [];
-    rt.subscribeSwapOrder("ord_99", (ev) => statuses.push(ev.status));
+    rt.subscribeSwapOrder("swap_99", (ev) => statuses.push(ev.status));
     rt.connect();
 
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -795,15 +795,33 @@ describe("EdelRealtimeClient", () => {
     expect(subFrame.type).toBeUndefined();
     expect(typeof subFrame.requestId).toBe("string");
     expect(subFrame.channel).toBe("swap.order");
-    expect(subFrame.orderId).toBe("ord_99");
+    // The server refuses a public subscription without its scope, and the scope of this channel is the swap.
+    expect(subFrame.marketId).toBe("swap_99");
+    expect(subFrame.orderId).toBeUndefined();
     expect(subFrame.request_id).toBeUndefined();
-    expect(subFrame.order_id).toBeUndefined();
 
-    firstWs.triggerMessage({
+    // The payload of the contract: it names the swap swapId, and it has no orderId.
+    const swapFrame = (swapId: string, status: string) => ({
+      version: "realtime-stream/v1",
       type: "data",
       channel: "swap.order",
-      payload: { orderId: "ord_99", status: "locked", updatedAtEpochMs: 1700000000000 },
+      marketId: swapId,
+      payload: {
+        swapId,
+        quoteId: "quote_99",
+        pairId: "CC/USDCx",
+        status,
+        fromAsset: "CC",
+        toAsset: "USDCx",
+        fromAmountAtoms: "250000000000",
+        toAmountAtoms: "30000000000",
+        integratorId: null,
+        updatedAtEpochMs: 1700000000000,
+        expiresAtEpochMs: 1700000060000,
+      },
     });
+    firstWs.triggerMessage(swapFrame("swap_other", "settled"));
+    firstWs.triggerMessage(swapFrame("swap_99", "locked"));
     expect(statuses).toEqual(["locked"]);
 
     // Simulate unexpected drop -> should reconnect and resubscribe
@@ -815,7 +833,7 @@ describe("EdelRealtimeClient", () => {
     expect(secondWs.sent).toHaveLength(1);
     const resubFrame = JSON.parse(secondWs.sent[0]);
     expect(resubFrame.version).toBe("realtime-subscribe/v1");
-    expect(resubFrame.orderId).toBe("ord_99");
+    expect(resubFrame.marketId).toBe("swap_99");
 
     // Verify real market.book subscribe wire payload
     const bookUnsub = rt.subscribe({ channel: "market.book", marketId: "CC-USDCx-SPOT" });
